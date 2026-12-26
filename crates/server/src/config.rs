@@ -3,13 +3,21 @@
 //! | 名 | 中身 | 既定 |
 //! |---|---|---|
 //! | `DECK_LISTEN` | 待ち受ける所（`127.0.0.1:<port>`） | `127.0.0.1:7090` |
+//! | `DECK_OIDC_ISSUER` | サインインの IdP の発行元（`iss`）の URL | 無い（サインイン無しで動く） |
+//! | `DECK_OIDC_CLIENT_ID` | IdP に登録した、この server の client の ID（public。secret は無い） | 無い |
 //!
 //! 待ち受けるのは、この機械の中（127.0.0.1）だけ。ほかの address は、起きる時に断る: capture-deck は手元で開く画面で、
 //! 外から届く所で動かす備え（https・cookie の守り）を持たない。
+//!
+//! サインインの 2 つは、**両方書くか、両方書かないか**。片方だけなら、起きない（サインイン無しで動いている事に、気づかずに
+//! 使わないように）。発行元も、この機械の中の http だけを受ける。IdP に登録する戻り先は、待ち受ける port から決まる
+//! （`http://127.0.0.1:<port>/callback`。サインアウトの後は `http://127.0.0.1:<port>/login`）。
 use std::net::{Ipv4Addr, SocketAddr};
 
+use crate::outbound::loopback;
+
 /// 環境変数の名（使い方に出す）。
-pub const OPTIONAL: [&str; 1] = ["DECK_LISTEN"];
+pub const OPTIONAL: [&str; 3] = ["DECK_LISTEN", "DECK_OIDC_ISSUER", "DECK_OIDC_CLIENT_ID"];
 
 /// 待ち受ける所の既定。
 const DEFAULT_LISTEN: &str = "127.0.0.1:7090";
@@ -19,6 +27,17 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:7090";
 pub struct Settings {
     /// 待ち受ける所（127.0.0.1 の port。0 なら、空いた port を取らせる）。
     pub listen: SocketAddr,
+    /// サインインの IdP。無ければ、サインイン無しで動く。
+    pub sign_in: Option<SignIn>,
+}
+
+/// サインインの IdP の設定。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    /// 発行元の URL。
+    pub issuer: String,
+    /// この server の client の ID。
+    pub client_id: String,
 }
 
 impl Settings {
@@ -29,7 +48,25 @@ impl Settings {
 
     /// 名から値を引く手（`get`）で読む。空の値は、無いのと同じ。
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let listen = get("DECK_LISTEN").filter(|value| !value.is_empty());
+        let get = |name: &str| get(name).filter(|value| !value.is_empty());
+        let sign_in = match (get("DECK_OIDC_ISSUER"), get("DECK_OIDC_CLIENT_ID")) {
+            (None, None) => None,
+            (Some(issuer), Some(client_id)) => {
+                if loopback(&issuer).is_none() {
+                    return Err(format!(
+                        "DECK_OIDC_ISSUER（{issuer}）は、この機械の中の http ではない。capture-deck は、手元の IdP（http://127.0.0.1:<port>/…）とだけ話す"
+                    ));
+                }
+                Some(SignIn { issuer, client_id })
+            }
+            _ => {
+                return Err(
+                    "DECK_OIDC_ISSUER と DECK_OIDC_CLIENT_ID は、両方書くか、両方書かない（片方だけでは起きない）"
+                        .to_owned(),
+                );
+            }
+        };
+        let listen = get("DECK_LISTEN");
         let listen = listen.as_deref().unwrap_or(DEFAULT_LISTEN);
         let listen: SocketAddr = listen.parse().map_err(|_| {
             format!("DECK_LISTEN（{listen}）を読めない。127.0.0.1:<port> の形で書く")
@@ -39,7 +76,7 @@ impl Settings {
                 "DECK_LISTEN（{listen}）は、この機械の中（127.0.0.1）ではない。capture-deck は 127.0.0.1 だけで待ち受ける"
             ));
         }
-        Ok(Self { listen })
+        Ok(Self { listen, sign_in })
     }
 }
 
@@ -49,9 +86,65 @@ mod tests {
 
     fn read(value: Option<&str>) -> Result<Settings, String> {
         Settings::from_lookup(|name| {
-            assert_eq!(name, "DECK_LISTEN");
-            value.map(str::to_owned)
+            if name == "DECK_LISTEN" {
+                value.map(str::to_owned)
+            } else {
+                None
+            }
         })
+    }
+
+    fn read_sign_in(issuer: Option<&str>, client_id: Option<&str>) -> Result<Settings, String> {
+        Settings::from_lookup(|name| match name {
+            "DECK_OIDC_ISSUER" => issuer.map(str::to_owned),
+            "DECK_OIDC_CLIENT_ID" => client_id.map(str::to_owned),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn サインインの設定が無ければ_サインイン無しで動く() {
+        assert_eq!(read_sign_in(None, None).unwrap().sign_in, None);
+        assert_eq!(read_sign_in(Some(""), Some("")).unwrap().sign_in, None);
+    }
+
+    #[test]
+    fn サインインの設定は_両方そろえば読む() {
+        let issuer = "http://127.0.0.1:4566/pool";
+        let settings = read_sign_in(Some(issuer), Some("deck-client")).unwrap();
+        let want = SignIn {
+            issuer: issuer.to_owned(),
+            client_id: "deck-client".to_owned(),
+        };
+        assert_eq!(settings.sign_in, Some(want));
+    }
+
+    #[test]
+    fn サインインの設定が片方だけなら_起きない() {
+        for (issuer, client_id) in [
+            (Some("http://127.0.0.1:4566/pool"), None),
+            (Some("http://127.0.0.1:4566/pool"), Some("")),
+            (None, Some("deck-client")),
+        ] {
+            let error = read_sign_in(issuer, client_id).unwrap_err();
+            assert!(error.contains("両方"), "{error}");
+        }
+    }
+
+    #[test]
+    fn 発行元が_この機械の中の_http_でなければ_起きない() {
+        for issuer in [
+            "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_example",
+            "http://192.168.1.10:4566/pool",
+            "https://127.0.0.1:4566/pool",
+            "pool",
+        ] {
+            let error = read_sign_in(Some(issuer), Some("deck-client")).unwrap_err();
+            assert!(
+                error.contains("この機械の中の http ではない"),
+                "{issuer}: {error}"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! 守りの層。どの道の前にも、外から順に掛ける（[`crate::protect`]）:
 //!
 //! 1. [`stamp`]: どの答えにも、型の推し量りを止める header などを付ける（断った答えにも付く）。
-//! 2. [`guard`]: `Host` で断り、読む method（`GET`・`HEAD`）のほかを断る。`HEAD` は `GET` と同じに答え、本文を捨てる。
+//! 2. [`guard`]: `Host` で断り、読む method（`GET`・`HEAD`）のほかを断る。`HEAD` は `GET` と同じに答え、本文を捨てる
+//!    （サインインの道は、`GET` だけ）。
 //!
 //! `Host` で断った要求は、記録に 1 行残す（問い合わせごとの行は出さない）。
 use axum::body::Body;
@@ -34,11 +35,20 @@ pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) ->
         );
         return refusal(StatusCode::FORBIDDEN, "not the deck host");
     }
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+    // サインインの道は、GET だけ。HEAD を GET として通すと、本文を捨てるだけの要求が、サインインの途中を作り、
+    // 戻ってきた state を使い切り、サインアウトさせる。
+    let sign_in = matches!(request.uri().path(), "/login" | "/callback" | "/logout");
+    let allowed = match *request.method() {
+        Method::GET => true,
+        Method::HEAD => !sign_in,
+        _ => false,
+    };
+    if !allowed {
+        let allow = if sign_in { "GET" } else { "GET, HEAD" };
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "GET only");
         response
             .headers_mut()
-            .insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+            .insert(header::ALLOW, HeaderValue::from_static(allow));
         return response;
     }
     if request.method() != Method::HEAD {

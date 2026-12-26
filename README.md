@@ -22,6 +22,8 @@ cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受け
 
 待ち受ける所は環境変数 `DECK_LISTEN`（`127.0.0.1:<port>`）で替えられる。127.0.0.1 のほかでは起きない。
 
+サインインは、環境変数 `DECK_OIDC_ISSUER`（IdP の発行元の URL。この機械の中の http だけ）と `DECK_OIDC_CLIENT_ID`（IdP に登録した client の ID。secret は無い）を両方書くと有効になり、画面は、サインインした人にだけ配る。IdP に登録する戻り先は `http://127.0.0.1:<port>/callback`、サインアウトの後の戻り先は `http://127.0.0.1:<port>/login`。両方書かなければ、サインイン無しで動く（片方だけでは起きない）。
+
 ## 確かめる / Check
 
 ```sh
