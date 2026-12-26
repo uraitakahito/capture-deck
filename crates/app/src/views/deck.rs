@@ -1,6 +1,6 @@
 //! 卓: 左にクロールの列、中央に深さの輪、右に計器、下にコマンドの行。
 //!
-//! 中央の輪は、ここでは egui の線と丸で描く（にじむ光は、後の PR で GPU の段に替える）。
+//! 中央の輪は、egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use std::f32::consts::TAU;
 
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
@@ -10,6 +10,7 @@ use egui::{
 };
 
 use super::{Data, page_color, state_color};
+use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -174,6 +175,18 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
             );
         }
     }
+    // にじむ光（済んだページの点の下に敷く。待ちの点は光らせない）。
+    let mut sparks = Sparks::new(rect);
+    for (index, page) in data.pages.iter().enumerate() {
+        let (reach, color, strength) = match (page.depth, page.state) {
+            (0, _) => (46.0, palette.accent, 0.75),
+            (_, PageState::Failed) => (30.0, palette.bad, 0.8),
+            (_, PageState::Captured) => (20.0, palette.ok, 0.5),
+            (_, PageState::Pending) => continue,
+        };
+        sparks.add(at(index), reach, color, strength);
+    }
+    sparks.paint(&painter);
     // ページの点。
     for (index, page) in data.pages.iter().enumerate() {
         let radius = match (page.depth, page.state) {

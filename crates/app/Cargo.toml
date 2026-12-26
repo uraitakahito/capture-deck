@@ -17,6 +17,8 @@ crate-type = ["cdylib", "rlib"]
 capture-deck-core = { path = "../core" }
 # 画面の部品。default_fonts は英数字の font（日本語の字は、web ではブラウザが描いて補う。font を埋め込まない）。
 egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
+# 光の粒の並びを、GPU に送る形（byte の並び）にする。
+bytemuck = { version = "1", features = ["derive"] }
 
 # ブラウザに出す時だけ要る物。native の依存に、窓の crate を引き込まない。
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -41,3 +43,5 @@ web-sys = { version = "0.3", features = [
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # 画面の部品を、名で引いて見る（絵の比べはしないので、snapshot・wgpu は入れない）。
 egui_kittest = { version = "0.38.1", default-features = false }
+# 光の粒の shader（src/glow/glow.wgsl）を、試験で読んで検査する（描く時に使う wgpu の中の物と同じ版）。
+naga = { version = "30", default-features = false, features = ["wgsl-in"] }

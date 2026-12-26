@@ -287,11 +287,13 @@ dependencies = [
 name = "capture-deck-app"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "capture-deck-core",
  "eframe",
  "egui",
  "egui_kittest",
  "log",
+ "naga",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

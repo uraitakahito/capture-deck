@@ -1,11 +1,12 @@
 //! 空間: リンクの構成を 3D の空間に置き、ゆっくり回して眺める。字は、四隅の札だけ。
 //!
-//! ここでは egui の線と丸で描く（奥行きのぼけと、にじむ光は、後の PR で GPU の段に替える）。
+//! egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use capture_deck_core::crawl::{Crawl, PageState};
 use capture_deck_core::space::{Camera, lift};
 use egui::{Align2, Area, Frame, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use super::{Data, page_color, state_color};
+use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -72,6 +73,23 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         let depth = |index: &usize| seen[*index].map_or(0.0, |(_, depth)| depth);
         depth(b).total_cmp(&depth(a))
     });
+    // にじむ光（済んだページの点の下に敷く。近い点ほど大きく強い）。
+    let mut sparks = Sparks::new(rect);
+    for index in &order {
+        let Some((at, depth)) = seen[*index] else {
+            continue;
+        };
+        let page = &data.pages[*index];
+        let near = (camera.distance / depth).clamp(0.4, 1.8);
+        let (reach, color, strength) = match (page.depth, page.state) {
+            (0, _) => (52.0, palette.fg, 0.7),
+            (_, PageState::Failed) => (34.0, palette.accent, 0.8),
+            (_, PageState::Captured) => (24.0, palette.ok, 0.5),
+            (_, PageState::Pending) => continue,
+        };
+        sparks.add(at, reach * near, color, strength * near.min(1.0));
+    }
+    sparks.paint(&painter);
     for index in order {
         let Some((at, depth)) = seen[index] else {
             continue;

@@ -1,5 +1,6 @@
 //! capture-deck の画面（egui）。WebAssembly にして、server が配る。
 mod app;
+mod glow;
 pub mod text;
 pub mod theme;
 mod views;

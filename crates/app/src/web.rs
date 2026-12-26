@@ -32,7 +32,13 @@ impl WebHandle {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|_cc| Ok(Box::new(Shell::new()))),
+                Box::new(|cc| {
+                    // 光の粒の描き手を置く（wgpu で描けない時は、粒を描かないだけ）。
+                    if let Some(state) = &cc.wgpu_render_state {
+                        crate::glow::paint::install(state);
+                    }
+                    Ok(Box::new(Shell::new()))
+                }),
             )
             .await
     }
