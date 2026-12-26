@@ -1,8 +1,37 @@
 # capture-deck
 
-Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。作り始めたところで、動く物はまだ入っていない。
+Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。作り始めたところで、今は骨（server と、見せ方を切り替える殻）だけが入っている。
 
-A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. Work has just started; nothing runs yet.
+A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. Work has just started; only the skeleton (the server and a shell that switches views) is in so far.
+
+## 作り / Layout
+
+| 所 | 中身 |
+|---|---|
+| `crates/server` | 画面を配る server（`capture-deck-server`）。127.0.0.1 だけで待ち受ける |
+| `crates/app` | 画面（egui）。WebAssembly にして、server が配る |
+| `crates/core` | server と画面の両方が使う型と計算（画面の path・見せ方） |
+| `ci/` | build と検査の script |
+
+## 動かす / Run
+
+```sh
+ci/build-web.sh                         # 画面を WebAssembly にする
+cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受ける
+```
+
+待ち受ける所は環境変数 `DECK_LISTEN`（`127.0.0.1:<port>`）で替えられる。127.0.0.1 のほかでは起きない。
+
+## 確かめる / Check
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+ci/check-hygiene.sh                     # 入れてはいけない字（home の path・mail・鍵）と、秘密の走査
+```
+
+この repo は public。秘密・手元の path・本物のデータの写しを入れない。
 
 ## License
 

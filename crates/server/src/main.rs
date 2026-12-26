@@ -1,0 +1,55 @@
+//! server を起こす binary。
+//! - 設定は環境変数（[`capture_deck::config`]）。形が違えば、訳を出して起きない。
+//! - 記録は stdout だけ（data も file も持たない）。
+//! - 止める合図（SIGTERM・SIGINT）で新しい問い合わせを断り、走っている物を終えてから閉じる。
+use std::process::ExitCode;
+
+use capture_deck::config::{self, Settings};
+use tokio::signal::unix::{SignalKind, signal};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    if std::env::args().len() > 1 {
+        eprintln!(
+            "使い方: capture-deck-server（引数は無い。設定は環境変数で渡す）\n任意: {}",
+            config::OPTIONAL.join("・"),
+        );
+        return ExitCode::from(2);
+    }
+    tracing_subscriber::fmt().with_ansi(false).init();
+    match serve().await {
+        Ok(()) => {
+            tracing::info!("capture-deck stopped");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            tracing::error!("capture-deck: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// 起きて、止める合図まで受け続ける。
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    let settings = Settings::from_env()?;
+    // 止める合図の受け口は、待ち受ける前に作る（起きた行を見てすぐ送られた合図も、受けてから閉じる）。
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    let listener = tokio::net::TcpListener::bind(settings.listen).await?;
+    // 待ち受けた所を出す（port を 0 にして空いた port を取らせた時も、取れた port が読める）。
+    let listen = listener.local_addr()?;
+    tracing::info!("capture-deck {} listen={listen}", capture_deck::VERSION);
+    let config = capture_deck::Config {
+        port: listen.port(),
+    };
+    axum::serve(listener, capture_deck::app(&config))
+        .with_graceful_shutdown(async move {
+            let name = tokio::select! {
+                _ = term.recv() => "SIGTERM",
+                _ = int.recv() => "SIGINT",
+            };
+            tracing::info!("signal {name}");
+        })
+        .await?;
+    Ok(())
+}

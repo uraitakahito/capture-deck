@@ -1,0 +1,41 @@
+/* 画面は canvas 1 枚（egui が、その中に描く）。地と字の色は、卓の色の組（crates/app/src/theme.rs）と同じ。 */
+:root {
+  --bg: #070605;
+  --fg: #fff1d6;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+canvas[hidden] {
+  display: none;
+}
+
+/* 読み込んでいる間の字と、画面を起こせなかった時の訳（boot.js が書く）と、JavaScript を切ったブラウザに出す字。 */
+#message,
+noscript p {
+  position: absolute;
+  top: 40%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 0 24px;
+  color: var(--fg);
+  font: 15px/1.6 system-ui, sans-serif;
+  text-align: center;
+}
+
+#message[hidden] {
+  display: none;
+}

@@ -9,3 +9,6 @@
 
 # 手元の道具が作る物。
 .DS_Store
+
+# 画面を build した物（wasm と、それを読む JavaScript。ci/build-web.sh が置く）。
+/crates/server/web/
