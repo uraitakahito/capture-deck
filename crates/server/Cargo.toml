@@ -17,6 +17,10 @@ path = "src/main.rs"
 # 画面の path の表（画面と同じ物）。
 capture-deck-core = { path = "../core" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+# サインインの芯: base64url（state・verifier・セッションの id・token の中身）と、OS の乱数と、URL の値の符号。
+base64 = "0.22"
+getrandom = "0.4"
+percent-encoding = "2.3"
 # HEAD の答えの本文の大きさを見る。
 http-body = "1"
 serde_json = "1"
