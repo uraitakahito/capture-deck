@@ -47,11 +47,32 @@ pub fn view_about(lang: Lang, view: View) -> &'static str {
     }
 }
 
-/// 骨の画面に出す、まだ中身が無い事の知らせ。
-pub fn not_yet(lang: Lang) -> &'static str {
+/// 言語に合う方の字を選ぶ（字の少ない間は、使う所に 2 つの言語を並べて書く）。
+pub fn t(lang: Lang, ja: &'static str, en: &'static str) -> &'static str {
     match lang {
-        Lang::Ja => "この見せ方の中身は、まだ入っていません。",
-        Lang::En => "This view has no content yet.",
+        Lang::Ja => ja,
+        Lang::En => en,
+    }
+}
+
+/// 骨の画面に出す、見えている物が作り物である事の知らせ。
+pub fn sample_note(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "作り物のデータ（まだ capture-ledger につないでいない）",
+        "Sample data (not connected to capture-ledger yet)",
+    )
+}
+
+/// クロールの様子の字。
+pub fn crawl_state(lang: Lang, state: capture_deck_core::crawl::CrawlState) -> &'static str {
+    use capture_deck_core::crawl::CrawlState;
+    match state {
+        CrawlState::Running => t(lang, "走行中", "Running"),
+        CrawlState::Completed => t(lang, "完走", "Completed"),
+        CrawlState::CompletedWithFailures => t(lang, "完走・取れずあり", "Completed, some failed"),
+        CrawlState::SinglePage => t(lang, "このページだけ", "This page only"),
+        CrawlState::Failed => t(lang, "失敗", "Failed"),
     }
 }
 

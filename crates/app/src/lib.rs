@@ -2,6 +2,7 @@
 mod app;
 pub mod text;
 pub mod theme;
+mod views;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
