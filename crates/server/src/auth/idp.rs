@@ -37,9 +37,15 @@ pub enum IdpError {
 }
 
 impl IdpError {
-    /// IdP が、この頼みを断ったか（4xx）。届かない・IdP の側の誤り（5xx）は、断りではない。
+    /// IdP が、この頼みを断ったか: token の行き先が 400（`invalid_grant` など）・401（`invalid_client`）・403 で答えた。
+    /// 届かない・IdP の側の誤り（5xx）・待たせる答え（408・429）は、断りではない。
     pub fn is_refusal(&self) -> bool {
-        matches!(self, Self::Refused { status, .. } if status.is_client_error())
+        let refusing = [
+            StatusCode::BAD_REQUEST,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+        ];
+        matches!(self, Self::Refused { status, .. } if refusing.contains(status))
     }
 }
 
@@ -147,6 +153,10 @@ impl Idp {
         else {
             return Err(IdpError::Shape("discovery"));
         };
+        // authorize の行き先には、この server が `?…` を付ける。query や fragment を持つ形は、付けた物が壊れるので受けない。
+        if authorize.contains(['?', '#']) {
+            return Err(IdpError::Shape("discovery"));
+        }
         if loopback(authorize).is_none() {
             return Err(IdpError::NotLoopback("authorization_endpoint"));
         }
@@ -290,10 +300,14 @@ mod tests {
     }
 
     #[test]
-    fn 断りは_4xx_だけ() {
+    fn 断りは_400_401_403_だけ() {
         let refused = |status| IdpError::Refused { status, code: None };
         assert!(refused(StatusCode::BAD_REQUEST).is_refusal());
         assert!(refused(StatusCode::UNAUTHORIZED).is_refusal());
+        assert!(refused(StatusCode::FORBIDDEN).is_refusal());
+        assert!(!refused(StatusCode::REQUEST_TIMEOUT).is_refusal());
+        assert!(!refused(StatusCode::TOO_MANY_REQUESTS).is_refusal());
+        assert!(!refused(StatusCode::FOUND).is_refusal());
         assert!(!refused(StatusCode::INTERNAL_SERVER_ERROR).is_refusal());
         assert!(!IdpError::Unavailable(Failure::TooSlow).is_refusal());
         assert!(!IdpError::Shape("token answer").is_refusal());

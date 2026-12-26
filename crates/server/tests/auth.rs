@@ -189,10 +189,11 @@ async fn begin(auth: &Auth, back: Option<&str>) -> (String, HashMap<String, Stri
 /// サインインを終えて、セッションの id を返す。
 async fn sign_in(auth: &Auth) -> String {
     let (_, query) = begin(auth, None).await;
-    auth.finish_login(Some("the-code"), query.get("state").map(String::as_str))
+    let done = auth
+        .finish_login(Some("the-code"), query.get("state").map(String::as_str))
         .await
-        .expect("サインインできる")
-        .session
+        .expect("サインインできる");
+    done.session.expose().to_owned()
 }
 
 fn access(auth: &Auth, session: &str) -> Option<String> {
@@ -238,7 +239,12 @@ async fn 戻ってきた_code_を_覚えた_verifier_で替え_セッション�
         Pkce::from_verifier(sent["code_verifier"].clone()).challenge,
         query["code_challenge"]
     );
-    assert_eq!(access(&auth, &done.session).as_deref(), Some("access-1"));
+    assert_eq!(
+        access(&auth, done.session.expose()).as_deref(),
+        Some("access-1")
+    );
+    // セッションの id は、Debug に出ない。
+    assert!(!format!("{done:?}").contains(done.session.expose()));
     assert_eq!(done.back, "/");
 }
 
@@ -360,6 +366,59 @@ async fn 取り直しで_idp_の側が誤れば_セッションを残す() {
         &serde_json::json!({ "access_token": "access-2" }),
     );
     assert_eq!(auth.refresh(&session).await, Renewal::Renewed);
+}
+
+#[tokio::test]
+async fn 取り直しを待たせる答えでは_セッションを残す() {
+    let fake = Fake::start().await;
+    let auth = fake.auth();
+    let session = sign_in(&auth).await;
+    for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::REQUEST_TIMEOUT] {
+        fake.answer(status, &serde_json::json!({ "error": "slow_down" }));
+        assert_eq!(
+            auth.refresh(&session).await,
+            Renewal::Unavailable,
+            "{status}"
+        );
+        assert_eq!(access(&auth, &session).as_deref(), Some("access-1"));
+    }
+}
+
+#[tokio::test]
+async fn 並んだ取り直しの片方が断られても_もう片方が置いたセッションは消さない() {
+    // IdP が refresh token を入れ替える形: 初めの取り直しは通り、同じ古い refresh token の 2 つ目は断られる。
+    let fake = Fake::start().await;
+    let auth = Arc::new(fake.auth());
+    let session = sign_in(&auth).await;
+
+    // 1 つ目を、IdP の答えの手前で待たせる。
+    let hold = Arc::new(Notify::new());
+    fake.script(|script| script.hold = Some(hold.clone()));
+    fake.answer(
+        StatusCode::BAD_REQUEST,
+        &serde_json::json!({ "error": "invalid_grant" }),
+    );
+    let losing = tokio::spawn({
+        let (auth, session) = (auth.clone(), session.clone());
+        async move { auth.refresh(&session).await }
+    });
+    fake.seen_at_least(2).await;
+    // 待つ間に、別の取り直しが通って、新しい refresh token を置いた、という形を作る。
+    fake.script(|script| script.hold = None);
+    fake.answer(
+        StatusCode::OK,
+        &serde_json::json!({ "access_token": "access-2", "refresh_token": "refresh-2" }),
+    );
+    assert_eq!(auth.refresh(&session).await, Renewal::Renewed);
+    // 待たせていた 1 つ目に、断りを返す。
+    fake.answer(
+        StatusCode::BAD_REQUEST,
+        &serde_json::json!({ "error": "invalid_grant" }),
+    );
+    hold.notify_one();
+
+    assert_eq!(losing.await.expect("取り直しが終わる"), Renewal::Renewed);
+    assert_eq!(access(&auth, &session).as_deref(), Some("access-2"));
 }
 
 #[tokio::test]
@@ -498,7 +557,18 @@ async fn discovery_の言う行き先が_この機械の外なら断る() {
     assert_eq!(
         fake.auth().begin_login(None).await,
         Err(IdpError::NotLoopback("authorization_endpoint"))
-    );
+    ); // authorize の行き先が query や fragment を持つ形は、読めない物として断る（この server が `?…` を付けるので）。
+    for odd in [
+        "/cognito-idp/oauth2/authorize?x=1",
+        "/cognito-idp/oauth2/authorize#x",
+    ] {
+        fake.script(|script| script.authorize = Some(format!("{}{odd}", fake.base)));
+        assert_eq!(
+            fake.auth().begin_login(None).await,
+            Err(IdpError::Shape("discovery")),
+            "{odd}"
+        );
+    }
 }
 
 #[tokio::test]

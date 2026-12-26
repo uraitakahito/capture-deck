@@ -18,8 +18,8 @@ const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
 /// `url` が、この機械の中の http の URL なら、読んだ形を返す。
 ///
-/// 通すのは、scheme が `http`、host が `127.0.0.1`・`localhost`・`[::1]` の物だけ。`user@host` の形は断る（host の
-/// 見まちがいの元）。
+/// 通すのは、scheme が `http`、host が `127.0.0.1`・`localhost`・`[::1]` の物だけ。host の後ろは、無いか、`:` と数字の
+/// port だけ（`user@host`・`[::1]x`・`:abc` の形は断る。読み手ごとに host の見え方が違う形を、初めから受けない）。
 pub fn loopback(url: &str) -> Option<Uri> {
     let uri: Uri = url.parse().ok()?;
     is_loopback(&uri).then_some(uri)
@@ -33,7 +33,15 @@ fn is_loopback(uri: &Uri) -> bool {
     let known = LOOPBACK_HOSTS
         .iter()
         .any(|name| host.eq_ignore_ascii_case(name));
-    uri.scheme_str() == Some("http") && known && !authority.as_str().contains('@')
+    // host の後ろに残る字（`@` が在れば、host は頭に無いので、ここで外れる）。
+    let Some(tail) = authority.as_str().strip_prefix(host) else {
+        return false;
+    };
+    let port = tail.is_empty()
+        || tail.strip_prefix(':').is_some_and(|port| {
+            port.parse::<u16>().is_ok() && port.bytes().all(|b| b.is_ascii_digit())
+        });
+    uri.scheme_str() == Some("http") && known && port
 }
 
 /// 送れなかった訳。
@@ -60,8 +68,7 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// 受けた答え（本文は、みな読んだ後）。
-#[derive(Debug)]
+/// 受けた答え（本文は、みな読んだ後）。`Debug` は持たない（本文に token が入る答えを、字にして出す道を作らない）。
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -159,6 +166,12 @@ mod tests {
             "http://user@127.0.0.1:4566/p",
             "http://127.0.0.1@example.com/p",
             "http://localhost.:4566/p",
+            "http://[::1]x/p",
+            "http://[::1]x:4566/p",
+            "http://127.0.0.1:abc/p",
+            "http://127.0.0.1:/p",
+            "http://127.0.0.1:+80/p",
+            "http://127.0.0.1:99999/p",
             "//127.0.0.1:4566/p",
             "/p",
             "",

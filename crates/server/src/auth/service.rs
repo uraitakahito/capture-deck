@@ -4,7 +4,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::flow::{Pending, Sessions, Tokens, os_random};
+use super::flow::{Pending, Secret, Sessions, Tokens, os_random};
 use super::http::{authorize_url, logout_url};
 use super::idp::{Idp, IdpError};
 
@@ -34,8 +34,8 @@ impl std::error::Error for SignInError {}
 /// サインインが済んだ。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedIn {
-    /// セッションの id（cookie に書く字）。
-    pub session: String,
+    /// セッションの id（cookie に書く字）。持つ者が、その人として通るので、字にして出す道を持たせない。
+    pub session: Secret,
     /// 戻す先（画面の path）。
     pub back: String,
 }
@@ -45,8 +45,8 @@ pub struct SignedIn {
 pub enum Renewal {
     /// 新しい access token を置いた。
     Renewed,
-    /// セッションが無い（無かった・refresh token を持たない・IdP が断った・待つ間にサインアウトした）。在った物は消した。
-    /// 次は、サインインへ回す。
+    /// 使えるセッションが無い（無い・寿命を過ぎた・refresh token を持たない・IdP が断った・待つ間にサインアウトした）。
+    /// refresh token を持たない物と、IdP が断った物は、ここで消した。次は、サインインへ回す。
     SignedOut,
     /// IdP に届かない・IdP の側の誤り。セッションは残した（IdP が戻れば、また取り直せる）。
     Unavailable,
@@ -106,7 +106,7 @@ impl Auth {
         };
         let session = lock(&self.sessions).create(tokens, now(), &mut os_random);
         Ok(SignedIn {
-            session,
+            session: Secret::new(session),
             back: resumed.back,
         })
     }
@@ -135,8 +135,19 @@ impl Auth {
                 }
             }
             Err(error) if error.is_refusal() => {
-                self.logout(session);
-                Renewal::SignedOut
+                // 並んで走った別の取り直しが、先に新しい refresh token を置いていたら（IdP が入れ替える時）、断られたのは
+                // 古い方。その時は、セッションを消さない。
+                let mut sessions = lock(&self.sessions);
+                let current = sessions
+                    .tokens(session, now())
+                    .map(|tokens| tokens.refresh.clone());
+                match current {
+                    Some(held) if held.as_ref() != Some(&refresh) => Renewal::Renewed,
+                    _ => {
+                        sessions.remove(session);
+                        Renewal::SignedOut
+                    }
+                }
             }
             Err(_) => Renewal::Unavailable,
         }
