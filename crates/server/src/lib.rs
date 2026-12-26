@@ -2,6 +2,7 @@
 //!
 //! 段 0 の骨: 画面（HTML と、それが読む物）と `/healthz` だけを持つ。サインイン・capture-ledger への中継・書く道は、
 //! 次の段で足す。どの道の前にも、守りの層（`guard`）を掛ける。
+pub mod auth;
 pub mod config;
 mod guard;
 mod web;

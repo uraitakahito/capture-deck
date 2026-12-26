@@ -30,9 +30,87 @@ impl Screen {
     }
 }
 
+/// サインインの後に戻す先として覚える長さの上限（state と一緒にメモリに持つので、際限なく受けない）。
+pub const MAX_BACK: usize = 2000;
+
+/// サインインの後に戻してよい先か。`href` は、path と、付いていれば `?…`。
+///
+/// 戻してよいのは、この画面の path だけ（[`Screen::parse`] が知る path）。よそへ回さず、`Location` に書けない字を
+/// 持ち込まない:
+/// - 印字できる ASCII だけ（空白・改行・ASCII の外の字を持たない。`%` の符号はそのまま通る）
+/// - `/` 1 つで始まり、`//`・`\`・`#` を持たない（別の host・scheme へ化けない）
+/// - path の区切りが `.`・`..`（符号にした `%2e` も）でない（ブラウザが畳んで、別の path に化ける）
+/// - [`MAX_BACK`] 字まで
+pub fn is_back_path(href: &str) -> bool {
+    if href.len() > MAX_BACK || !href.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+        return false;
+    }
+    if !href.starts_with('/') || href.starts_with("//") || href.contains('\\') || href.contains('#')
+    {
+        return false;
+    }
+    let path = href.split('?').next().unwrap_or(href);
+    let dots = |part: &str| {
+        let part = part.to_ascii_lowercase().replace("%2e", ".");
+        part == "." || part == ".."
+    };
+    Screen::parse(path).is_some() && !path.split('/').any(dots)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 画面の_path_は_戻り先にできる() {
+        for href in [
+            "/",
+            "/crawls",
+            "/crawls?view=table",
+            "/crawls?view=deck&q=%E6%97%A5%E6%9C%AC",
+            "/?view=space",
+        ] {
+            assert!(is_back_path(href), "{href}");
+        }
+    }
+
+    #[test]
+    fn よそ_api_壊れた字は_戻り先にしない() {
+        for href in [
+            "",
+            "crawls",
+            "//evil.example/",
+            "//evil.example/crawls",
+            "https://evil.example/",
+            "https://evil.example/crawls",
+            "/\\evil.example/",
+            "/crawls\\x",
+            "/crawls#x",
+            "/crawls\r\nx",
+            "/crawls x",
+            "/crawls?q=日本",
+            "/logout",
+            "/login",
+            "/callback",
+            "/api/crawls",
+            "/static/boot.js",
+            "/healthz",
+            "/crawls/..",
+            "/./crawls",
+            "/%2e%2e/crawls",
+            "/crawls/%2E",
+        ] {
+            assert!(!is_back_path(href), "{href:?}");
+        }
+    }
+
+    #[test]
+    fn 戻り先は_決めた長さまで() {
+        let fits = format!("/crawls?q={}", "a".repeat(MAX_BACK - "/crawls?q=".len()));
+        assert_eq!(fits.len(), MAX_BACK);
+        assert!(is_back_path(&fits));
+        assert!(!is_back_path(&format!("{fits}a")));
+    }
 
     #[test]
     fn 入口とクロールの一覧は_同じ画面を開く() {
