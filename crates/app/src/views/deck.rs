@@ -140,23 +140,29 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
             palette.mute,
         );
     }
-    // 回る光の帯（走っている間）。
-    let time = ui.input(|input| input.time);
-    let sweep = (time / SWEEP_SECONDS).fract() as f32 * TAU;
-    let reach = unit * f32::from(rings);
-    for step in 0..18u8 {
-        let angle = sweep - f32::from(step) * 0.02;
-        let tip = center + vec2(angle.cos(), angle.sin()) * reach;
-        let fade = 1.0 - f32::from(step) / 18.0;
-        painter.line_segment(
-            [center, tip],
-            Stroke::new(2.0, palette.warn.gamma_multiply(0.35 * fade)),
-        );
+    // 回る光の帯。クロールが走っている間だけ回し、その間だけ描き直しを頼む。
+    let running = data
+        .crawls
+        .first()
+        .is_some_and(|crawl| crawl.state == CrawlState::Running);
+    if running {
+        let time = ui.input(|input| input.time);
+        let sweep = (time / SWEEP_SECONDS).fract() as f32 * TAU;
+        let reach = unit * f32::from(rings);
+        for step in 0..18u8 {
+            let angle = sweep - f32::from(step) * 0.02;
+            let tip = center + vec2(angle.cos(), angle.sin()) * reach;
+            let fade = 1.0 - f32::from(step) / 18.0;
+            painter.line_segment(
+                [center, tip],
+                Stroke::new(2.0, palette.warn.gamma_multiply(0.35 * fade)),
+            );
+        }
+        ui.ctx().request_repaint();
     }
-    ui.ctx().request_repaint();
-    // 親子の線。
+    // 親子の線（親は、正した番号で引く）。
     for (index, page) in data.pages.iter().enumerate() {
-        if let Some(parent) = page.parent {
+        if let Some(parent) = data.parents[index] {
             let dim = if page.state == PageState::Pending {
                 0.3
             } else {

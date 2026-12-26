@@ -84,17 +84,24 @@ pub fn pages() -> Vec<Page> {
 /// クロールの一覧（新しい順）。頭が、走っているクロール（ページは [`pages`]）。
 pub fn crawls() -> Vec<Crawl> {
     let tally = Tally::of(&pages());
-    let done = |id: &str, origin: &str, state, captured, failed, links, started: &str| Crawl {
-        id: id.to_owned(),
-        origin: origin.to_owned(),
-        state,
-        depth: 2,
-        max_depth: 2,
-        captured,
-        failed,
-        pending: 0,
-        links,
-        started: started.to_owned(),
+    let done = |id: &str, origin: &str, state, captured, failed, links, started: &str| {
+        // 辿らなかったクロール（起点の 1 枚だけ・1 枚も取れなかった）の深さは 0。
+        let depth = match state {
+            CrawlState::SinglePage | CrawlState::Failed => 0,
+            _ => 2,
+        };
+        Crawl {
+            id: id.to_owned(),
+            origin: origin.to_owned(),
+            state,
+            depth,
+            max_depth: depth,
+            captured,
+            failed,
+            pending: 0,
+            links,
+            started: started.to_owned(),
+        }
     };
     vec![
         Crawl {
@@ -229,6 +236,15 @@ mod tests {
         let tally = Tally::of(&pages());
         assert_eq!(running.failed, tally.failed);
         assert_eq!(running.pending, tally.pending);
+    }
+
+    #[test]
+    fn 辿らなかったクロールの深さは_0() {
+        for crawl in crawls() {
+            let flat = matches!(crawl.state, CrawlState::SinglePage | CrawlState::Failed);
+            assert_eq!(crawl.max_depth == 0, flat, "{}", crawl.id);
+            assert!(crawl.depth <= crawl.max_depth, "{}", crawl.id);
+        }
     }
 
     #[test]

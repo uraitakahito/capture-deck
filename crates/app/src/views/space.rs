@@ -48,7 +48,8 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     let points = lift(&data.spots);
     let seen: Vec<Option<(Pos2, f32)>> = points.iter().map(|point| to_screen(*point)).collect();
     for (index, page) in data.pages.iter().enumerate() {
-        let (Some(parent), Some((at, depth))) = (page.parent, seen[index]) else {
+        // 親は、正した番号で引く。
+        let (Some(parent), Some((at, depth))) = (data.parents[index], seen[index]) else {
             continue;
         };
         if let Some((from, _)) = seen[parent] {

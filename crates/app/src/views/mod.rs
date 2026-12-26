@@ -17,17 +17,27 @@ pub struct Data {
     pub pages: Vec<Page>,
     /// ページの点の場所（`pages` と同じ並び）。
     pub spots: Vec<Spot>,
+    /// 正した親の番号（`pages` と同じ並び。[`ring::parents`]）。親子の線は、`pages` の親でなく、これで引く。
+    pub parents: Vec<Option<usize>>,
 }
 
 impl Data {
-    /// 作り物のデータ（段 0 の骨）。
-    pub fn sample() -> Self {
-        let pages = capture_deck_core::sample::pages();
+    /// クロールの一覧と、走っているクロールのページから作る。点の場所と、正した親も決める。
+    pub fn new(crawls: Vec<Crawl>, pages: Vec<Page>) -> Self {
         Self {
-            crawls: capture_deck_core::sample::crawls(),
+            crawls,
             spots: ring::layout(&pages),
+            parents: ring::parents(&pages),
             pages,
         }
+    }
+
+    /// 作り物のデータ（段 0 の骨）。
+    pub fn sample() -> Self {
+        Self::new(
+            capture_deck_core::sample::crawls(),
+            capture_deck_core::sample::pages(),
+        )
     }
 }
 
@@ -46,5 +56,67 @@ pub fn page_color(palette: &Palette, state: PageState) -> Color32 {
         PageState::Captured => palette.ok,
         PageState::Failed => palette.bad,
         PageState::Pending => palette.line,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use capture_deck_core::crawl::{Page, PageState};
+
+    use super::*;
+    use crate::text::Lang;
+    use crate::theme;
+
+    /// 親の番号が決まりに合わない（範囲の外・自分自身・自分より後ろ・無い）ページの並び。
+    fn broken() -> Vec<Page> {
+        let page = |parent, depth, state| Page {
+            path: "/".to_owned(),
+            parent,
+            depth,
+            state,
+            reason: None,
+        };
+        vec![
+            page(None, 0, PageState::Captured),
+            page(Some(99), 1, PageState::Captured),
+            page(Some(2), 1, PageState::Failed),
+            page(Some(5), 2, PageState::Pending),
+            page(None, 2, PageState::Pending),
+            page(Some(1), 3, PageState::Captured),
+        ]
+    }
+
+    #[test]
+    fn 決まりに合わない親の番号でも_卓と空間を描ける() {
+        let data = Data::new(capture_deck_core::sample::crawls(), broken());
+        assert_eq!(
+            data.parents,
+            [None, Some(0), Some(0), Some(0), Some(0), Some(1)]
+        );
+        let palette = theme::of(capture_deck_core::view::View::Deck);
+        let mut command = String::new();
+        egui::__run_test_ui(|ui| {
+            deck::show(ui, Lang::Ja, palette, &data, &mut command);
+        });
+        egui::__run_test_ui(|ui| {
+            space::show(ui, Lang::Ja, palette, &data);
+        });
+    }
+
+    #[test]
+    fn ページが無くても_描ける() {
+        let data = Data::new(capture_deck_core::sample::crawls(), Vec::new());
+        let palette = theme::of(capture_deck_core::view::View::Space);
+        let mut command = String::new();
+        let mut selected = 0;
+        egui::__run_test_ui(|ui| {
+            deck::show(ui, Lang::Ja, palette, &data, &mut command);
+        });
+        egui::__run_test_ui(|ui| {
+            space::show(ui, Lang::Ja, palette, &data);
+        });
+        egui::__run_test_ui(|ui| {
+            table::show(ui, Lang::Ja, palette, &data, &mut selected);
+        });
     }
 }

@@ -43,9 +43,9 @@ impl Camera {
         // 縦の軸の回りに回す。
         let (sin, cos) = self.yaw.sin_cos();
         let (x, z) = (x * cos - z * sin, x * sin + z * cos);
-        // 見下ろす（横の軸の回りに回す）。
+        // 見下ろす（横の軸の回りに回す）: 奥の点ほど、画面の上へ寄る。
         let (sin, cos) = self.pitch.sin_cos();
-        let (y, z) = (y * cos - z * sin, y * sin + z * cos);
+        let (y, z) = (y * cos + z * sin, -y * sin + z * cos);
         let depth = z + self.distance;
         (depth > 0.05).then(|| ([x / depth, -y / depth], depth))
     }
@@ -100,6 +100,26 @@ mod tests {
         // 上の点は、画面の上（負）に写る。
         let (up, _) = camera.project([0.0, 1.0, 0.0]).expect("目の前");
         assert!(up[1] < 0.0);
+    }
+
+    #[test]
+    fn 見下ろすと_床の奥の点は_手前の点より上に写る() {
+        let camera = Camera {
+            yaw: 0.0,
+            pitch: 0.42,
+            distance: 7.5,
+        };
+        let floor = -1.4;
+        let (near, near_depth) = camera.project([0.0, floor, -3.0]).expect("目の前");
+        let (far, far_depth) = camera.project([0.0, floor, 3.0]).expect("目の前");
+        // 画面の下が正。奥の点の方が、小さい（上に在る）。
+        assert!(far[1] < near[1], "{far:?} {near:?}");
+        assert!(far_depth > near_depth);
+        // 床は、目の高さより下（画面の下の半分）に写る。
+        assert!(near[1] > 0.0);
+        // 見下ろしているので、真上の点は、目に近づく（原点より近い）。
+        let (_, up_depth) = camera.project([0.0, 1.0, 0.0]).expect("目の前");
+        assert!(up_depth < camera.distance);
     }
 
     #[test]

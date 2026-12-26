@@ -22,6 +22,21 @@ impl Spot {
     }
 }
 
+/// `pages` の親の番号を、決まりどおりに正す。答えは `pages` と同じ並び。
+///
+/// 起点（頭）には親が無い。ほかは、自分より前の番号だけを親と認め、親の番号が自分以後を指す・無い物は、起点の子にする。
+/// 置き方（[`layout`]）と、親子の線を描く所が、同じこの答えを使う（壊れたデータでも、範囲の外を引かない）。
+pub fn parents(pages: &[Page]) -> Vec<Option<usize>> {
+    pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| match index {
+            0 => None,
+            _ => Some(page.parent.filter(|parent| *parent < index).unwrap_or(0)),
+        })
+        .collect()
+}
+
 /// `pages` の点の場所を決める。答えは `pages` と同じ並び。
 ///
 /// 起点は真ん中。子は、親の持ち場（角度の幅）を、自分の下の葉の数で分け合い、その真ん中に立つ。だから親子は近くに並び、
@@ -31,17 +46,8 @@ impl Spot {
 pub fn layout(pages: &[Page]) -> Vec<Spot> {
     let count = pages.len();
     // 親の番号（決まりに合わない物は、起点の子にする）。起点（頭）には無い。
-    let parent_of = |index: usize| -> Option<usize> {
-        if index == 0 {
-            return None;
-        }
-        Some(
-            pages[index]
-                .parent
-                .filter(|parent| *parent < index)
-                .unwrap_or(0),
-        )
-    };
+    let parents = parents(pages);
+    let parent_of = |index: usize| parents[index];
     // 下の葉の数（葉は 1）。子は親より後ろに並ぶので、後ろから足し上げる。
     let mut weight = vec![0u32; count];
     for index in (0..count).rev() {
@@ -142,6 +148,27 @@ mod tests {
     #[test]
     fn 同じ並びには_同じ答えを返す() {
         assert_eq!(layout(&tree()), layout(&tree()));
+    }
+
+    #[test]
+    fn 親の番号は_自分より前の物だけを認める() {
+        let pages = vec![
+            page(None, 0),
+            page(Some(0), 1),
+            page(Some(1), 2),
+            // 範囲の外・自分自身・自分より後ろ・無い。
+            page(Some(99), 1),
+            page(Some(4), 1),
+            page(Some(6), 1),
+            page(None, 1),
+        ];
+        assert_eq!(
+            parents(&pages),
+            [None, Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+        );
+        // 起点が親を名指していても、起点には親が無い。
+        assert_eq!(parents(&[page(Some(3), 0)]), [None]);
+        assert_eq!(parents(&[]), []);
     }
 
     #[test]
