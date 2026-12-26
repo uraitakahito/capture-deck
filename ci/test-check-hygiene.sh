@@ -48,6 +48,10 @@ case_of "example の先に続く domain は落ちる" ng notes.txt "tester""@""e
 case_of "日本語の名の file も見る" ng "docs/メモ.md" "置き場は $home"
 case_of "空白の在る名の file も見る" ng "docs/my notes.md" "置き場は $home"
 case_of "鍵の頭は落ちる" ng key.txt "-----BEGIN RSA ""PRIVATE KEY-----"
+case_of "許しの文の一覧では、作者の mail は通る" ok licenses/web.third-party.txt "  - some-crate (authors: Someone <$real>)"
+case_of "許しの文の一覧でも、home の path は落ちる" ng licenses/web.third-party.txt "built at $home"
+case_of "許しの文の一覧でも、鍵の頭は落ちる" ng licenses/web.third-party.txt "-----BEGIN RSA ""PRIVATE KEY-----"
+case_of "ほかの file の、作者の形の mail は落ちる" ng notes/authors.txt "  - some-crate (authors: Someone <$real>)"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "ok: ci/check-hygiene.sh の試験"

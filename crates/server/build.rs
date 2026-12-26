@@ -26,6 +26,8 @@ fn main() {
     // まだ無い時は、crate の folder を見張る（`web/` が出来ると、変わったと分かる）。
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=web-src");
+    // 許しの文の一覧（src/web.rs が埋め込む）。
+    println!("cargo:rerun-if-changed=../../licenses/web.third-party.txt");
     if web.is_dir() {
         println!("cargo:rerun-if-changed=web");
     } else {

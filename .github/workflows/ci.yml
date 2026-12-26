@@ -79,6 +79,40 @@ jobs:
       - run: ci/test-check-hygiene.sh
       # public の repo に、home の path・mail・鍵の頭が入っていないか（ci/strings-deny.txt）と、秘密の走査。
       - run: ci/check-hygiene.sh
+  licenses:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
+      # cargo-about は cargo metadata で依存を読む。
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # 版を上げる時は、版と digest（release の *.sha256 の字）を一緒に替える。
+      - name: cargo-about を入れる（版と checksum を固定）
+        env:
+          CARGO_ABOUT_VERSION: 0.9.3
+          CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          name="cargo-about-${CARGO_ABOUT_VERSION}-x86_64-unknown-linux-musl"
+          mkdir -p "$HOME/about-tools/bin"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/cargo-about.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/${CARGO_ABOUT_VERSION}/${name}.tar.gz"
+          echo "${CARGO_ABOUT_SHA256}  $RUNNER_TEMP/cargo-about.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$HOME/about-tools/bin" --strip-components=1 "$name/cargo-about"
+          echo "$HOME/about-tools/bin" >> "$GITHUB_PATH"
+      # 入れてある許しの文の一覧（licenses/web.third-party.txt）が、今の依存から作った物と同じか。
+      - run: ci/licenses.sh --check
+      # 違った時は、作り直した物を残す（手元に cargo-about が無くても、これを取って commit できる）。
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licenses
+          path: target/licenses/web.third-party.txt
+          retention-days: 3
+          if-no-files-found: ignore
   advisories:
     runs-on: ubuntu-latest
     timeout-minutes: 10

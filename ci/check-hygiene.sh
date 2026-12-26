@@ -22,8 +22,13 @@ strip_example_mail() {
 }
 
 # 1. 止める字の形。形を書いている 3 つの file と、依存の一覧（Cargo.lock。crate の出どころの URL だけを持つ）は外す。
+# 第三者の許しの文の一覧（licenses/web.third-party.txt）は、mail の形だけを見ない: crate の作者が公開している名と mail が、
+# 許しの文の一部として載る（ci/licenses.sh が作る物で、手では書かない）。home の path と鍵の頭は、ほかの file と同じに見る。
 # file の名は、NUL で区切って読む（既定の出し方は、日本語の字や空白を持つ名を引用の形に替えるので、その file を開けない）。
 patterns=$(grep -v -E '^(#|$)' ci/strings-deny.txt)
+# mail の形の行（`@` を持つ行）を除いた形。
+patterns_without_mail=$(printf '%s\n' "$patterns" | grep -v -F '@')
+[ -n "$patterns_without_mail" ] || ng "ci/strings-deny.txt から、mail のほかの形を読めない"
 found=0
 seen=0
 while IFS= read -r -d '' file; do
@@ -34,7 +39,11 @@ while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   seen=$((seen + 1))
   # 字でない file（絵など）は、字として読める所だけを見る。
-  hits=$(strip_example_mail <"$file" | grep -a -n -E -e "$patterns" || true)
+  case "$file" in
+    licenses/web.third-party.txt) wanted=$patterns_without_mail ;;
+    *) wanted=$patterns ;;
+  esac
+  hits=$(strip_example_mail <"$file" | grep -a -n -E -e "$wanted" || true)
   if [ -n "$hits" ]; then
     printf '%s\n' "$hits" | while IFS= read -r hit; do printf '%s:%s\n' "$file" "$hit" >&2; done
     found=1

@@ -38,7 +38,7 @@ macro_rules! asset {
     };
 }
 
-static ASSETS: [Asset; 5] = [
+static ASSETS: [Asset; 6] = [
     asset!(
         "/static/app.css",
         "text/css; charset=utf-8",
@@ -60,6 +60,12 @@ static ASSETS: [Asset; 5] = [
         "/static/capture_deck_bg.wasm",
         "application/wasm",
         concat!(env!("OUT_DIR"), "/capture_deck_bg.wasm")
+    ),
+    // 画面（ブラウザに配る wasm）に入る、第三者の crate の許しの文の一覧（`ci/licenses.sh` が作って、repo に入れてある）。
+    asset!(
+        "/static/licenses.txt",
+        "text/plain; charset=utf-8",
+        "../../../licenses/web.third-party.txt"
     ),
 ];
 

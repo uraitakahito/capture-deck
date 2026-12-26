@@ -71,6 +71,19 @@ impl Shell {
                     log::error!("URL を書き替えられない: {error:?}");
                 }
             }
+            Effect::Open(url) => {
+                // 開いたページに、`window.opener` も referrer も渡さない。
+                let opened = web_sys::window().map(|window| {
+                    window.open_with_url_and_target_and_features(
+                        &url,
+                        "_blank",
+                        "noopener,noreferrer",
+                    )
+                });
+                if let Some(Err(error)) = opened {
+                    log::error!("{url} を開けない: {error:?}");
+                }
+            }
         }
     }
 

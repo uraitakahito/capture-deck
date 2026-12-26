@@ -31,6 +31,8 @@ cargo test --locked
 ci/check-hygiene.sh                     # 入れてはいけない字（home の path・mail・鍵）と、秘密の走査
 ```
 
+依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
+
 この repo は public。秘密・手元の path・本物のデータの写しを入れない。
 
 ## License
