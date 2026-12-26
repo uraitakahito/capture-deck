@@ -1,0 +1,40 @@
+# capture-deck の server。画面を配る。段 0 では、静的な file と /healthz だけを持つ（サインインと中継は段 1）。
+# binary は capture-deck-server（src/main.rs）。
+[package]
+name = "capture-deck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+# server を起こす binary。
+name = "capture-deck-server"
+path = "src/main.rs"
+
+[dependencies]
+# 画面の path の表（画面と同じ物）。
+capture-deck-core = { path = "../core" }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+# HEAD の答えの本文の大きさを見る。
+http-body = "1"
+serde_json = "1"
+# 配る物の ETag（中身の SHA-256 の頭）。
+sha2 = "0.11"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
+# `Accept-Encoding: gzip` の問いに gzip で返す層。
+tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# 時刻つきの記録（stdout）。
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry"] }
+
+[dev-dependencies]
+# 答えの本文を読む。
+http-body-util = "0.1"
+# router を、待ち受けずに直に呼ぶ。
+tower = { version = "0.5", features = ["util"] }
+
+[lints.clippy]
+await_holding_lock = "deny"
+disallowed_methods = "deny"

@@ -1,0 +1,25 @@
+// この repo で、roster でメンバーを起こしたときの設定。書いていない欄は既定のまま。
+{
+  // roster push が、push の前に流す確かめ。CI（.github/workflows/ci.yml）の中で、手元で速く流せる物。
+  // 試験と wasm の build は CI に任せる。hygiene は gitleaks が要る。
+  "push": {
+    "checks": [
+      {
+        "name": "fmt",
+        "run": ["cargo", "fmt", "--all", "--check"],
+      },
+      {
+        "name": "clippy",
+        "run": ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
+      },
+      {
+        "name": "clippy-wasm",
+        "run": ["cargo", "clippy", "--locked", "--target", "wasm32-unknown-unknown", "-p", "capture-deck-core", "-p", "capture-deck-app", "--", "-D", "warnings"],
+      },
+      {
+        "name": "hygiene",
+        "run": ["ci/check-hygiene.sh"],
+      },
+    ],
+  },
+}

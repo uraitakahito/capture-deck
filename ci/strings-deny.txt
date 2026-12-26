@@ -1,0 +1,12 @@
+# repo の中の file にあってはいけない字の形（grep -E の 1 行 1 つ）。足す・減らすは PR で。
+# この file と ci/check-hygiene.sh・ci/test-check-hygiene.sh は、検査の対象から外す（形そのものを書いているため）。
+# home の path（書いた人の名が入る）
+/Users/
+/home/[a-z]
+# mail の形（example の domain は、作り物の値として許す。下の ci/check-hygiene.sh）
+[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}
+# 秘密の鍵と token の頭
+BEGIN [A-Z ]*PRIVATE KEY
+gh[pousr]_[A-Za-z0-9]{30,}
+github_pat_
+AKIA[0-9A-Z]{16}

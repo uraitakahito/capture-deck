@@ -1,0 +1,106 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # 弱点の知らせは commit と関わりなく出るので、週に 1 度も流す（月曜 00:00 UTC。流すのは job advisories だけ）。
+    - cron: "0 0 * * 1"
+permissions:
+  contents: read
+env:
+  # 秘密の走査の道具。版と、release の checksums.txt の値（linux_arm64）を一緒に上げる。
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+# action は commit の SHA で固定する（tag は後から中身が替わりうる）。
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # runner が黙って固まった job を、既定の 6 時間は待たない。
+    # 上限は step でなく job に付ける: step の上限は runner が数えるので、runner ごと固まると効かない。
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
+      # rust-toolchain.toml の版が入る。
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo fmt --all --check
+      # 塞ぐ呼び出し（clippy.toml の disallowed-methods）と、鍵を握ったままの await も、ここで落ちる。
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # 説明の中の、切れた link も落とす。
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings -A rustdoc::private_intra_doc_links
+  web:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
+      # rust-toolchain.toml の版と、wasm32-unknown-unknown の target が入る。
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # wasm の時だけ build する code（ブラウザの入口）と、画面も使う core を、wasm の clippy で見る。
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p capture-deck-core -p capture-deck-app -- -D warnings
+      # wasm-bindgen の CLI（ci/build-web.sh が、版と digest を固め、使うたびに見る）。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/capture-deck-wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/build-web.sh') }}
+      # 画面を WebAssembly にして、server が埋め込む置き場に置く。
+      - run: ci/build-web.sh
+      # その画面を埋め込んだ server の試験（job test は、代わりの物を埋め込んで流す）。
+      - run: cargo test --locked -p capture-deck
+        env:
+          DECK_EXPECT_WEB: built
+  hygiene:
+    if: github.event_name != 'schedule'
+    # gitleaks の checksum を、arm64 の物で固定している。
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
+      - name: gitleaks を入れる（版と checksum を固定）
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_arm64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+      # 検査そのものの試験（通すべき物を通し、止めるべき物を止めるか）。
+      - run: ci/test-check-hygiene.sh
+      # public の repo に、home の path・mail・鍵の頭が入っていないか（ci/strings-deny.txt）と、秘密の走査。
+      - run: ci/check-hygiene.sh
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
+      # cargo-deny は cargo metadata で依存を読む。
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # release の binary を、版と checksum を固定して置く。取りだけを 3 度まで取り直し、checksum の違いはすぐ落とす。
+      - name: cargo-deny を入れる（版と checksum を固定）
+        env:
+          CARGO_DENY_VERSION: 0.22.0
+          CARGO_DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          mkdir -p "$HOME/deny-tools/bin"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$HOME/deny-tools/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$HOME/deny-tools/bin" >> "$GITHUB_PATH"
+      # 弱点と、crate の license（一緒に配れる物か）。決まりは deny.toml。
+      - run: cargo deny --workspace check advisories licenses
