@@ -22,13 +22,15 @@ strip_example_mail() {
 }
 
 # 1. 止める字の形。形を書いている 3 つの file と、依存の一覧（Cargo.lock。crate の出どころの URL だけを持つ）は外す。
+# 第三者の許しの文の一覧（licenses/web.third-party.txt）も外す: crate の作者が公開している名と mail が、許しの文の
+# 一部として載る（ci/licenses.sh が作る物で、手では書かない）。
 # file の名は、NUL で区切って読む（既定の出し方は、日本語の字や空白を持つ名を引用の形に替えるので、その file を開けない）。
 patterns=$(grep -v -E '^(#|$)' ci/strings-deny.txt)
 found=0
 seen=0
 while IFS= read -r -d '' file; do
   case "$file" in
-    ci/strings-deny.txt | ci/check-hygiene.sh | ci/test-check-hygiene.sh | Cargo.lock) continue ;;
+    ci/strings-deny.txt | ci/check-hygiene.sh | ci/test-check-hygiene.sh | Cargo.lock | licenses/web.third-party.txt) continue ;;
   esac
   # git の一覧に在るのに無い file は、消したがまだ commit していない物。
   [ -f "$file" ] || continue

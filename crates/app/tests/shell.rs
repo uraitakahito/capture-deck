@@ -137,6 +137,17 @@ fn 切り替えると_色の組も替わる() {
 }
 
 #[test]
+fn ライセンスの_link_は_許しの文の一覧を_新しいタブで開く頼みを積む() {
+    let mut harness = opened("/crawls", "?view=table");
+    harness.get_by_label("ライセンス").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Open("/static/licenses.txt".to_owned())]
+    );
+}
+
+#[test]
 fn 同じ見せ方を押しても_何も頼まない() {
     let mut harness = opened("/crawls", "?view=deck");
     harness.get_by_label("卓").click();

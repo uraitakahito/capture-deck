@@ -12,11 +12,16 @@ use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{self, Data};
 
+/// 許しの文の一覧の URL（server が配る）。
+const LICENSES: &str = "/static/licenses.txt";
+
 /// 画面が、外の層に頼む事。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// ブラウザの URL を、この path と `?…` に書き替える（履歴は増やさない）。
     Url(String),
+    /// この URL を、新しいタブで開く。
+    Open(String),
 }
 
 /// 画面。
@@ -100,6 +105,15 @@ impl App {
                         chosen = view;
                     }
                 }
+                // 右の端に、画面に入っている第三者のソフトウェアの許しの文の一覧への link。
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = RichText::new(text::licenses(self.lang))
+                        .color(palette.mute)
+                        .small();
+                    if ui.link(label).clicked() {
+                        self.effects.push(Effect::Open(LICENSES.to_owned()));
+                    }
+                });
             });
         });
         CentralPanel::default().show(ui, |ui| match self.screen {

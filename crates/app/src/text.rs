@@ -76,6 +76,11 @@ pub fn crawl_state(lang: Lang, state: capture_deck_core::crawl::CrawlState) -> &
     }
 }
 
+/// 許しの文の一覧への link の字。
+pub fn licenses(lang: Lang) -> &'static str {
+    t(lang, "ライセンス", "Licenses")
+}
+
 /// 知らない URL を開いた時の知らせ。
 pub fn lost(lang: Lang) -> &'static str {
     match lang {
