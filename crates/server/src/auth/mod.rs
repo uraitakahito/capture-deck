@@ -11,7 +11,7 @@
 //! | 戻り先 | 画面の path だけ。ほかは `/` | 同じ（`capture_deck_core::screen::is_back_path`） |
 //! | セッションの id | 24 byte の乱数 | 同じ |
 //! | セッションの置き場 | メモリと、dev だけ file | メモリだけ（file は持たない） |
-//! | セッションの寿命と数 | 期限も上限も無い | サインインから 30 日・[`flow::MAX_SESSIONS`] 個まで |
+//! | セッションの寿命と数 | 期限も上限も無い | サインインから 30 日・[`flow::MAX_SESSIONS`] 個まで（手元の 1 人の道具なので、ブラウザ数個と、サインアウトせずに閉じた分を見込んだ数。超えたら、サインインの古い物から捨てる） |
 //! | サインインの途中の数 | 上限が無い | [`flow::MAX_PENDING`] 個まで |
 //! | cookie の名 | `workbench_session` | [`http::SESSION_COOKIE`]（127.0.0.1 の cookie は port をまたいで届くので、名を分ける） |
 //! | IdP の行き先 | どこでも | この機械の中の http だけ（発行元も、discovery の言う行き先も。[`crate::outbound`]） |

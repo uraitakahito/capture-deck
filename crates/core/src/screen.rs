@@ -30,6 +30,12 @@ impl Screen {
     }
 }
 
+/// server が、画面でない物に使う path の頭の語（サインインの道・生きているかの道・配る物・上流への中継）。
+/// **画面の path は、この語で始めない**: 始めると、その道が画面に取られる（サインインの後の戻り先にもなる）。
+pub const SERVER_HEADS: [&str; 7] = [
+    "login", "callback", "logout", "healthz", "static", "api", "wacz",
+];
+
 /// サインインの後に戻す先として覚える長さの上限（state と一緒にメモリに持つので、際限なく受けない）。
 pub const MAX_BACK: usize = 2000;
 
@@ -60,6 +66,15 @@ pub fn is_back_path(href: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 画面の_path_の頭の語は_server_の道の名を取らない() {
+        for screen in Screen::ALL {
+            let head = screen.path().trim_start_matches('/').split('/').next();
+            let head = head.expect("頭の語");
+            assert!(!SERVER_HEADS.contains(&head), "{}", screen.path());
+        }
+    }
 
     #[test]
     fn 画面の_path_は_戻り先にできる() {
