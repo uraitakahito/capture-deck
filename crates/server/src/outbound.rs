@@ -1,0 +1,170 @@
+//! この server から外へ送る HTTP（IdP へ。後で、上流の capture-ledger へも）。
+//!
+//! 送る先は、**この機械の中（loopback）の http だけ**。capture-deck は、手元の開発の一式とだけ話す: 外の host へ送る
+//! 備え（TLS）を持たないので、token を付けた要求が、平文で機械の外へ出る道を作らない。[`Http::send`] が、送る前に
+//! 毎回見る（設定の検査を通らない道が後でできても、ここで止まる）。
+use std::error::Error;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Request, StatusCode, Uri};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+
+/// loopback の host の書き方。
+const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// `url` が、この機械の中の http の URL なら、読んだ形を返す。
+///
+/// 通すのは、scheme が `http`、host が `127.0.0.1`・`localhost`・`[::1]` の物だけ。`user@host` の形は断る（host の
+/// 見まちがいの元）。
+pub fn loopback(url: &str) -> Option<Uri> {
+    let uri: Uri = url.parse().ok()?;
+    is_loopback(&uri).then_some(uri)
+}
+
+fn is_loopback(uri: &Uri) -> bool {
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    let host = authority.host();
+    let known = LOOPBACK_HOSTS
+        .iter()
+        .any(|name| host.eq_ignore_ascii_case(name));
+    uri.scheme_str() == Some("http") && known && !authority.as_str().contains('@')
+}
+
+/// 送れなかった訳。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// 送る先が、この機械の中の http でない（送っていない）。
+    NotLoopback,
+    /// 届かない・途中で切れた。中身は、つなぎの誤りの文（要求の見出しと本文は入らない）。
+    Unreachable(String),
+    /// 決めた時間の内に、答えが終わらなかった。
+    TooSlow,
+    /// 答えの本文が、決めた大きさを越えた。
+    TooLarge,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotLoopback => f.write_str("the destination is not http on this machine"),
+            Self::Unreachable(cause) => write!(f, "unreachable ({cause})"),
+            Self::TooSlow => f.write_str("no answer in time"),
+            Self::TooLarge => f.write_str("the answer is too large"),
+        }
+    }
+}
+
+/// 受けた答え（本文は、みな読んだ後）。
+#[derive(Debug)]
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
+/// 外へ送る口。
+#[derive(Clone, Debug)]
+pub struct Http {
+    client: Client<HttpConnector, Full<Bytes>>,
+    patience: Duration,
+}
+
+impl Http {
+    /// `patience` は、要求 1 つ（つなぐ所から、本文を読み終えるまで）に待つ長さ。
+    pub fn new(patience: Duration) -> Self {
+        Self {
+            client: Client::builder(TokioExecutor::new()).build(HttpConnector::new()),
+            patience,
+        }
+    }
+
+    /// `request` を送り、答えを本文ごと受ける。本文は `limit` byte まで。行き先を移す答え（3xx）は、追わずにそのまま返す。
+    pub async fn send(
+        &self,
+        request: Request<Full<Bytes>>,
+        limit: usize,
+    ) -> Result<Answer, Failure> {
+        if !is_loopback(request.uri()) {
+            return Err(Failure::NotLoopback);
+        }
+        let exchange = async {
+            let response = self
+                .client
+                .request(request)
+                .await
+                .map_err(|error| Failure::Unreachable(chain(&error)))?;
+            let (parts, body) = response.into_parts();
+            let body = Limited::new(body, limit)
+                .collect()
+                .await
+                .map_err(|error| {
+                    if error.downcast_ref::<LengthLimitError>().is_some() {
+                        Failure::TooLarge
+                    } else {
+                        Failure::Unreachable(chain(error.as_ref()))
+                    }
+                })?
+                .to_bytes();
+            Ok(Answer {
+                status: parts.status,
+                headers: parts.headers,
+                body,
+            })
+        };
+        tokio::time::timeout(self.patience, exchange)
+            .await
+            .unwrap_or(Err(Failure::TooSlow))
+    }
+}
+
+/// 誤りと、その元をたどった文（`a: b: c`）。
+fn chain(error: &(dyn Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(inner) = source {
+        text.push_str(": ");
+        text.push_str(&inner.to_string());
+        source = inner.source();
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn この機械の中の_http_を見分ける() {
+        for url in [
+            "http://127.0.0.1:4566/pool",
+            "http://localhost:4566/p",
+            "http://LOCALHOST:4566/p",
+            "http://[::1]:4566/p",
+            "http://127.0.0.1/",
+        ] {
+            assert!(loopback(url).is_some(), "{url}");
+        }
+        for url in [
+            "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_example",
+            "https://127.0.0.1:4566/p",
+            "http://127.0.0.1.idp.example/p",
+            "http://192.168.1.10:4566/p",
+            "http://127.0.0.2:4566/p",
+            "http://user@127.0.0.1:4566/p",
+            "http://127.0.0.1@example.com/p",
+            "http://localhost.:4566/p",
+            "//127.0.0.1:4566/p",
+            "/p",
+            "",
+            "not a url",
+        ] {
+            assert!(loopback(url).is_none(), "{url}");
+        }
+    }
+}
