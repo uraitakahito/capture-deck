@@ -10,6 +10,7 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
+use crate::views::{self, Data};
 
 /// 画面が、外の層に頼む事。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,12 @@ pub struct App {
     /// 見た目を当てた見せ方（替わったら、当て直す）。
     styled: Option<View>,
     effects: Vec<Effect>,
+    /// 描くデータ（段 0 は作り物）。
+    data: Data,
+    /// 表で選んだクロールの番号。
+    selected: usize,
+    /// 卓のコマンドの行に打った字。
+    command: String,
 }
 
 impl App {
@@ -41,6 +48,9 @@ impl App {
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
             effects: Vec::new(),
+            data: Data::sample(),
+            selected: 0,
+            command: String::new(),
         }
     }
 
@@ -93,7 +103,15 @@ impl App {
             });
         });
         CentralPanel::default().show(ui, |ui| match self.screen {
-            Some(Screen::Crawls) => self.skeleton(ui),
+            Some(Screen::Crawls) => match self.view {
+                View::Table => {
+                    views::table::show(ui, self.lang, palette, &self.data, &mut self.selected);
+                }
+                View::Deck => {
+                    views::deck::show(ui, self.lang, palette, &self.data, &mut self.command);
+                }
+                View::Space => views::space::show(ui, self.lang, palette, &self.data),
+            },
             None => {
                 ui.label(text::lost(self.lang));
             }
@@ -105,17 +123,5 @@ impl App {
             // 色の組が替わるので、すぐ描き直す。
             ui.ctx().request_repaint();
         }
-    }
-
-    /// 骨の画面: 見せ方の説明と、中身がまだ無い事だけを出す。
-    fn skeleton(&self, ui: &mut Ui) {
-        let palette = theme::of(self.view);
-        let title = format!(
-            "{} — {}",
-            text::view_name(self.lang, self.view),
-            text::view_about(self.lang, self.view)
-        );
-        ui.heading(RichText::new(title).color(palette.accent));
-        ui.label(RichText::new(text::not_yet(self.lang)).color(palette.mute));
     }
 }

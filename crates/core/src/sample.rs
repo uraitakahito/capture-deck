@@ -1,0 +1,267 @@
+//! 作り物のデータ。段 0 の骨の画面が、中身の形を見せるために使う。
+//!
+//! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
+//! サインインと中継の段で、capture-ledger の答えに替える。
+use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
+
+/// 決まった並びの数を出す（線形合同法）。同じ種からは、いつも同じ並びが出る。
+struct Dice(u32);
+
+impl Dice {
+    /// 0 以上 `below` 未満の数。
+    fn roll(&mut self, below: u32) -> u32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.0 >> 8) % below
+    }
+}
+
+/// 起点の下の節の名。
+const SECTIONS: [&str; 7] = [
+    "world", "tech", "economy", "politics", "culture", "sports", "archive",
+];
+
+/// 走っているクロール（[`crawls`] の頭）のページの並び。親が子より前。
+///
+/// 深さ 0（起点）と 1 は済み、深さ 2 は途中、深さ 3 は待ち。取れなかったページが 3 つ在る。
+pub fn pages() -> Vec<Page> {
+    let mut dice = Dice(607);
+    let mut pages = vec![Page {
+        path: "/".to_owned(),
+        parent: None,
+        depth: 0,
+        state: PageState::Captured,
+        reason: None,
+    }];
+    // 取れなかったページ（深さ 2 の、何番目か）と、その訳。
+    let failures = [(4, "503"), (11, "timeout"), (16, "robots")];
+    let mut second = 0;
+    for section in SECTIONS {
+        let top = pages.len();
+        pages.push(Page {
+            path: format!("/{section}/"),
+            parent: Some(0),
+            depth: 1,
+            state: PageState::Captured,
+            reason: None,
+        });
+        for child in 0..4 + dice.roll(5) {
+            let middle = pages.len();
+            let reason = failures
+                .iter()
+                .find(|(at, _)| *at == second)
+                .map(|(_, reason)| *reason);
+            // 深さ 2 は、前から 6 割ほどが済んでいる。
+            let state = match reason {
+                Some(_) => PageState::Failed,
+                None if second < 24 => PageState::Captured,
+                None => PageState::Pending,
+            };
+            second += 1;
+            pages.push(Page {
+                path: format!("/{section}/{child:02}/"),
+                parent: Some(top),
+                depth: 2,
+                state,
+                reason,
+            });
+            if state != PageState::Captured {
+                continue;
+            }
+            for leaf in 0..1 + dice.roll(5) {
+                pages.push(Page {
+                    path: format!("/{section}/{child:02}/{leaf:02}.html"),
+                    parent: Some(middle),
+                    depth: 3,
+                    state: PageState::Pending,
+                    reason: None,
+                });
+            }
+        }
+    }
+    pages
+}
+
+/// クロールの一覧（新しい順）。頭が、走っているクロール（ページは [`pages`]）。
+pub fn crawls() -> Vec<Crawl> {
+    let tally = Tally::of(&pages());
+    let done = |id: &str, origin: &str, state, captured, failed, links, started: &str| {
+        // 辿らなかったクロール（起点の 1 枚だけ・1 枚も取れなかった）の深さは 0。
+        let depth = match state {
+            CrawlState::SinglePage | CrawlState::Failed => 0,
+            _ => 2,
+        };
+        Crawl {
+            id: id.to_owned(),
+            origin: origin.to_owned(),
+            state,
+            depth,
+            max_depth: depth,
+            captured,
+            failed,
+            pending: 0,
+            links,
+            started: started.to_owned(),
+        }
+    };
+    vec![
+        Crawl {
+            id: "7c1e0a42".to_owned(),
+            origin: "news.example.jp/".to_owned(),
+            state: CrawlState::Running,
+            depth: 2,
+            max_depth: 3,
+            captured: tally.captured,
+            failed: tally.failed,
+            pending: tally.pending,
+            links: 1204,
+            started: "05:41:07".to_owned(),
+        },
+        done(
+            "7c1e09f1",
+            "docs.example.org/guide/",
+            CrawlState::Completed,
+            64,
+            0,
+            312,
+            "05:02:33",
+        ),
+        done(
+            "7c1e09b8",
+            "shop.example.com/",
+            CrawlState::CompletedWithFailures,
+            197,
+            3,
+            2881,
+            "04:00:00",
+        ),
+        done(
+            "7c1e0977",
+            "blog.example.net/2026/12/",
+            CrawlState::SinglePage,
+            1,
+            0,
+            0,
+            "03:18:45",
+        ),
+        done(
+            "7c1e0931",
+            "city.example.org/",
+            CrawlState::Failed,
+            0,
+            1,
+            0,
+            "02:47:12",
+        ),
+        done(
+            "7c1e08e0",
+            "lab.example.jp/papers/",
+            CrawlState::Completed,
+            41,
+            0,
+            207,
+            "01:30:09",
+        ),
+        done(
+            "7c1e0862",
+            "wiki.example.org/Main",
+            CrawlState::Completed,
+            200,
+            0,
+            5430,
+            "12-26 22:05",
+        ),
+        done(
+            "7c1e0811",
+            "museum.example.jp/",
+            CrawlState::Completed,
+            88,
+            0,
+            940,
+            "12-26 20:40",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ページは_親が前に在り_深さが親より_1_つ深い() {
+        let pages = pages();
+        assert_eq!(pages[0].parent, None);
+        assert_eq!(pages[0].depth, 0);
+        for (index, page) in pages.iter().enumerate().skip(1) {
+            let parent = page.parent.expect("起点のほかは親を持つ");
+            assert!(parent < index, "{index}");
+            assert_eq!(page.depth, pages[parent].depth + 1, "{index}");
+        }
+    }
+
+    #[test]
+    fn 取れなかったページは_3_つで_訳を持つ() {
+        let pages = pages();
+        let failed: Vec<_> = pages
+            .iter()
+            .filter(|page| page.state == PageState::Failed)
+            .collect();
+        assert_eq!(failed.len(), 3);
+        for page in &pages {
+            assert_eq!(page.reason.is_some(), page.state == PageState::Failed);
+        }
+    }
+
+    #[test]
+    fn 待ちのページの下に_ページは無い() {
+        let pages = pages();
+        for page in &pages {
+            if let Some(parent) = page.parent {
+                assert_eq!(pages[parent].state, PageState::Captured, "{}", page.path);
+            }
+        }
+    }
+
+    #[test]
+    fn 同じ並びを_いつも返す() {
+        assert_eq!(pages(), pages());
+        assert!(pages().len() > 80);
+    }
+
+    #[test]
+    fn 走っているクロールの数は_ページの数と合う() {
+        let crawls = crawls();
+        let running = &crawls[0];
+        assert_eq!(running.state, CrawlState::Running);
+        assert_eq!(running.total() as usize, pages().len());
+        let tally = Tally::of(&pages());
+        assert_eq!(running.failed, tally.failed);
+        assert_eq!(running.pending, tally.pending);
+    }
+
+    #[test]
+    fn 辿らなかったクロールの深さは_0() {
+        for crawl in crawls() {
+            let flat = matches!(crawl.state, CrawlState::SinglePage | CrawlState::Failed);
+            assert_eq!(crawl.max_depth == 0, flat, "{}", crawl.id);
+            assert!(crawl.depth <= crawl.max_depth, "{}", crawl.id);
+        }
+    }
+
+    #[test]
+    fn host_は_example_の物だけ() {
+        for crawl in crawls() {
+            let host = crawl.origin.split('/').next().unwrap_or_default();
+            assert!(
+                [
+                    ".example.jp",
+                    ".example.org",
+                    ".example.com",
+                    ".example.net"
+                ]
+                .iter()
+                .any(|tail| host.ends_with(tail)),
+                "{host}"
+            );
+        }
+    }
+}
