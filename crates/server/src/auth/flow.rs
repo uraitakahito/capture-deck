@@ -250,14 +250,26 @@ impl Sessions {
 mod tests {
     use super::*;
 
-    /// 呼ぶたびに違う、決まった並びの「乱数」。
+    /// 呼ぶたびに違う、決まった並びの「乱数」。呼んだ回の番号（64 bit）を頭の 8 byte に書くので、何度呼んでも重ならない。
     fn counting() -> impl FnMut(&mut [u8]) {
-        let mut next = 0u8;
+        let mut calls = 0u64;
         move |bytes: &mut [u8]| {
-            for byte in bytes {
-                next = next.wrapping_add(1);
-                *byte = next;
-            }
+            calls += 1;
+            assert!(
+                bytes.len() >= 8,
+                "試験の乱数は、8 byte より短い頼みを区別できない"
+            );
+            bytes.fill(0xa5);
+            bytes[..8].copy_from_slice(&calls.to_be_bytes());
+        }
+    }
+
+    #[test]
+    fn 試験の乱数は_上限の数より多く呼んでも重ならない() {
+        let mut random = counting();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..(MAX_PENDING * 2 + MAX_SESSIONS) * 2 {
+            assert!(seen.insert(token(&mut random, 16)));
         }
     }
 
