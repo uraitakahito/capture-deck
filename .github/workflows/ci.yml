@@ -22,6 +22,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
       # rust-toolchain.toml の版が入る。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: cargo fmt --all --check
@@ -38,6 +41,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
       # rust-toolchain.toml の版と、wasm32-unknown-unknown の target が入る。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       # wasm の時だけ build する code（ブラウザの入口）と、画面も使う core を、wasm の clippy で見る。
@@ -60,12 +66,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
       - name: gitleaks を入れる（版と checksum を固定）
         run: |
           curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_arm64.tar.gz"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
           sudo tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+      # 検査そのものの試験（通すべき物を通し、止めるべき物を止めるか）。
+      - run: ci/test-check-hygiene.sh
       # public の repo に、home の path・mail・鍵の頭が入っていないか（ci/strings-deny.txt）と、秘密の走査。
       - run: ci/check-hygiene.sh
   advisories:
@@ -73,6 +84,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # どの job も push しない。job の token を、後の step から読める所に残さない。
+          persist-credentials: false
       # cargo-deny は cargo metadata で依存を読む。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       # release の binary を、版と checksum を固定して置く。取りだけを 3 度まで取り直し、checksum の違いはすぐ落とす。

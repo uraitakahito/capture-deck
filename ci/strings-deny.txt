@@ -1,5 +1,5 @@
 # repo の中の file にあってはいけない字の形（grep -E の 1 行 1 つ）。足す・減らすは PR で。
-# この file と ci/check-hygiene.sh は、検査の対象から外す（形そのものを書いているため）。
+# この file と ci/check-hygiene.sh・ci/test-check-hygiene.sh は、検査の対象から外す（形そのものを書いているため）。
 # home の path（書いた人の名が入る）
 /Users/
 /home/[a-z]

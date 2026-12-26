@@ -129,6 +129,22 @@ async fn head_は_get_と同じ頭で_本文が無い() {
 }
 
 #[tokio::test]
+async fn gzip_を受ける_head_も_縮めない長さを返す() {
+    let got = get("/static/capture_deck_bg.wasm").await;
+    let length = header_of(&got, "content-length").to_owned();
+    let response = send(
+        Method::HEAD,
+        "/static/capture_deck_bg.wasm",
+        &[("host", HOST), ("accept-encoding", "gzip")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(header_of(&response, "content-length"), length);
+    assert_eq!(header_of(&response, "content-encoding"), "");
+    assert_eq!(text(response).await, "");
+}
+
+#[tokio::test]
 async fn 画面の_path_には_html_を_csp_付きで返す() {
     for path in ["/", "/crawls", "/crawls?view=table"] {
         let response = get(path).await;

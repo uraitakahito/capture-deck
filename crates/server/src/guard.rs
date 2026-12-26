@@ -45,6 +45,8 @@ pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) ->
         return next.run(request).await;
     }
     *request.method_mut() = Method::GET;
+    // 本文は捨てるので、縮めさせない（縮めると、捨てる本文を縮める手間が掛かり、長さも分からなくなる）。
+    request.headers_mut().remove(header::ACCEPT_ENCODING);
     let (mut parts, body) = next.run(request).await.into_parts();
     // 本文を捨てる前に、大きさが決まっていれば Content-Length を付ける（付けずに捨てると、外の層が空の本文の 0 を付ける）。
     if !parts.headers.contains_key(header::CONTENT_LENGTH)
