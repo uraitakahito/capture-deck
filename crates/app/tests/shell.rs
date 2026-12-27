@@ -2912,6 +2912,63 @@ fn 動きを切ると_空間は_描き直しを頼み続けない() {
     assert!(opened("/crawls", "?view=space").try_run().is_err());
 }
 
+/// `at` を 1 度押す（押して、離す）。
+fn press_at(harness: &Harness<'static, App>, at: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+}
+
+#[test]
+fn 空間で_二度押しでカメラを戻しても_選びは残る() {
+    let camera = |harness: &Harness<'static, App>| harness.state().status()["camera"].clone();
+    let picked = |harness: &Harness<'static, App>| harness.state().status()["picked"].clone();
+    // 試験の枠は、入力 1 つごとに 1 回描き、1 回で時を進める。二度押しの間（0.3 秒）に 2 度の押しが収まるように、
+    // 1 回で進む時を、短くする（0.05 秒）。
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.05)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, app: &mut App| app.ui(ui),
+            App::new(Lang::Ja, "/crawls", "?view=space&motion=off&pick=3"),
+        );
+    harness.run_steps(3);
+    let chosen = picked(&harness);
+    assert!(!chosen.is_empty());
+    // 点の無い所（上の真ん中。起点より上には、点が無い）。
+    let empty = egui::pos2(640.0, 150.0);
+    harness.hover_at(empty);
+    harness.run_steps(1);
+
+    // 回してから、二度押す: 1 度目で解けた選びが、2 度目で戻り、カメラも戻る。
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(picked(&harness), "");
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(camera(&harness), "0.60 0.42 1.00");
+    assert_eq!(picked(&harness), chosen);
+
+    // 間を空けて（1 秒）、1 度だけ押せば、選びは解ける（カメラは、替わらない）。
+    harness.run_steps(20);
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    press_at(&harness, empty);
+    harness.run_steps(20);
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
+    assert_eq!(picked(&harness), "");
+}
+
 #[test]
 fn 空間で_ページを選ぶと_カードに出し_解ける() {
     let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
@@ -2929,7 +2986,9 @@ fn 空間で_ページを選ぶと_カードに出し_解ける() {
     assert!(harness.query_by_label("PAGE").is_none());
     // 無いページは、選ばない。
     harness.state_mut().pick_page(100_000);
-    assert_eq!(harness.state().status()["picked"], "");
+    assert_eq!(harness.state().status()["picked"], ""); // URL の pick=<数> で、作り物のデータのページを選んだ形で開ける（写しのため）。
+    let picked_by_url = App::new(Lang::Ja, "/crawls", "?view=space&motion=off&pick=3");
+    assert_eq!(picked_by_url.status()["picked"], picked);
 }
 
 #[test]

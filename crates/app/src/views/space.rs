@@ -8,7 +8,7 @@ use capture_deck_core::crawl::{Crawl, PageState};
 use capture_deck_core::space::{self, Camera, LENS, drawn, pick, reach, tiers};
 use egui::{Align2, Area, Frame, Id, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
-use super::{Data, page_color, state_color, tag_state, tag_text};
+use super::{Data, density, page_color, state_color, tag_state, tag_text};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -47,6 +47,8 @@ pub struct SpaceState {
     pub touched: Option<f64>,
     /// 選んだページの鍵（[`capture_deck_core::crawl::Page::key`]）。
     pub picked: Option<String>,
+    /// 最後の、1 度の押しの前の選びと、押した時刻（二度押しの 1 度目で替えた選びを、戻すため）。
+    undo: Option<(Option<String>, f64)>,
 }
 
 impl Default for SpaceState {
@@ -57,6 +59,7 @@ impl Default for SpaceState {
             zoom: 1.0,
             touched: None,
             picked: None,
+            undo: None,
         }
     }
 }
@@ -186,6 +189,8 @@ pub fn show(
         offset += 1.0;
     }
 
+    // ページが多い時は、点・線・光を、数に合わせて細く薄くする（卓の輪と、同じ決め）。
+    let dense = density(data.pages.len());
     // 点を写す。
     let seen: Vec<Option<(Pos2, f32)>> = points.iter().map(|point| to_screen(*point)).collect();
 
@@ -198,7 +203,19 @@ pub fn show(
         pick(&flat, [pointer.x, pointer.y], PICK_REACH)
     });
     // 押して選ぶ（点の無い所を押すと、選びを解く）。Esc でも、解く。引いて回した時は、選びを替えない。
-    if response.clicked() {
+    // 二度押し（カメラを戻す）は、選びを替えない: 1 度目の押しで替えた選びを、押す前の物に戻す（2 度の押しが、同じ
+    // 描きに届いた時は、何も替えていない）。
+    if response.double_clicked() {
+        let within = ui
+            .ctx()
+            .options(|options| options.input_options.max_double_click_delay);
+        if let Some((before, at)) = state.undo.take()
+            && time - at <= within
+        {
+            state.picked = before;
+        }
+    } else if response.clicked() {
+        state.undo = Some((state.picked.clone(), time));
         state.picked = hovered.map(|index| data.pages[index].key.clone());
     }
     if state.picked.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {
@@ -236,8 +253,16 @@ pub fn show(
             Some(chosen) if parent == chosen => {
                 Stroke::new(near + 0.4, palette.accent.gamma_multiply(0.9))
             }
-            Some(_) => Stroke::new(near, palette.ok.gamma_multiply(dim * near.min(1.0) * 0.45)),
-            None => Stroke::new(near, palette.ok.gamma_multiply(dim * near.min(1.0))),
+            Some(_) => Stroke::new(
+                near * dense.max(0.6),
+                palette
+                    .ok
+                    .gamma_multiply(dim * near.min(1.0) * 0.45 * dense),
+            ),
+            None => Stroke::new(
+                near * dense.max(0.6),
+                palette.ok.gamma_multiply(dim * near.min(1.0) * dense),
+            ),
         };
         painter.line_segment([from, at], stroke);
     }
@@ -249,8 +274,8 @@ pub fn show(
         };
         let stroke = match picked {
             Some(_) if touches => Stroke::new(1.4, palette.warn),
-            Some(_) => Stroke::new(1.0, palette.warn.gamma_multiply(0.10)),
-            None => Stroke::new(1.0, palette.warn.gamma_multiply(0.28)),
+            Some(_) => Stroke::new(1.0, palette.warn.gamma_multiply(0.10 * dense)),
+            None => Stroke::new(1.0, palette.warn.gamma_multiply(0.28 * dense)),
         };
         painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 5.0, 4.0));
     }
@@ -273,8 +298,9 @@ pub fn show(
         // 起点か（起点が 2 つ以上のクロールでは、いくつも在る）。
         let (reach, color, strength) = match (data.parents[*index].is_none(), page.state) {
             (true, _) => (52.0, palette.fg, 0.7),
-            (_, PageState::Failed) => (34.0, palette.accent, 0.8),
-            (_, PageState::Captured) => (24.0, palette.ok, 0.5),
+            // 取れなかったページは、数が多くても、目立つままにする。
+            (_, PageState::Failed) => (34.0 * dense.max(0.7), palette.accent, 0.8),
+            (_, PageState::Captured) => (24.0 * dense, palette.ok, 0.5 * dense),
             (_, PageState::Pending | PageState::Skipped) => continue,
         };
         sparks.add(at, reach * near, color, strength * near.min(1.0));
@@ -285,9 +311,9 @@ pub fn show(
         let root = data.parents[index].is_none();
         let size = match (root, data.pages[index].state) {
             (true, _) => 8.0,
-            (_, PageState::Failed) => 5.0,
-            (_, PageState::Captured) => 4.0,
-            (_, PageState::Pending | PageState::Skipped) => 2.6,
+            (_, PageState::Failed) => 5.0 * dense.max(0.7),
+            (_, PageState::Captured) => 4.0 * dense.max(0.5),
+            (_, PageState::Pending | PageState::Skipped) => 2.6 * dense.max(0.5),
         };
         size * near
     };
@@ -542,9 +568,11 @@ fn card(
 ) {
     let margin = 16.0;
     let anchor = corner.pos_in_rect(&rect.shrink(margin));
+    // 初めから、濃く出す（現れる時に、ゆっくり濃くする効果は、使わない。カードの字が、読めない間を作らない）。
     Area::new(Id::unique(id))
         .fixed_pos(anchor)
         .pivot(corner)
+        .fade_in(false)
         .show(ui.ctx(), |ui| {
             Frame::new()
                 .fill(palette.panel.gamma_multiply(0.85))

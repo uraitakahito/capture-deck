@@ -441,6 +441,11 @@ impl App {
 
     /// `path` と `search` の画面を開いた形にする（作った時）。
     fn opened(mut self, path: &str, search: &str) -> Self {
+        // `?pick=<数>`: 作り物のデータの、その番号のページを、空間で選んだ形で開く（写しと、見た目の確かめのため。
+        // 本物のデータは、まだ読めていないので、効かない）。
+        if let Some(index) = number_in(search, "pick=") {
+            self.pick_page(index);
+        }
         let screen = Screen::parse(path);
         self.read_conditions(screen.as_ref(), search);
         self.show(screen);
@@ -1819,10 +1824,15 @@ impl App {
 
 /// URL の `?…` の `sample=<数>`（作り物のページの数）。無い・数でなければ `None`。
 fn sample_size(search: &str) -> Option<usize> {
+    number_in(search, "sample=")
+}
+
+/// URL の `?…` の、`name`（`sample=` など）で始まる初めの対の数。無い・数でなければ `None`。
+fn number_in(search: &str, name: &str) -> Option<usize> {
     search
         .trim_start_matches('?')
         .split('&')
-        .find_map(|pair| pair.strip_prefix("sample="))
+        .find_map(|pair| pair.strip_prefix(name))
         .and_then(|size| size.parse().ok())
 }
 
