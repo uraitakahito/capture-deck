@@ -16,11 +16,17 @@
 //! 順に意味が在る: 先に capture-ledger へ訊くので、**見てよい archive でなければ、daemon まで行かない**。絞るのは、権限を
 //! 持っている側。daemon には、鍵でなく URL を渡すので、daemon は何も持たない。
 //!
-//! 決まりは、capture-workbench の `src/wacz.mjs` と同じ。違える所: id は 16 進の小文字と `-` だけ・数は 0 以上の整数だけ・
-//! 検証を頼む POST は、この画面のページからの物だけを受ける（`Origin` を見る）。
+//! 決まりは、capture-workbench の `src/wacz.mjs` と同じ。違える所:
+//!
+//! - id は UUID の形だけ・数は 0 以上の整数だけ（`count`・`length` は 1 以上）。
+//! - 検証を頼む POST は、この画面のページからの物だけを受ける（`Origin` を見る）。
+//! - **daemon の答えの型を、ここでも見る。** WACZ の中身は、撮った相手の site の物で、書いた人を信じられない。本文の道
+//!   （`record/body`）は、絵の型（[`RASTER`]）の答えだけを通し、いつも `Content-Security-Policy: sandbox` を付ける。
+//!   ほかの道の答えは、いつも JSON として返す。daemon も同じ絞りを持つが、daemon の版や宛先が替わっても、この画面の
+//!   origin で、撮った中身が文書や script として開かれないようにする。
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::Full;
 use percent_encoding::percent_decode_str;
@@ -28,13 +34,22 @@ use percent_encoding::percent_decode_str;
 use crate::App;
 use crate::auth::flow::Secret;
 use crate::outbound::Http;
-use crate::relay::{self, Outgoing, PASS_BYTES};
+use crate::relay::routes::is_uuid;
+use crate::relay::{self, Outgoing, PASS_BYTES, PASS_TEXT};
 use crate::signin::session_of;
 
 /// 検証の報告の言語。daemon が辞書を持つ言語のうち、画面が持つ物。
 pub const LOCALES: [&str; 2] = ["ja", "en"];
 /// 検証の profile。`spec` は仕様が求める事、`browserhive` は、その上に BrowserHive の WACZ の profile が求める事。
 pub const PROFILES: [&str; 2] = ["spec", "browserhive"];
+/// 本文の道（`record/body`）が通す、絵の型。**SVG は入れない**（script を持てる）。
+pub const RASTER: [&str; 5] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+];
 /// JSON の数として、ずれずに運べる上限（2^53 - 1）。
 const MAX_NUMBER: u64 = 9_007_199_254_740_991;
 /// WACZ の中の path の長さの上限。
@@ -101,7 +116,7 @@ impl Op {
 /// 読んだ道。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Route<'a> {
-    /// archive の id（16 進の小文字と `-` だけ）。
+    /// archive の id（UUID の形）。
     pub archive: &'a str,
     pub op: Op,
     /// `?` より後ろ（無ければ空）。
@@ -112,12 +127,8 @@ pub struct Route<'a> {
 pub fn parse(target: &str) -> Option<Route<'_>> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let (archive, name) = path.strip_prefix("/wacz/")?.split_once('/')?;
-    let id = (1..=64).contains(&archive.len())
-        && archive
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-');
     let op = Op::ALL.into_iter().find(|op| op.name() == name)?;
-    id.then_some(Route { archive, op, query })
+    is_uuid(archive).then_some(Route { archive, op, query })
 }
 
 /// 引数の誤り（400 で返す）。句と、値の名。
@@ -168,15 +179,18 @@ pub fn params_for(
             .map(serde_json::Value::from)
             .ok_or(BadParam::Required("path"))
     };
-    // 0 以上の整数だけ（符号・小数・指数・空白の付いた形は、数として受けない）。
-    let number = |name: &'static str| {
+    // `least` 以上の整数だけ（符号・小数・指数・空白の付いた形は、数として受けない）。
+    let number_from = |name: &'static str, least: u64| {
         text(name)
             .filter(|digits| digits.len() <= 16 && digits.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|digits| digits.parse::<u64>().ok())
-            .filter(|number| *number <= MAX_NUMBER)
+            .filter(|number| (least..=MAX_NUMBER).contains(number))
             .map(serde_json::Value::from)
             .ok_or(BadParam::Required(name))
     };
+    let number = |name: &'static str| number_from(name, 0);
+    // 数える引数（行の数・byte の長さ）は、1 以上（daemon が、0 を断る）。
+    let amount = |name: &'static str| number_from(name, 1);
     let mut params = serde_json::Map::new();
     match op {
         Op::Validate => {
@@ -198,7 +212,7 @@ pub fn params_for(
         Op::Lines | Op::Records => {
             params.insert("path".to_owned(), path()?);
             params.insert("from".to_owned(), number("from")?);
-            params.insert("count".to_owned(), number("count")?);
+            params.insert("count".to_owned(), amount("count")?);
         }
         Op::Line => {
             params.insert("path".to_owned(), path()?);
@@ -207,7 +221,7 @@ pub fn params_for(
         Op::Record | Op::RecordBody => {
             params.insert("path".to_owned(), path()?);
             params.insert("offset".to_owned(), number("offset")?);
-            params.insert("length".to_owned(), number("length")?);
+            params.insert("length".to_owned(), amount("length")?);
         }
     }
     Ok(params)
@@ -297,7 +311,7 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
     };
     if !signed.status().is_success() {
         // 通った答えでなければ、capture-ledger の答えをそのまま返し、daemon は呼ばない。
-        return relay::pass(signed, &PASS_BYTES, false);
+        return relay::pass(signed, &PASS_TEXT, false);
     }
     let Some(url) = signed_url(signed).await else {
         return relay::told(
@@ -326,7 +340,7 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
         );
     };
     match validator.http.open(call).await {
-        Ok(answer) => relay::pass(answer, &PASS_BYTES, false),
+        Ok(answer) => answer_for(route.op, answer),
         // 何が居ないかを言う。訳は、つなぎの誤りの文（要求の本文は入らないので、署名付きの URL は載らない）。
         Err(failure) => relay::told(
             StatusCode::BAD_GATEWAY,
@@ -337,6 +351,52 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
         ),
     }
 }
+
+/// daemon の答えを、道の種類に合う型の時だけ、ブラウザへ返す。
+///
+/// - 本文の道の、通った答え: 絵の型（[`RASTER`]）だけ。ほかの型は 502（撮った中身を、文書や script として開かせない）。
+///   `Content-Security-Policy: sandbox` を、daemon が付けていなくても付ける。
+/// - ほかの答え（JSON の道・誤りの答え）: いつも JSON として返す（daemon が別の型を言っても、その型では返さない）。
+fn answer_for(op: Op, answer: Response<Body>) -> Response {
+    let kind = answer
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        });
+    if op == Op::RecordBody && answer.status().is_success() {
+        if !kind.is_some_and(|kind| RASTER.contains(&kind.as_str())) {
+            return relay::told(
+                StatusCode::BAD_GATEWAY,
+                &serde_json::json!({ "error": "not a raster image" }),
+            );
+        }
+        let mut response = relay::pass(answer, &PASS_BYTES, false);
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox"),
+        );
+        return response;
+    }
+    let json = kind.is_some_and(|kind| kind == "application/json");
+    let mut response = relay::pass(answer, &JSON_ANSWER, false);
+    if !json {
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+    }
+    response
+}
+
+/// JSON の答えで、daemon の答えから通す見出し。
+const JSON_ANSWER: [HeaderName; 2] = [header::CONTENT_TYPE, header::CACHE_CONTROL];
 
 /// capture-ledger の答え（`{"url": "…"}`）から、署名付きの URL を読む。読めなければ `None`。
 async fn signed_url(signed: Response<Body>) -> Option<Secret> {
@@ -369,10 +429,8 @@ mod tests {
             parse(&format!("/wacz/{ID}/lines")).map(|route| route.query),
             Some("")
         );
-        assert_eq!(
-            parse("/wacz/abc/validate").map(|route| route.archive),
-            Some("abc")
-        );
+        // id は、UUID の形だけ（capture-ledger も、UUID だけを受ける）。
+        assert_eq!(parse("/wacz/abc/validate"), None);
     }
 
     #[test]
@@ -386,11 +444,13 @@ mod tests {
             "/wacz/..%2f/lines",
             "/wacz/../lines",
             "/wacz/a%2Fb/lines",
-            "/wacz/abc/unknown",
-            "/wacz/abc/lines/",
-            "/wacz/abc/record/body/x",
-            "/wacz/abc/Record",
-            "/wacz/abc",
+            "/wacz/5b0c0003-6a1e-4000-8000-000000000003/unknown",
+            "/wacz/5b0c0003-6a1e-4000-8000-000000000003/lines/",
+            "/wacz/5b0c0003-6a1e-4000-8000-000000000003/record/body/x",
+            "/wacz/5b0c0003-6a1e-4000-8000-000000000003/Record",
+            "/wacz/5b0c0003-6a1e-4000-8000-000000000003",
+            "/wacz/5b0c0003/lines",
+            "/wacz/5B0C0003-6A1E-4000-8000-000000000003/lines",
             "/api/wacz/abc/lines",
             long.as_str(),
             "",
@@ -494,5 +554,21 @@ mod tests {
             json(Op::Validate, "profile=strict"),
             Err(BadParam::UnknownProfile("strict".to_owned()))
         );
+    }
+
+    #[test]
+    fn 数える引数は_1_以上_始まりと位置は_0_から() {
+        let required = |name| Err(BadParam::Required(name));
+        assert_eq!(json(Op::Lines, "path=a&from=0&count=0"), required("count"));
+        assert_eq!(
+            json(Op::Records, "path=a&from=0&count=0"),
+            required("count")
+        );
+        assert_eq!(
+            json(Op::Record, "path=a&offset=0&length=0"),
+            required("length")
+        );
+        assert!(json(Op::Record, "path=a&offset=0&length=1").is_ok());
+        assert!(json(Op::Line, "path=a&n=0").is_ok());
     }
 }

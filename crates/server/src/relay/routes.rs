@@ -21,7 +21,7 @@ fn is_id(text: &str) -> bool {
 }
 
 /// UUID の形（8-4-4-4-12 の、16 進の小文字）。
-fn is_uuid(text: &str) -> bool {
+pub(crate) fn is_uuid(text: &str) -> bool {
     let groups: Vec<&str> = text.split('-').collect();
     let hex = |part: &str| {
         part.bytes()

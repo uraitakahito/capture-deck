@@ -17,8 +17,8 @@ use crate::refusal;
 /// - `Host` が `127.0.0.1:<port>` か `localhost:<port>`（`port` は待ち受けている port）でなければ断る。よその site が、
 ///   自分の名前をこの機械に向け直して届ける要求（DNS rebinding）は、`Host` がその site の名になるので、ここで止まる。
 ///   どの道でも見る（読む道だけでも、開いたままのブラウザを通して中身が読まれる）。
-/// - 読む method（`GET`・`HEAD`）のほかを断る。サインインの道は `GET` だけ。中継の道（`/api/…`）の method は、ここでは
-///   見ずに、中継が自分で決める（書く道の POST は、決まった形だけ。`crate::relay`）。
+/// - 読む method（`GET`・`HEAD`）のほかを断る。サインインの道は `GET` だけ。中継の道（`/api/…`）と、WACZ の中身を読む道
+///   （`/wacz/…`）の method は、ここでは見ずに、道が自分で決める（`crate::relay`・`crate::wacz`）。
 ///
 /// `HEAD` は `GET` にして通し、答えの本文を捨てる（状態と header は `GET` と同じ）。
 pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) -> Response {

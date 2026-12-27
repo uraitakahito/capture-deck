@@ -508,3 +508,133 @@ async fn 署名付きの_url_は_どの答えにも出ない() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn 本文の道は_絵の型の答えだけを通し_いつも_sandbox_を付ける() {
+    let desk = Desk::start().await;
+    let body_route = format!("/wacz/{ID}/record/body?path=a&offset=0&length=8");
+    let reply = |kind: &str| Reply {
+        status: StatusCode::OK,
+        headers: vec![("content-type", kind.to_owned())],
+        body: b"<svg onload=alert(1)><script>alert(1)</script>".to_vec(),
+    };
+    // 絵の型なら通す。daemon が sandbox を付けていなくても、ここで付ける。
+    for kind in [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "IMAGE/PNG; x=1",
+    ] {
+        desk.validator.reply(reply(kind));
+        let response = desk.get(&body_route).await;
+        assert_eq!(response.status(), StatusCode::OK, "{kind}");
+        assert_eq!(
+            header_of(&response, "content-security-policy"),
+            Some("sandbox"),
+            "{kind}"
+        );
+        assert_eq!(
+            header_of(&response, "x-content-type-options"),
+            Some("nosniff"),
+            "{kind}"
+        );
+    }
+    // 撮った中身を、文書や script として開ける型は、通さない。
+    for kind in [
+        "text/html",
+        "text/html; charset=utf-8",
+        "image/svg+xml",
+        "application/xhtml+xml",
+        "text/xml",
+        "application/javascript",
+        "text/javascript",
+        "application/json",
+        "application/octet-stream",
+    ] {
+        desk.validator.reply(reply(kind));
+        let response = desk.get(&body_route).await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{kind}");
+        assert_eq!(
+            header_of(&response, "content-type"),
+            Some("application/json; charset=utf-8"),
+            "{kind}"
+        );
+        let text = String::from_utf8_lossy(&bytes(response).await).into_owned();
+        assert!(
+            !text.contains("<script>") && text.contains("not a raster image"),
+            "{kind}: {text}"
+        );
+    }
+    // 型を言わない答えも、通さない。
+    desk.validator.reply(Reply {
+        status: StatusCode::OK,
+        headers: Vec::new(),
+        body: b"<script>alert(1)</script>".to_vec(),
+    });
+    assert_eq!(
+        desk.get(&body_route).await.status(),
+        StatusCode::BAD_GATEWAY
+    );
+}
+
+#[tokio::test]
+async fn json_の道と誤りの答えは_daemon_が何と言っても_json_として返す() {
+    let desk = Desk::start().await;
+    for (status, target) in [
+        (
+            StatusCode::OK,
+            format!("/wacz/{ID}/lines?path=a&from=0&count=1"),
+        ),
+        (
+            StatusCode::OK,
+            format!("/wacz/{ID}/record?path=a&offset=0&length=1"),
+        ),
+        // 本文の道の、誤りの答え（daemon が、絵でない中身を断った時など）。
+        (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            format!("/wacz/{ID}/record/body?path=a&offset=0&length=1"),
+        ),
+    ] {
+        for kind in ["text/html", "image/svg+xml", "text/plain"] {
+            desk.validator.reply(Reply {
+                status,
+                headers: vec![
+                    ("content-type", kind.to_owned()),
+                    ("content-security-policy", "script-src *".to_owned()),
+                ],
+                body: b"<script>alert(1)</script>".to_vec(),
+            });
+            let response = desk.get(&target).await;
+            assert_eq!(response.status(), status, "{target} {kind}");
+            assert_eq!(
+                header_of(&response, "content-type"),
+                Some("application/json; charset=utf-8"),
+                "{target} {kind}"
+            );
+            assert_eq!(
+                header_of(&response, "content-security-policy"),
+                None,
+                "{target} {kind}"
+            );
+            assert_eq!(
+                header_of(&response, "x-content-type-options"),
+                Some("nosniff"),
+                "{target} {kind}"
+            );
+        }
+    }
+    // JSON の答えは、型をそのまま通す。
+    desk.validator.reply(Reply::json(
+        StatusCode::OK,
+        &serde_json::json!({ "lines": [] }),
+    ));
+    let response = desk
+        .get(&format!("/wacz/{ID}/lines?path=a&from=0&count=1"))
+        .await;
+    assert_eq!(
+        header_of(&response, "content-type"),
+        Some("application/json; charset=utf-8")
+    );
+}
