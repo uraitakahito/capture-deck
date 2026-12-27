@@ -8,7 +8,8 @@
 - IdP と話す所（まだ、どの道にもつないでいない）: discovery を読む・code を token に替える・refresh token で取り直す・IdP からも出る URL。送る先は、この機械の中の http だけ。
 - サインインの道: `/login`・`/callback`・`/logout`。設定（`DECK_OIDC_ISSUER`・`DECK_OIDC_CLIENT_ID`）が在れば、画面は、サインインした人にだけ配る。無ければ、今までどおり誰にでも配る。`/healthz` に、設定の有る無し（`signIn`）と、この要求の人（`signedIn`）を足した。
 - capture-ledger への中継（`/api/*`）: サインインした人の token を付けて運び、答えをそのまま返す。401 で 1 度だけ取り直す。書く道は、決まった形の POST だけで、この画面のページからの JSON だけを受ける（1 MiB まで）。中継の先は `DECK_LEDGER_URL`（既定 `http://127.0.0.1:7070`。この機械の中の http だけ）。
-- WACZ の中身を読む道（`/wacz/<id>/<op>`。検証・行・レコード・レコードの本文の 6 つ）: capture-ledger に署名付きの URL をもらい、WACZ を検証する daemon（`DECK_VALIDATOR_URL`。既定 `http://127.0.0.1:7180`）に渡して、答えを返す。署名付きの URL は、外へ出さない。
+- WACZ の中身を読む道（`/wacz/<id>/<op>`。検証・行・レコード・レコードの本文の 6 つ）: capture-ledger に署名付きの URL をもらい、WACZ を検証する daemon（`DECK_VALIDATOR_URL`。既定 `http://127.0.0.1:7180`）に渡して、答えを返す。署名付きの URL は、外へ出さない（検証の daemon の答えに混ざっていても、消してから返す）。
+- 中継の字の道と、WACZ の JSON の答えに、`Cache-Control: no-store` を付ける。
 
 ## 0.1.0
 

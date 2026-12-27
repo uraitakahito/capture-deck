@@ -24,8 +24,7 @@ const HOST: &str = "127.0.0.1:7090";
 const ORIGIN: &str = "http://127.0.0.1:7090";
 const ID: &str = "5b0c0003-6a1e-4000-8000-000000000003";
 /// 偽の capture-ledger が返す、署名付きの URL（作り物）。
-const SIGNED: &str =
-    "http://127.0.0.1:8333/bucket/a.wacz?X-Amz-Signature=SIGNED-HIDDEN&X-Amz-Expires=300";
+const SIGNED: &str = "http://127.0.0.1:8333/bucket/a.wacz?X-Amz-Signature=SIGNED-HIDDEN-0123456789&X-Amz-Expires=300";
 
 struct Desk {
     deck: Router,
@@ -646,5 +645,91 @@ async fn json_の道と誤りの答えは_daemon_が何と言っても_json_と�
     assert_eq!(
         header_of(&response, "content-type"),
         Some("application/json; charset=utf-8")
+    );
+}
+
+#[tokio::test]
+async fn daemon_の答えに署名付きの_url_が混ざっていても_消してから返す() {
+    let desk = Desk::start().await;
+    let lines = format!("/wacz/{ID}/lines?path=a&from=0&count=1");
+    let escaped = SIGNED.replace('&', "\\u0026");
+    let slashed = SIGNED.replace('/', "\\/");
+    for (status, body) in [
+        // daemon が、誤りの文に、渡された URL をそのまま書いた。
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(r#"{{"code":"fetchFailed","message":"cannot read {SIGNED}"}}"#),
+        ),
+        // JSON の中で、& や / が書き替わった形。
+        (
+            StatusCode::BAD_GATEWAY,
+            format!(r#"{{"message":"cannot read {escaped}"}}"#),
+        ),
+        (
+            StatusCode::BAD_GATEWAY,
+            format!(r#"{{"message":"cannot read {slashed}"}}"#),
+        ),
+        // 通った答えの中。
+        (
+            StatusCode::OK,
+            format!(r#"{{"lines":["a"],"source":"{SIGNED}"}}"#),
+        ),
+        // 署名の値だけ（store の誤りの答えが、値を書き返した形）。
+        (StatusCode::BAD_GATEWAY, r#"{"message":"upstream said <SignatureProvided>SIGNED-HIDDEN-0123456789</SignatureProvided>"}"#.to_owned()),
+        // query だけ。
+        (
+            StatusCode::BAD_REQUEST,
+            r#"{"message":"bad query X-Amz-Signature=SIGNED-HIDDEN-0123456789&X-Amz-Expires=300"}"#.to_owned(),
+        ),
+    ] {
+        desk.validator.reply(Reply {
+            status,
+            headers: vec![("content-type", "application/json".to_owned())],
+            body: body.into_bytes(),
+        });
+        let response = desk.get(&lines).await;
+        assert_eq!(response.status(), status);
+        let text = shown(response).await;
+        assert!(
+            !text.contains("SIGNED-HIDDEN") && !text.contains("X-Amz"),
+            "{status}: {text}"
+        );
+        assert!(text.contains("(signed URL)"), "{status}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn json_の答えは_ブラウザの_cache_に残さない() {
+    let desk = Desk::start().await;
+    let lines = format!("/wacz/{ID}/lines?path=a&from=0&count=1");
+    // daemon が何も言わなければ、no-store。
+    desk.validator.reply(Reply::json(
+        StatusCode::OK,
+        &serde_json::json!({ "lines": ["a"] }),
+    ));
+    let response = desk.get(&lines).await;
+    assert_eq!(header_of(&response, "cache-control"), Some("no-store"));
+    assert_eq!(json(response).await, serde_json::json!({ "lines": ["a"] }));
+    // daemon が別の決めを言っていても、no-store。
+    desk.validator.reply(Reply {
+        status: StatusCode::OK,
+        headers: vec![
+            ("content-type", "application/json".to_owned()),
+            ("cache-control", "public, max-age=60".to_owned()),
+        ],
+        body: b"{}".to_vec(),
+    });
+    assert_eq!(
+        header_of(&desk.get(&lines).await, "cache-control"),
+        Some("no-store")
+    );
+    // capture-ledger が断った時の答えも、no-store。
+    desk.ledger.reply(Reply::json(
+        StatusCode::NOT_FOUND,
+        &serde_json::json!({ "error": "no such archive" }),
+    ));
+    assert_eq!(
+        header_of(&desk.get(&lines).await, "cache-control"),
+        Some("no-store")
     );
 }
