@@ -508,11 +508,11 @@ pub fn error_text(json: &str) -> Option<String> {
 /// [`Page`]）に直す: 浅い順に並べ替え（同じ深さの中は、答えの順のまま）、親を、並べ替えた後の番号にする。親の id が
 /// 答えに無い・自分より前に無いページは、親なしで返す（置き方 [`crate::ring`] が、起点の子として置く）。
 ///
-/// 読むのは、ページの木だけ。木に無い辺（`cross`）と、数のまとめ（`summary`）は、まだ読まない。
+/// 読むのは、ページの木と、木に無い辺（`cross`）。数のまとめ（`summary`）は、まだ読まない。
 ///
 /// 起点が 2 つ以上のクロール（`seeds` が複数）では、深さ 0 のページが、頭にいくつも並ぶ（どれも親なし）。置き方
 /// （[`crate::ring`]）は、それらをみな起点として、持ち場を分けて置く。
-pub fn links(json: &str) -> Result<Vec<Page>, Unreadable> {
+pub fn graph(json: &str) -> Result<Graph, Unreadable> {
     let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("links".to_owned()))?;
     let list = body
         .get("pages")
@@ -540,11 +540,63 @@ pub fn links(json: &str) -> Result<Vec<Page>, Unreadable> {
                 .filter(|parent| *parent < at)
         })
         .collect();
-    Ok(read
-        .into_iter()
-        .zip(parents)
-        .map(|((_, _, page), parent)| Page { parent, ..page })
-        .collect())
+    // 木に無い辺（もう行が在るページへのリンク）。`[リンクの在ったページの id, 行き先のページの id]` を、並べ替えた後の
+    // 番号の対にする。知らない id・自分への辺・重なった辺・親子の辺（木の辺と同じ対）は、落とす。親子の辺は、
+    // 子から親へ戻るリンク（ナビなど）も落とすので、残る数は、答えの `cross` の数より少ない事が在る（画面の数の字が、
+    // 「親子の間は除く」と言う）。
+    let mut cross: Vec<(usize, usize)> = Vec::new();
+    let pairs = body
+        .get("cross")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for pair in pairs.iter().take(CROSS_MAX) {
+        let end = |at: usize| {
+            pair.get(at)
+                .and_then(|id| id_of(Some(id)))
+                .and_then(|id| index.get(id.as_str()).copied())
+        };
+        let (Some(from), Some(to)) = (end(0), end(1)) else {
+            continue;
+        };
+        let tree = parents[from] == Some(to) || parents[to] == Some(from);
+        if from != to && !tree && !cross.contains(&(from, to)) {
+            cross.push((from, to));
+        }
+    }
+    let cross_truncated = body.get("crossTruncated").and_then(Value::as_bool) == Some(true)
+        || pairs.len() > CROSS_MAX;
+    let pages = read
+        .iter()
+        .zip(&parents)
+        .map(|((_, _, page), parent)| Page {
+            parent: *parent,
+            ..page.clone()
+        })
+        .collect();
+    Ok(Graph {
+        pages,
+        cross,
+        cross_truncated,
+    })
+}
+
+/// 木に無い辺を読む数の上限（capture-ledger の上限と同じ）。
+pub const CROSS_MAX: usize = 2000;
+
+/// リンクの構成の答えの、読めた物。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Graph {
+    /// ページ（親が子より前）。
+    pub pages: Vec<Page>,
+    /// 木に無い辺（リンクの在ったページの番号と、行き先のページの番号）。答えの並びのまま。
+    pub cross: Vec<(usize, usize)>,
+    /// 木に無い辺が、上限で切られている。
+    pub cross_truncated: bool,
+}
+
+/// リンクの構成の答えの、ページだけ（[`graph`] の `pages`）。
+pub fn links(json: &str) -> Result<Vec<Page>, Unreadable> {
+    graph(json).map(|graph| graph.pages)
 }
 
 /// ページ 1 枚を読む。答えは、(id, 親の id, ページ)。
@@ -953,6 +1005,44 @@ mod tests {
             crate::ring::parents(&read),
             read.iter().map(|page| page.parent).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn 木に無い辺を読む() {
+        let mut body: Value = serde_json::from_str(&graph(&[
+            link("p1", Some("p3"), 2, "https://example.com/a/b", "captured"),
+            link("p3", Some("p9"), 1, "https://example.com/a/", "captured"),
+            link("p5", Some("p9"), 1, "https://example.org/", "failed"),
+            link("p9", None, 0, "https://example.com/", "captured"),
+        ]))
+        .unwrap();
+        // 並べ替えた後の番号: p9 = 0・p3 = 1・p5 = 2・p1 = 3。
+        body["cross"] = serde_json::json!([
+            ["p1", "p5"],
+            ["p5", "p1"],
+            ["p1", "p5"],
+            ["p1", "p1"],
+            ["p3", "p9"],
+            ["p9", "p3"],
+            ["p1", "gone"],
+            ["p1"],
+            "p1",
+            ["p5", "p9"],
+        ]);
+        let read = super::graph(&body.to_string()).unwrap();
+        assert_eq!(read.pages.len(), 4);
+        // 重なった辺・自分への辺・親子の辺（どちら向きも）・知らない id・形の違う物は、落とす。向きは、残す。
+        assert_eq!(read.cross, [(3, 2), (2, 3)]);
+        assert!(!read.cross_truncated);
+        // p5 → p9 は、親子の辺（p5 の親が p9）なので、落ちている。
+        assert_eq!(read.pages[2].parent, Some(0));
+        // 切られた印を読む。`cross` が無い答えも、読める。
+        body["crossTruncated"] = serde_json::json!(true);
+        assert!(super::graph(&body.to_string()).unwrap().cross_truncated);
+        body.as_object_mut().unwrap().remove("cross");
+        assert_eq!(super::graph(&body.to_string()).unwrap().cross, []);
+        // ページだけを読む道は、今までどおり。
+        assert_eq!(links(&body.to_string()).unwrap(), read.pages);
     }
 
     #[test]
