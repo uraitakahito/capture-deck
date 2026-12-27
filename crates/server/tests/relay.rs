@@ -737,3 +737,36 @@ async fn healthz_は_書く道の本文の上限を言う() {
     let response = send(&desk.deck, Method::GET, "/healthz", &[], "").await;
     assert_eq!(json(response).await["writeLimit"], WRITE_LIMIT);
 }
+
+#[tokio::test]
+async fn 断る時の_allow_は_その行き先が受ける_method_を言う() {
+    let desk = Desk::start().await;
+    let page = [("origin", ORIGIN), ("content-type", "application/json")];
+    for (method, target, allow) in [
+        (Method::PUT, "/api/crawls".to_owned(), "GET, POST"),
+        (
+            Method::DELETE,
+            format!("/api/schedules/{UUID}/pause"),
+            "GET, POST",
+        ),
+        (
+            Method::POST,
+            format!("/api/crawls/{UUID}/replay-bundle/wacz"),
+            "GET, HEAD",
+        ),
+        (Method::PATCH, format!("/api/crawls/{UUID}"), "GET"),
+    ] {
+        let response = desk.ask(method.clone(), &target, &page, "").await;
+        assert_eq!(
+            response.status(),
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {target}"
+        );
+        assert_eq!(
+            header_of(&response, "allow"),
+            Some(allow),
+            "{method} {target}"
+        );
+    }
+    assert!(desk.ledger.asked().is_empty());
+}

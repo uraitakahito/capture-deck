@@ -79,16 +79,35 @@ fn not_signed_in(phrase: &'static str) -> Response {
     )
 }
 
-/// 読む method のほかを断る答え。
-fn get_only() -> Response {
+/// この行き先が受けない method を断る答え。`Allow` に、この行き先が受ける method を並べる。
+fn method_refused(target: &str) -> Response {
+    let allow = if routes::is_write_route(target) {
+        "GET, POST"
+    } else if routes::is_pack_route(target) {
+        "GET, HEAD"
+    } else {
+        "GET"
+    };
     let mut response = told(
         StatusCode::METHOD_NOT_ALLOWED,
-        &serde_json::json!({ "error": "GET only" }),
+        &serde_json::json!({ "error": "method not allowed" }),
     );
     response
         .headers_mut()
-        .insert(header::ALLOW, HeaderValue::from_static("GET"));
+        .insert(header::ALLOW, HeaderValue::from_static(allow));
     response
+}
+
+/// 本文を読めなかった訳が、大きさの上限か。
+fn too_large(error: &axum::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(inner) = source {
+        if inner.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = inner.source();
+    }
+    false
 }
 
 /// 書く道の門。この画面のページからの JSON だけを通す。断るなら、状態と句を返す。
@@ -227,7 +246,7 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
     let write = parts.method == Method::POST && routes::is_write_route(target);
     let head = parts.method == Method::HEAD && routes::is_pack_route(target);
     if !write && !head && parts.method != Method::GET {
-        return get_only();
+        return method_refused(target);
     }
     if write && let Some((status, phrase)) = write_refusal(&parts.headers) {
         tracing::info!(reason = phrase, path = %parts.uri.path(), "refused");
@@ -248,10 +267,17 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
     let body = if write {
         match axum::body::to_bytes(body, WRITE_LIMIT).await {
             Ok(bytes) => Some(bytes),
-            Err(_) => {
+            Err(error) if too_large(&error) => {
                 return told(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     &serde_json::json!({ "error": "body too large", "params": { "limit": WRITE_LIMIT } }),
+                );
+            }
+            // 途中で切れた・区切りが壊れている。
+            Err(_) => {
+                return told(
+                    StatusCode::BAD_REQUEST,
+                    &serde_json::json!({ "error": "bad body" }),
                 );
             }
         }
