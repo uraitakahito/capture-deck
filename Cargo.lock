@@ -302,6 +302,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "js-sys",
  "log",
  "naga",
  "serde_json",

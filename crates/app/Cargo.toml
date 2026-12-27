@@ -24,6 +24,8 @@ bytemuck = { version = "1", features = ["derive"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # egui を canvas に描く枠。描くのは wgpu（WebGPU。無ければ WebGL2）。
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts"] }
+# 今の時刻（`Date.now()`）を読む。
+js-sys = "0.3"
 log = "0.4"
 # CLI（ci/build-web.sh が取る）と同じ版でなければ動かないので、版を 1 つに決める。上げる時は、ci/build-web.sh の表も一緒に。
 wasm-bindgen = "=0.2.130"

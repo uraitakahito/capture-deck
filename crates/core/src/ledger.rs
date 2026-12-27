@@ -3,6 +3,8 @@
 //! - `GET /healthz`（この server の答え）→ [`Health`]: サインインの設定が在るか・誰としてサインインしているか。
 //! - `GET /api/crawls`（capture-ledger の答え。server が中継する）→ [`Crawl`] の並び。
 //! - `GET /api/crawls/{id}/links`（同じく）→ [`Page`] の並び（クロール 1 つのリンクの構成）。
+//! - `GET /api/crawls/{id}`（同じく）→ [`Detail`]（クロール 1 つの、一覧に無い欄）。
+//! - `GET /api/crawls/{id}/pages`（同じく）→ [`Rows`]（ページの表。続きの印つき）。
 //! - `GET /api/me`（同じく）→ クロールを始めてよいか（[`can_submit`]）。
 //! - `POST /api/crawls` の答え（同じく）→ 始めたクロールの id（[`crawl_id`]）・断りの文（[`error_text`]）。
 //!
@@ -12,7 +14,7 @@ use serde_json::Value;
 
 use std::collections::HashMap;
 
-use crate::crawl::{Crawl, CrawlState, Page, PageState};
+use crate::crawl::{Crawl, CrawlState, Listing, Page, PageState};
 
 /// 読めなかった訳（どの欄か）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +114,8 @@ fn crawl(at: usize, item: &Value) -> Result<Crawl, Unreadable> {
             .map(|number| number as u32)
             .ok_or_else(|| missing(name))
     };
+    // 無い・null でもよい字の欄。
+    let optional = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_owned);
     let id = text("crawlId")?;
     let seeds = item
         .get("seeds")
@@ -168,6 +172,233 @@ fn crawl(at: usize, item: &Value) -> Result<Crawl, Unreadable> {
         },
         links: discovered,
         started: clock(text("startedAt")?),
+        listing: Listing {
+            // 始めた人: 読める名。無ければ、名乗りの id。
+            who: optional("requestedByName")
+                .or_else(|| optional("requestedBy"))
+                .unwrap_or_default(),
+            org: optional("orgId").unwrap_or_default(),
+            wacz: item
+                .get("waczCount")
+                .and_then(Value::as_f64)
+                .filter(|number| {
+                    number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(number)
+                })
+                .map_or(0, |number| number as u32),
+            started_ms: epoch_ms(text("startedAt")?),
+            finished_ms: item
+                .get("finishedAt")
+                .and_then(Value::as_str)
+                .and_then(epoch_ms),
+            // 欄の無い古い答えには、但し書きを付けない（capture-workbench の `linksNoteOf` と同じ）。
+            links_summed: item.get("linksRecorded").and_then(Value::as_bool) == Some(false)
+                && captured > 0,
+        },
+    })
+}
+
+/// 時刻（RFC 3339。`2026-12-27T00:13:05.123Z`・`2026-12-27T09:13:05+09:00`）を、UNIX のミリ秒にする。読めなければ `None`。
+pub fn epoch_ms(stamp: &str) -> Option<i64> {
+    let bytes = stamp.as_bytes();
+    if bytes.len() < 20 || !stamp.is_ascii() {
+        return None;
+    }
+    let number = |from: usize, to: usize| stamp.get(from..to)?.parse::<i64>().ok();
+    let marks = bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && matches!(bytes[10], b'T' | b't')
+        && bytes[13] == b':'
+        && bytes[16] == b':';
+    if !marks {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    // 秒の小数（在れば）。3 桁までを、ミリ秒として読む。
+    let mut at = 19;
+    let mut millis = 0;
+    if bytes.get(at) == Some(&b'.') {
+        let digits = bytes[at + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        let shown = &stamp[at + 1..at + 1 + digits.min(3)];
+        millis = shown.parse::<i64>().ok()? * [100, 10, 1][shown.len() - 1];
+        at += 1 + digits;
+    }
+    // 時刻の帯（`Z` か、`+09:00` の形）。
+    let offset_minutes = match &stamp[at..] {
+        "Z" | "z" => 0,
+        zone if zone.len() == 6 && zone.as_bytes()[3] == b':' => {
+            let sign = match zone.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            sign * (zone[1..3].parse::<i64>().ok()? * 60 + zone[4..6].parse::<i64>().ok()?)
+        }
+        _ => return None,
+    };
+    // 日付から、1970-01-01 からの日数（グレゴリオ暦）。
+    let shifted = if month <= 2 { year - 1 } else { year };
+    let era = shifted.div_euclid(400);
+    let year_of_era = shifted - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(((days * 24 + hour) * 60 + minute - offset_minutes) * 60_000 + second * 1000 + millis)
+}
+
+/// クロール 1 つの、一覧に無い欄（`GET /api/crawls/{id}` の答えから、画面が出す物）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    /// 失敗の訳（失敗したクロール。capture-ledger の文）。
+    pub error: Option<String>,
+    /// ページの数の上限。
+    pub max_pages: Option<u32>,
+    /// 辿る規則（動きと、当てる物。書いた順）。
+    pub rules: Vec<(String, String)>,
+    /// 起点（みな）。
+    pub seeds: Vec<String>,
+}
+
+/// `GET /api/crawls/{id}` の答えを読む。
+pub fn detail(json: &str) -> Result<Detail, Unreadable> {
+    let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("crawl".to_owned()))?;
+    if body.get("crawlId").and_then(Value::as_str).is_none() {
+        return Err(Unreadable("crawl.crawlId".to_owned()));
+    }
+    let strings = |name: &str| -> Vec<String> {
+        body.get(name)
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // 規則は、`{"follow": "…"}`・`{"capture": "…"}`・`{"skip": "…"}` のどれか 1 つを持つ物の並び。
+    let rules = body
+        .get("rules")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|rule| {
+                    ["follow", "capture", "skip"]
+                        .into_iter()
+                        .find_map(|action| {
+                            let pattern = rule.get(action)?.as_str()?;
+                            Some((action.to_owned(), pattern.to_owned()))
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Detail {
+        error: body.get("error").and_then(Value::as_str).map(str::to_owned),
+        max_pages: body
+            .get("maxPages")
+            .and_then(Value::as_f64)
+            .filter(|number| number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(number))
+            .map(|number| number as u32),
+        rules,
+        seeds: strings("seeds"),
+    })
+}
+
+/// ページの表の 1 行（`GET /api/crawls/{id}/pages` の `pages[]`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// capture-ledger のページの id。
+    pub id: String,
+    pub url: String,
+    pub depth: u8,
+    pub state: PageState,
+    /// 取れなかった・取らなかった訳。
+    pub reason: Option<String>,
+    /// 撮れたアーカイブの id（撮れたページだけ）。
+    pub archive: Option<String>,
+    /// 撮った時刻（出す字）。
+    pub captured: Option<String>,
+    /// 走らせたスクリプトの記録の、気を付ける行・誤りの行の数。
+    pub warnings: u32,
+    pub errors: u32,
+}
+
+/// ページの表の 1 ページぶんと、続きの印（無ければ、終わり）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    pub rows: Vec<Row>,
+    pub next: Option<String>,
+}
+
+/// `GET /api/crawls/{id}/pages` の答え（`{"pages": [...], "next": …}`）を読む。並びは、答えのまま。
+pub fn rows(json: &str) -> Result<Rows, Unreadable> {
+    let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("pages".to_owned()))?;
+    let list = body
+        .get("pages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Unreadable("pages.pages".to_owned()))?;
+    let rows = list
+        .iter()
+        .enumerate()
+        .map(|(at, item)| row(at, item))
+        .collect::<Result<Vec<_>, _>>()?;
+    // 続きの印は、数字（capture-ledger の決め）。違う形なら、続きは無いと見る（URL に組まない）。
+    let next = body
+        .get("next")
+        .and_then(Value::as_str)
+        .filter(|next| {
+            !next.is_empty() && next.len() <= 18 && next.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map(str::to_owned);
+    Ok(Rows { rows, next })
+}
+
+fn row(at: usize, item: &Value) -> Result<Row, Unreadable> {
+    let missing = |name: &str| Unreadable(format!("pages.pages[{at}].{name}"));
+    let optional = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_owned);
+    let count = |name: &str| {
+        item.get("logCounts")
+            .and_then(|counts| counts.get(name))
+            .and_then(Value::as_f64)
+            .filter(|number| number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(number))
+            .map_or(0, |number| number as u32)
+    };
+    Ok(Row {
+        id: id_of(item.get("id")).ok_or_else(|| missing("id"))?,
+        url: optional("url").ok_or_else(|| missing("url"))?,
+        depth: item
+            .get("depth")
+            .and_then(Value::as_f64)
+            .filter(|depth| depth.fract() == 0.0 && (0.0..=255.0).contains(depth))
+            .map(|depth| depth as u8)
+            .ok_or_else(|| missing("depth"))?,
+        state: match item.get("state").and_then(Value::as_str) {
+            Some("captured") => PageState::Captured,
+            Some("failed") => PageState::Failed,
+            Some("pending") => PageState::Pending,
+            Some("skipped") => PageState::Skipped,
+            _ => return Err(missing("state")),
+        },
+        reason: optional("reason"),
+        // アーカイブの id は、URL に組める形の時だけ持つ。
+        archive: optional("archiveId").filter(|id| crate::screen::is_id(id)),
+        captured: optional("capturedAt").map(|stamp| clock(&stamp)),
+        warnings: count("warn"),
+        errors: count("error"),
     })
 }
 
@@ -376,6 +607,14 @@ mod tests {
                 pending: 27,
                 links: 40,
                 started: "12-27 00:13Z".to_owned(),
+                listing: Listing {
+                    who: "alice".to_owned(),
+                    org: "acme".to_owned(),
+                    wacz: 3,
+                    started_ms: Some(1_798_330_385_123),
+                    finished_ms: None,
+                    links_summed: true,
+                },
             }]
         );
         assert_eq!(crawls(r#"{"crawls":[]}"#).unwrap(), []);
@@ -741,5 +980,131 @@ mod tests {
         assert_eq!(error_text("<html>"), None);
         let long = serde_json::json!({ "error": "あ".repeat(500) }).to_string();
         assert_eq!(error_text(&long).unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn 時刻を_unix_のミリ秒にする() {
+        for (stamp, want) in [
+            ("1970-01-01T00:00:00Z", Some(0)),
+            ("2026-12-27T00:13:05.123Z", Some(1_798_330_385_123)),
+            ("2026-12-27T00:13:05Z", Some(1_798_330_385_000)),
+            ("2026-12-27T00:13:05.1Z", Some(1_798_330_385_100)),
+            ("2026-12-27T00:13:05.123456Z", Some(1_798_330_385_123)),
+            // 時刻の帯。
+            ("2026-12-27T09:13:05.123+09:00", Some(1_798_330_385_123)),
+            ("2026-12-26T19:13:05.123-05:00", Some(1_798_330_385_123)),
+            // うるう年の 2 月 29 日と、その次の日。
+            ("2024-02-29T00:00:00Z", Some(1_709_164_800_000)),
+            ("2024-03-01T00:00:00Z", Some(1_709_251_200_000)),
+            // 読めない形。
+            ("", None),
+            ("yesterday", None),
+            ("2026-12-27", None),
+            ("2026-12-27T00:13:05", None),
+            ("2026-13-27T00:13:05Z", None),
+            ("2026-12-27T24:13:05Z", None),
+            ("2026-12-27T00:13:05.Z", None),
+            ("2026-12-27T00:13:05+0900", None),
+            ("2026年12月27日T00:13:05Z", None),
+        ] {
+            assert_eq!(epoch_ms(stamp), want, "{stamp}");
+        }
+    }
+
+    #[test]
+    fn クロール_1_つの答えと_ページの表を読む() {
+        let one = serde_json::json!({
+            "crawlId": "5b0c0003-6a1e-4000-8000-000000000003",
+            "seeds": ["https://example.com/", "https://example.org/"],
+            "error": "the crawl could not start",
+            "maxPages": 30,
+            "rules": [{ "follow": "scope:site" }, { "skip": "prefix:https://example.com/private/" }, { "other": "x" }],
+            "failures": [],
+            "anUnknownField": 1,
+        });
+        assert_eq!(
+            detail(&one.to_string()).unwrap(),
+            Detail {
+                error: Some("the crawl could not start".to_owned()),
+                max_pages: Some(30),
+                rules: vec![
+                    ("follow".to_owned(), "scope:site".to_owned()),
+                    (
+                        "skip".to_owned(),
+                        "prefix:https://example.com/private/".to_owned()
+                    ),
+                ],
+                seeds: vec![
+                    "https://example.com/".to_owned(),
+                    "https://example.org/".to_owned()
+                ],
+            }
+        );
+        // 欄が無くても読む（一覧に無い欄は、みな、在れば出す物）。
+        assert_eq!(detail(r#"{"crawlId":"a"}"#).unwrap(), Detail::default());
+        assert_eq!(detail("{}"), Err(Unreadable("crawl.crawlId".to_owned())));
+        assert_eq!(detail("<html>"), Err(Unreadable("crawl".to_owned())));
+
+        let page = serde_json::json!({
+            "pages": [
+                {
+                    "id": "41", "url": "https://example.com/", "depth": 0, "state": "captured", "reason": null,
+                    "taskId": "t1", "archiveId": "5b0c0003-6a1e-4000-8000-00000000000a",
+                    "capturedAt": "2026-12-27T00:13:05.123Z",
+                    "logCounts": { "debug": 1, "info": 2, "warn": 3, "error": 4, "dropped": 0 },
+                    "screenshot": null,
+                },
+                {
+                    "id": 42, "url": "https://example.com/private/", "depth": 1, "state": "skipped",
+                    "reason": "robots", "archiveId": null, "capturedAt": null, "logCounts": null,
+                },
+                // アーカイブの id が、URL に組める形でない: 持たない。
+                { "id": "43", "url": "https://example.com/x", "depth": 1, "state": "failed", "archiveId": "../x" },
+            ],
+            "next": "43",
+        });
+        let read = rows(&page.to_string()).unwrap();
+        assert_eq!(read.next.as_deref(), Some("43"));
+        assert_eq!(
+            read.rows[0],
+            Row {
+                id: "41".to_owned(),
+                url: "https://example.com/".to_owned(),
+                depth: 0,
+                state: PageState::Captured,
+                reason: None,
+                archive: Some("5b0c0003-6a1e-4000-8000-00000000000a".to_owned()),
+                captured: Some("12-27 00:13Z".to_owned()),
+                warnings: 3,
+                errors: 4,
+            }
+        );
+        assert_eq!(
+            (
+                read.rows[1].id.as_str(),
+                read.rows[1].state,
+                read.rows[1].reason.as_deref()
+            ),
+            ("42", PageState::Skipped, Some("robots"))
+        );
+        assert_eq!(read.rows[2].archive, None);
+        // 続きの印は、数字だけ。違う形・null は、続き無し。
+        for next in [
+            serde_json::json!(null),
+            serde_json::json!("a/b"),
+            serde_json::json!(""),
+            serde_json::json!(7),
+        ] {
+            let body = serde_json::json!({ "pages": [], "next": next });
+            assert_eq!(rows(&body.to_string()).unwrap(), Rows::default(), "{next}");
+        }
+        // 読めない欄は、どの欄かを言う。
+        assert_eq!(rows("{}"), Err(Unreadable("pages.pages".to_owned())));
+        assert_eq!(
+            rows(
+                r#"{"pages":[{"id":"1","url":"https://example.com/","depth":0,"state":"archived"}]}"#
+            ),
+            Err(Unreadable("pages.pages[0].state".to_owned()))
+        );
     }
 }
