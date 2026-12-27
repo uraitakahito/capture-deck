@@ -55,6 +55,25 @@ pub fn pick(seen: &[Option<([f32; 2], f32)>], at: [f32; 2], within: f32) -> Opti
         .map(|(index, _, _)| index)
 }
 
+/// 木に無い辺（`cross`。ページの番号の対）のうち、描く物を選ぶ。答えは、辺と、その辺が `picked` のページに掛かるか。
+///
+/// 選んだページに掛かる辺は、みな描く（何本目に在っても。選んだのに、辺が無いように見せない）。ほかの辺は、頭から
+/// `limit` 本まで（数が多い時に、絵が線で埋まらないように）。並びは、`cross` のまま。
+pub fn drawn(
+    cross: &[(usize, usize)],
+    picked: Option<usize>,
+    limit: usize,
+) -> impl Iterator<Item = ((usize, usize), bool)> + '_ {
+    let mut others = 0usize;
+    cross.iter().filter_map(move |&(from, to)| {
+        let touches = picked.is_some_and(|page| page == from || page == to);
+        if !touches {
+            others += 1;
+        }
+        (touches || others <= limit).then_some(((from, to), touches))
+    })
+}
+
 /// `index` の点から、親をたどった、起点までの番号（自分が頭、起点が終わり）。`parents` は、点ごとの親の番号
 /// （[`crate::ring::parents`]）。番号が外れていれば、空。親の並びが輪になっていても、点の数で止まる。
 pub fn trail(parents: &[Option<usize>], index: usize) -> Vec<usize> {
@@ -362,6 +381,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn 描く辺は_上限までと_選んだページの物のみな() {
+        let cross = [(1, 2), (3, 4), (5, 6), (7, 1), (2, 7), (8, 9)];
+        // 選んでいない時は、頭から上限まで。
+        assert_eq!(
+            drawn(&cross, None, 2).collect::<Vec<_>>(),
+            [((1, 2), false), ((3, 4), false)]
+        );
+        // 上限より後ろの辺も、選んだページの物は描く（向きは、どちらでも）。上限は、ほかの辺だけに掛ける。
+        assert_eq!(
+            drawn(&cross, Some(7), 2).collect::<Vec<_>>(),
+            [
+                ((1, 2), false),
+                ((3, 4), false),
+                ((7, 1), true),
+                ((2, 7), true)
+            ]
+        );
+        assert_eq!(
+            drawn(&cross, Some(1), 1).collect::<Vec<_>>(),
+            [((1, 2), true), ((3, 4), false), ((7, 1), true)]
+        );
+        assert_eq!(drawn(&cross, Some(7), 0).count(), 2);
+        assert_eq!(drawn(&[], Some(7), 2).count(), 0);
     }
 
     #[test]

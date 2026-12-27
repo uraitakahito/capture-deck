@@ -2995,7 +2995,7 @@ fn 木に無い辺を読んで_数を出し_クロールを替えたら捨てる
     // 空間のカードに、数を出す。
     app.open("/crawls", "?view=space&motion=off");
     let mut harness = harness(app);
-    harness.get_by_label("木に無い辺 2（破線）");
+    harness.get_by_label("木に無い辺 2（破線。親子の間は除く）");
     // 見るクロールを替えたら、前のクロールの辺は、捨てる。
     harness.get_by_label("古い方 ▶").click();
     harness.run_steps(3);

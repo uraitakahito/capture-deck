@@ -506,13 +506,18 @@ pub fn filter_long_url(lang: Lang) -> &'static str {
     )
 }
 
-/// 木に無い辺（もう在るページへのリンク）の数。
+/// 木に無い辺（もう在るページへのリンク）の数。破線で描く辺の数で、親子の間のリンク（子から親へ戻るリンクなど。
+/// 木の線と重なる）は、入れていない。だから、capture-ledger の答えの数より、少ない事が在る。
 pub fn cross_count(lang: Lang, count: usize, truncated: bool) -> String {
     match (lang, truncated) {
-        (Lang::Ja, false) => format!("木に無い辺 {count}（破線）"),
-        (Lang::Ja, true) => format!("木に無い辺 {count} より多い（破線。上限で切れている）"),
-        (Lang::En, false) => format!("{count} cross links (dashed)"),
-        (Lang::En, true) => format!("more than {count} cross links (dashed, truncated)"),
+        (Lang::Ja, false) => format!("木に無い辺 {count}（破線。親子の間は除く）"),
+        (Lang::Ja, true) => {
+            format!("木に無い辺 {count} より多い（破線。親子の間は除く・上限で切れている）")
+        }
+        (Lang::En, false) => format!("{count} cross links (dashed; parent-child excluded)"),
+        (Lang::En, true) => {
+            format!("more than {count} cross links (dashed; parent-child excluded, truncated)")
+        }
     }
 }
 

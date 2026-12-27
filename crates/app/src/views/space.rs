@@ -5,7 +5,7 @@
 //!
 //! egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use capture_deck_core::crawl::{Crawl, PageState};
-use capture_deck_core::space::{self, Camera, LENS, pick, reach, tiers};
+use capture_deck_core::space::{self, Camera, LENS, drawn, pick, reach, tiers};
 use egui::{Align2, Area, Frame, Id, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use super::{Data, page_color, state_color, tag_state, tag_text};
@@ -242,13 +242,13 @@ pub fn show(
         painter.line_segment([from, at], stroke);
     }
     // 木に無い辺（もう在るページへのリンク）: 薄い破線。選んだページに掛かる辺は、明るく、ほかは、もっと薄く。
-    // 数が多い時は、頭から、決めた数まで。
-    for (from, to) in data.cross.iter().take(CROSS_DRAWN) {
-        let (Some((a, _)), Some((b, _))) = (seen[*from], seen[*to]) else {
+    // 数が多い時は、頭から、決めた数まで（選んだページに掛かる辺は、その数に入れず、みな描く）。
+    for ((from, to), touches) in drawn(&data.cross, picked, CROSS_DRAWN) {
+        let (Some((a, _)), Some((b, _))) = (seen[from], seen[to]) else {
             continue;
         };
         let stroke = match picked {
-            Some(index) if index == *from || index == *to => Stroke::new(1.4, palette.warn),
+            Some(_) if touches => Stroke::new(1.4, palette.warn),
             Some(_) => Stroke::new(1.0, palette.warn.gamma_multiply(0.10)),
             None => Stroke::new(1.0, palette.warn.gamma_multiply(0.28)),
         };
