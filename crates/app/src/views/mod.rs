@@ -14,7 +14,7 @@ use crate::theme::Palette;
 pub struct Data {
     /// クロールの一覧（新しい順）。
     pub crawls: Vec<Crawl>,
-    /// 走っているクロール（一覧の頭）のページ。
+    /// 見ているクロール（[`Data::watched`]）のページ。
     pub pages: Vec<Page>,
     /// ページの点の場所（`pages` と同じ並び）。
     pub spots: Vec<Spot>,
@@ -22,12 +22,15 @@ pub struct Data {
     pub parents: Vec<Option<usize>>,
     /// capture-ledger の本物のクロールか（違えば、作り物のデータ）。
     pub live: bool,
+    /// `pages` が、どのクロールの物か（クロールの id の全体）。まだ読んでいなければ、無い。
+    pub pages_of: Option<String>,
 }
 
 impl Data {
-    /// クロールの一覧と、走っているクロールのページから作る。点の場所と、正した親も決める。
+    /// クロールの一覧と、見ているクロール（一覧の頭）のページから作る。点の場所と、正した親も決める。
     pub fn new(crawls: Vec<Crawl>, pages: Vec<Page>) -> Self {
         Self {
+            pages_of: crawls.first().map(|crawl| crawl.key.clone()),
             crawls,
             spots: ring::layout(&pages),
             parents: ring::parents(&pages),
@@ -36,18 +39,51 @@ impl Data {
         }
     }
 
-    /// capture-ledger のクロールの一覧から作る。ページ（リンクの構成）は、まだ読まないので、空。
-    pub fn live(crawls: Vec<Crawl>) -> Self {
-        Self {
-            live: true,
-            ..Self::new(crawls, Vec::new())
+    /// 見ているクロール（卓と空間が、ページを描くクロール）。今は、一覧の頭（いちばん新しい物）。
+    pub fn watched(&self) -> Option<&Crawl> {
+        self.crawls.first()
+    }
+
+    /// クロールの一覧を、capture-ledger の本物に替える。見ているクロールが替わったら、前のクロールのページを捨てる
+    /// （替わっていなければ、ページは残す。一覧は、ページより短い間で読み直す）。
+    pub fn set_crawls(&mut self, crawls: Vec<Crawl>) {
+        self.live = true;
+        self.crawls = crawls;
+        if self.watched().map(|crawl| crawl.key.as_str()) != self.pages_of.as_deref() {
+            self.pages_of = None;
+            self.replace_pages(Vec::new());
         }
+    }
+
+    /// クロール `crawl`（id の全体）のページを替える。見ているクロールの物でなければ、何もしない。
+    pub fn set_pages(&mut self, crawl: &str, pages: Vec<Page>) {
+        if self.watched().map(|watched| watched.key.as_str()) != Some(crawl) {
+            return;
+        }
+        self.pages_of = Some(crawl.to_owned());
+        // 読み直しても変わっていない事が多い。変わった時だけ、置き直す。
+        if self.pages != pages {
+            self.replace_pages(pages);
+        }
+    }
+
+    fn replace_pages(&mut self, pages: Vec<Page>) {
+        self.spots = ring::layout(&pages);
+        self.parents = ring::parents(&pages);
+        self.pages = pages;
+    }
+
+    /// 見ているクロールのページを、読めているか。
+    fn pages_loaded(&self) -> bool {
+        self.pages_of.is_some()
+            && self.watched().map(|crawl| crawl.key.as_str()) == self.pages_of.as_deref()
     }
 
     /// 見えている物の出どころの知らせ（作り物か、capture-ledger の本物か）。
     pub fn note(&self, lang: Lang) -> String {
         if self.live {
-            text::live_note(lang, self.crawls.len())
+            let pages = self.pages_loaded().then_some(self.pages.len());
+            text::live_note(lang, self.crawls.len(), pages)
         } else {
             text::sample_note(lang).to_owned()
         }
@@ -83,6 +119,7 @@ pub fn page_color(palette: &Palette, state: PageState) -> Color32 {
         PageState::Captured => palette.ok,
         PageState::Failed => palette.bad,
         PageState::Pending => palette.line,
+        PageState::Skipped => palette.mute,
     }
 }
 

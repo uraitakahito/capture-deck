@@ -70,15 +70,15 @@ impl Shell {
             lang,
         };
         // 起きた時に 1 度、誰として見ているかを訊く。
-        shell.ask("/healthz", Answer::Health);
+        shell.ask("/healthz".to_owned(), Answer::Health);
         shell
     }
 
     /// `url` を訊き、答えを `wrap` に包んで、受け皿に置く。置いたら、描き直しを頼む。
-    fn ask(&self, url: &'static str, wrap: fn(Result<String, Refusal>) -> Answer) {
+    fn ask(&self, url: String, wrap: impl FnOnce(Result<String, Refusal>) -> Answer + 'static) {
         let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = wrap(get(url, lang).await);
+            let answer = wrap(get(&url, lang).await);
             inbox.borrow_mut().push(answer);
             ctx.request_repaint();
         });
@@ -114,7 +114,13 @@ impl Shell {
                     log::error!("{url} へ移れない: {error:?}");
                 }
             }
-            Effect::Ask(Ask::Crawls) => self.ask("/api/crawls", Answer::Crawls),
+            Effect::Ask(Ask::Crawls) => self.ask("/api/crawls".to_owned(), Answer::Crawls),
+            // id は、画面が、形（英数字と `-`）を見てから頼んでいる。
+            Effect::Ask(Ask::Links(crawl)) => {
+                self.ask(format!("/api/crawls/{crawl}/links"), move |result| {
+                    Answer::Links { crawl, result }
+                });
+            }
         }
     }
 

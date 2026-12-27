@@ -28,6 +28,8 @@ pub enum CrawlState {
 /// クロール 1 つ。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crawl {
+    /// クロールの id の全体（server に、このクロールの事を訊く時に使う）。
+    pub key: String,
     /// 短い id（一覧に出す）。
     pub id: String,
     /// 起点（scheme を除いた host と path）。
@@ -70,20 +72,22 @@ pub enum PageState {
     Failed,
     /// まだ取っていない。
     Pending,
+    /// 取らないと決めた（robots.txt が止めた、など）。
+    Skipped,
 }
 
 /// クロールの中のページ 1 枚。並びは、親が子より前（起点が頭）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
-    /// path（起点からの見え方）。
+    /// 出す字（作り物のデータは path、capture-ledger のページは、scheme を除いた URL）。
     pub path: String,
     /// 親（このページへのリンクを見つけたページ）の番号。起点には無い。
     pub parent: Option<usize>,
     /// 起点からの深さ（起点は 0）。
     pub depth: u8,
     pub state: PageState,
-    /// 取れなかった訳（取れなかったページだけ）。
-    pub reason: Option<&'static str>,
+    /// 取れなかった・取らなかった訳（分かっている時だけ）。
+    pub reason: Option<String>,
 }
 
 /// ページの結末ごとの数。
@@ -92,6 +96,7 @@ pub struct Tally {
     pub captured: u32,
     pub failed: u32,
     pub pending: u32,
+    pub skipped: u32,
 }
 
 impl Tally {
@@ -103,6 +108,7 @@ impl Tally {
                 PageState::Captured => tally.captured += 1,
                 PageState::Failed => tally.failed += 1,
                 PageState::Pending => tally.pending += 1,
+                PageState::Skipped => tally.skipped += 1,
             }
         }
         tally
@@ -115,6 +121,7 @@ mod tests {
 
     fn crawl(captured: u32, failed: u32, pending: u32) -> Crawl {
         Crawl {
+            key: "0000".to_owned(),
             id: "0000".to_owned(),
             origin: "a.example.org/".to_owned(),
             state: CrawlState::Running,
@@ -150,13 +157,15 @@ mod tests {
             page(PageState::Captured),
             page(PageState::Failed),
             page(PageState::Pending),
+            page(PageState::Skipped),
         ];
         assert_eq!(
             Tally::of(&pages),
             Tally {
                 captured: 2,
                 failed: 1,
-                pending: 1
+                pending: 1,
+                skipped: 1
             }
         );
     }

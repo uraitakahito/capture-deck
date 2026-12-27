@@ -138,8 +138,11 @@ fn detail(
     ui.label(RichText::new(t(lang, "取れなかったページ", "Pages that failed")).color(palette.mute));
     for page in &data.pages {
         if page.state == PageState::Failed {
-            let reason = page.reason.unwrap_or("?");
-            ui.label(RichText::new(format!("{reason} {}", page.path)).color(palette.bad));
+            let label = match &page.reason {
+                Some(reason) => format!("{reason} {}", page.path),
+                None => page.path.clone(),
+            };
+            ui.label(RichText::new(label).color(palette.bad));
         }
     }
 }

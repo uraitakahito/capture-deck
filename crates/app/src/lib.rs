@@ -7,5 +7,7 @@ mod views;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-pub use app::{Answer, App, Ask, Effect, Refusal, Trouble};
+pub use app::{
+    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Refusal, Trouble,
+};
 pub use text::Lang;
