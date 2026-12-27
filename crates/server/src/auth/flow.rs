@@ -1,4 +1,5 @@
-//! サインインの途中（[`Pending`]）と、セッション（[`Sessions`]）。どちらもメモリに持つ。
+//! サインインの途中（[`Pending`]）と、セッション（[`Sessions`]）。どちらもメモリに持つ（セッションを file にも写す道は、
+//! [`super::store`]）。
 use std::collections::HashMap;
 use std::fmt;
 
@@ -6,6 +7,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use capture_deck_core::screen::is_back_path;
 use sha2::{Digest, Sha256};
+
+use super::store::Row;
 
 /// サインインの途中（authorize へ回してから callback に戻るまで）を覚えておく長さ（ミリ秒）。
 pub const PENDING_MS: u64 = 10 * 60 * 1000;
@@ -179,7 +182,8 @@ struct Held {
     at: u64,
 }
 
-/// セッションの置き場（id → token）。メモリだけ。
+/// セッションの置き場（id → token）。メモリに持つ。file に写すのは、まとめ役（[`super::service::Auth`]）の仕事
+/// （[`Sessions::restore`]・[`Sessions::rows`]）。
 #[derive(Default)]
 pub struct Sessions {
     held: HashMap<String, Held>,
@@ -237,6 +241,35 @@ impl Sessions {
     /// 1 つも持っていないか。
     pub fn is_empty(&self) -> bool {
         self.held.is_empty()
+    }
+
+    /// file から読んだセッションを戻す（起きた時）。数の上限（[`MAX_SESSIONS`]）を越える分は、戻さない。
+    pub fn restore(&mut self, rows: Vec<Row>) {
+        for row in rows {
+            if self.held.len() >= MAX_SESSIONS {
+                break;
+            }
+            self.held.insert(
+                row.id,
+                Held {
+                    tokens: row.tokens,
+                    at: row.at,
+                },
+            );
+        }
+    }
+
+    /// 持っているセッションの写し（file に書く）。寿命を過ぎた物は、入れない。
+    pub fn rows(&self, now: u64) -> Vec<Row> {
+        self.held
+            .iter()
+            .filter(|(_, held)| now.saturating_sub(held.at) <= SESSION_MS)
+            .map(|(id, held)| Row {
+                id: id.clone(),
+                tokens: held.tokens.clone(),
+                at: held.at,
+            })
+            .collect()
     }
 
     /// 寿命を過ぎた物を捨てる。

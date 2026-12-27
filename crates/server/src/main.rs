@@ -1,12 +1,13 @@
 //! server を起こす binary。
 //! - 設定は環境変数（[`capture_deck::config`]）。形が違えば、訳を出して起きない。
-//! - 記録は stdout だけ（data も file も持たない）。
+//! - 記録は stdout だけ。file を持つのは、設定で場所を渡された時の、セッションの file だけ（[`capture_deck::auth::store`]）。
 //! - 止める合図（SIGTERM・SIGINT）で新しい問い合わせを断り、走っている物を終えてから閉じる。
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use capture_deck::auth::Auth;
 use capture_deck::auth::idp::{Idp, PATIENCE};
+use capture_deck::auth::store::Store;
 use capture_deck::config::{self, Settings};
 use capture_deck::outbound::Http;
 use capture_deck::relay::{LEDGER_PATIENCE, Ledger};
@@ -60,7 +61,24 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 sign_in.issuer,
                 sign_in.client_id
             );
-            Some(Arc::new(Auth::new(idp)))
+            match &settings.session_file {
+                Some(file) => {
+                    let store = Store::new(file.clone(), &sign_in.issuer, &sign_in.client_id);
+                    let (auth, restored) = Auth::with_store(idp, store).await;
+                    // 出すのは、場所と数だけ（中身は出さない）。
+                    tracing::info!(
+                        "session: file {} (restored {}, dropped {})",
+                        file.display(),
+                        restored.read,
+                        restored.dropped
+                    );
+                    Some(Arc::new(auth))
+                }
+                None => {
+                    tracing::info!("session: memory only");
+                    Some(Arc::new(Auth::new(idp)))
+                }
+            }
         }
         None => {
             tracing::warn!(

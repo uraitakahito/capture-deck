@@ -1,12 +1,13 @@
 //! サインインのまとめ役: サインインの途中とセッション（[`super::flow`]）を持ち、IdP（[`super::idp`]）と話す。
 //!
 //! 道（`/login`・`/callback`・`/logout`・中継）は、これを呼ぶだけにする。乱数は、いつも OS の物を使う。
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::flow::{Pending, Secret, Sessions, Tokens, os_random};
 use super::http::{authorize_url, logout_url};
 use super::idp::{Idp, IdpError};
+use super::store::Store;
 
 /// サインインできなかった訳。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,18 +57,76 @@ pub enum Renewal {
 pub struct Auth {
     idp: Idp,
     pending: Mutex<Pending>,
-    sessions: Mutex<Sessions>,
+    /// file に写す仕事（[`Auth::changed`]）が、要求の外で読むので、分け合える形で持つ。
+    sessions: Arc<Mutex<Sessions>>,
     /// 取り直しを 1 つずつにする錠（[`Auth::refresh`]）。IdP の答えを待つ間も持つので、tokio の錠。
     refreshing: tokio::sync::Mutex<()>,
+    /// セッションの file（手元の開発の環境で、起こし直してもサインインが切れないようにする物）。無ければ、メモリだけ。
+    /// 錠は、file に書く順を 1 つずつにする（後から変わった置き場の写しを、先の写しが上書きしない）。
+    store: Option<Arc<tokio::sync::Mutex<Store>>>,
+}
+
+/// file から読んだ数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Restored {
+    /// 戻したセッションの数。
+    pub read: usize,
+    /// 捨てた行の数（発行元か client が違う・寿命を過ぎた・読めない）。
+    pub dropped: usize,
 }
 
 impl Auth {
+    /// セッションを、メモリだけに持つ。
     pub fn new(idp: Idp) -> Self {
         Self {
             idp,
             pending: Mutex::default(),
-            sessions: Mutex::default(),
+            sessions: Arc::default(),
             refreshing: tokio::sync::Mutex::default(),
+            store: None,
+        }
+    }
+
+    /// セッションを、`store` の file にも置く。今 file に在るセッションを戻してから始め、セッションが変わるたび
+    /// （サインインした・取り直した・消した）に、file を書き直す。
+    pub async fn with_store(idp: Idp, store: Store) -> (Self, Restored) {
+        let loaded = store.read(now()).await;
+        let restored = Restored {
+            read: loaded.rows.len(),
+            dropped: loaded.dropped,
+        };
+        let mut sessions = Sessions::default();
+        sessions.restore(loaded.rows);
+        let auth = Self {
+            sessions: Arc::new(Mutex::new(sessions)),
+            store: Some(Arc::new(tokio::sync::Mutex::new(store))),
+            ..Self::new(idp)
+        };
+        // 捨てた行（前の client の物・寿命を過ぎた物・読めない物）を、file に残さない。
+        if restored.dropped > 0 {
+            auth.changed().await;
+        }
+        (auth, restored)
+    }
+
+    /// セッションが変わった。file が在れば、今の置き場を写す。写し終わるまで待つ。
+    ///
+    /// **写す仕事は、要求から切り離して走らせる。** 要求の中でそのまま書くと、書いている途中でブラウザが要求を取り消した
+    /// 時（押し直し・すぐ別の所へ移る）に、書き込みごと捨てられ、file が古いまま残る: サインアウトで消したセッションが
+    /// file に残り、起こし直しで戻る。切り離しておけば、要求が捨てられても、書き込みは終わりまで走る。
+    async fn changed(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let (store, sessions) = (Arc::clone(store), Arc::clone(&self.sessions));
+        let written = tokio::spawn(async move {
+            // file の錠を持ってから、置き場を読む（書く順と、読んだ順が、同じになる）。file に書く間も持つので、tokio の錠。
+            let store = store.lock().await;
+            let rows = lock(&sessions).rows(now());
+            store.save(rows).await;
+        });
+        if written.await.is_err() {
+            tracing::warn!("session file: the writer stopped before finishing");
         }
     }
 
@@ -108,6 +167,7 @@ impl Auth {
             refresh: granted.refresh,
         };
         let session = lock(&self.sessions).create(tokens, now(), &mut os_random);
+        self.changed().await;
         Ok(SignedIn {
             session: Secret::new(session),
             back: resumed.back,
@@ -134,20 +194,22 @@ impl Auth {
             return Renewal::Renewed;
         }
         let Some(refresh) = tokens.refresh else {
-            self.logout(session);
+            self.logout(session).await;
             return Renewal::SignedOut;
         };
         match self.idp.renew(&refresh).await {
             // 待つ間にサインアウトされていたら、置かない（`renew` が、在る時だけ置く）。
             Ok(granted) => {
-                if lock(&self.sessions).renew(session, granted.access, granted.refresh) {
+                let renewed = lock(&self.sessions).renew(session, granted.access, granted.refresh);
+                if renewed {
+                    self.changed().await;
                     Renewal::Renewed
                 } else {
                     Renewal::SignedOut
                 }
             }
             Err(error) if error.is_refusal() => {
-                self.logout(session);
+                self.logout(session).await;
                 Renewal::SignedOut
             }
             Err(_) => Renewal::Unavailable,
@@ -155,8 +217,11 @@ impl Auth {
     }
 
     /// サインアウト: セッションを消す。
-    pub fn logout(&self, session: &str) {
-        lock(&self.sessions).remove(session);
+    pub async fn logout(&self, session: &str) {
+        let removed = lock(&self.sessions).remove(session);
+        if removed {
+            self.changed().await;
+        }
     }
 
     /// IdP からも出るための URL。IdP の logout の行き先を作れなければ `None`。discovery をまだ読んでいなければ、

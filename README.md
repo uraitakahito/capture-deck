@@ -24,6 +24,8 @@ cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受け
 
 サインインは、環境変数 `DECK_OIDC_ISSUER`（IdP の発行元の URL。この機械の中の http だけ）と `DECK_OIDC_CLIENT_ID`（IdP に登録した client の ID。secret は無い）を両方書くと有効になり、画面は、サインインした人にだけ配る。IdP に登録する戻り先は `http://127.0.0.1:<port>/callback`、サインアウトの後の戻り先は `http://127.0.0.1:<port>/login`。両方書かなければ、サインイン無しで動く（片方だけでは起きない）。
 
+セッション（サインインした人の token）は、server のメモリに持つので、server を起こし直すと、サインインし直しになる。環境変数 `DECK_SESSION_FILE`（絶対の path）を書くと、セッションをその file にも写し、起こし直しても切れない（手元の開発の環境のための物）。**この file には、cookie の値と token が載る**（権限は 0600。開かない・写さない・repo の中に置かない）。相対の path と、サインインの設定が無い時は、起きない。
+
 サインインが有効な時、`/api/*` は capture-ledger へ中継する（その人の token を付ける。token はブラウザへ渡さない）。中継の先は環境変数 `DECK_LEDGER_URL`（既定 `http://127.0.0.1:7070`。この機械の中の http の origin だけ）。`/wacz/*` は、capture-ledger に署名付きの URL をもらい、WACZ を検証する daemon（`DECK_VALIDATOR_URL`。既定 `http://127.0.0.1:7180`）に渡す。
 
 ## 確かめる / Check

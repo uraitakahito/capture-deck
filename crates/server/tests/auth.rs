@@ -13,7 +13,8 @@ use axum::body::Bytes;
 use axum::http::{Request, StatusCode};
 use capture_deck::auth::flow::{Pkce, Secret};
 use capture_deck::auth::idp::{Idp, IdpError, PATIENCE};
-use capture_deck::auth::{Auth, Renewal, SignInError};
+use capture_deck::auth::store::Store;
+use capture_deck::auth::{Auth, Renewal, Restored, SignInError};
 use capture_deck::outbound::{Failure, Http};
 use common::{CLIENT, Fake, REDIRECT, query_of};
 use http_body_util::Full;
@@ -299,7 +300,7 @@ async fn サインアウトでセッションが消える() {
     let fake = Fake::start().await;
     let auth = fake.auth();
     let session = sign_in(&auth).await;
-    auth.logout(&session);
+    auth.logout(&session).await;
     assert_eq!(auth.tokens(&session), None);
 }
 
@@ -320,7 +321,7 @@ async fn 取り直しの答えを待つ間にサインアウトしたら_セッ�
         async move { refresh(&auth, &session).await }
     });
     fake.seen_at_least(2).await;
-    auth.logout(&session);
+    auth.logout(&session).await;
     hold.notify_one();
 
     assert_eq!(waiting.await.expect("取り直しが終わる"), Renewal::SignedOut);
@@ -554,4 +555,168 @@ async fn 外へ送る口は_この機械の外へ送らない() {
         let sent = http.send(request, 1024).await;
         assert_eq!(sent.err(), Some(Failure::NotLoopback), "{url}");
     }
+}
+
+/// 試験ごとの、セッションの file の場所（一時の置き場の下の、まだ無い folder の中）。
+fn session_file() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    std::env::temp_dir()
+        .join(format!(
+            "capture-deck-auth-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+        .join("deck-sessions.env")
+}
+
+/// `file` にセッションを置く、まとめ役（起こし直しを、作り直しで真似る）。
+async fn auth_on(fake: &Fake, file: &std::path::Path) -> (Auth, Restored) {
+    let idp =
+        Idp::new(&fake.issuer, CLIENT, REDIRECT, Http::new(PATIENCE)).expect("loopback の発行元");
+    Auth::with_store(idp, Store::new(file.to_path_buf(), &fake.issuer, CLIENT)).await
+}
+
+#[tokio::test]
+async fn セッションの_file_が在れば_起こし直しても_サインインが切れない() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fake = Fake::start().await;
+    let file = session_file();
+    let none = Restored {
+        read: 0,
+        dropped: 0,
+    };
+
+    // 初めは、file が無い。サインインすると、file ができる（持ち主だけが読める）。
+    let (auth, restored) = auth_on(&fake, &file).await;
+    assert_eq!(restored, none);
+    assert!(!file.exists());
+    let session = sign_in(&auth).await;
+    let mode = std::fs::metadata(&file)
+        .expect("file ができる")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    drop(auth);
+
+    // 起こし直した: 同じ cookie の値で、同じ token が引ける。
+    let (auth, restored) = auth_on(&fake, &file).await;
+    assert_eq!(
+        restored,
+        Restored {
+            read: 1,
+            dropped: 0
+        }
+    );
+    assert_eq!(access(&auth, &session).as_deref(), Some("access-1"));
+
+    // 取り直した token も、file に写る（起こし直した後は、新しい token）。
+    fake.answer(
+        StatusCode::OK,
+        &serde_json::json!({ "access_token": "access-2", "refresh_token": "refresh-2" }),
+    );
+    assert_eq!(refresh(&auth, &session).await, Renewal::Renewed);
+    drop(auth);
+    let (auth, _) = auth_on(&fake, &file).await;
+    assert_eq!(access(&auth, &session).as_deref(), Some("access-2"));
+    let kept = auth.tokens(&session).and_then(|tokens| tokens.refresh);
+    assert_eq!(kept.as_ref().map(Secret::expose), Some("refresh-2"));
+
+    // サインアウトしたら、file からも消える（起こし直しても、戻らない）。
+    auth.logout(&session).await;
+    drop(auth);
+    let (auth, restored) = auth_on(&fake, &file).await;
+    assert_eq!(restored, none);
+    assert_eq!(auth.tokens(&session), None);
+
+    // 取り直しを IdP が断って消えたセッションも、file から消える。
+    let session = sign_in(&auth).await;
+    fake.answer(
+        StatusCode::BAD_REQUEST,
+        &serde_json::json!({ "error": "invalid_grant" }),
+    );
+    assert_eq!(refresh(&auth, &session).await, Renewal::SignedOut);
+    drop(auth);
+    assert_eq!(auth_on(&fake, &file).await.1, none);
+
+    std::fs::remove_dir_all(file.parent().expect("folder の中")).ok();
+}
+
+#[tokio::test]
+async fn 発行元か_client_が替わった後の_file_のセッションは_戻さない() {
+    let fake = Fake::start().await;
+    let file = session_file();
+    let (auth, _) = auth_on(&fake, &file).await;
+    let session = sign_in(&auth).await;
+    drop(auth);
+
+    // IdP を作り直した（client の ID が替わった）。前のセッションは、取り直せないので、戻さない。
+    let idp = Idp::new(
+        &fake.issuer,
+        "another-client",
+        REDIRECT,
+        Http::new(PATIENCE),
+    )
+    .expect("loopback の発行元");
+    let store = Store::new(file.clone(), &fake.issuer, "another-client");
+    let (auth, restored) = Auth::with_store(idp, store).await;
+    assert_eq!(
+        restored,
+        Restored {
+            read: 0,
+            dropped: 1
+        }
+    );
+    assert_eq!(auth.tokens(&session), None);
+    // 捨てた行は、file からも、すぐ消える（前の client で起こし直しても、戻らない）。
+    drop(auth);
+    let none = Restored {
+        read: 0,
+        dropped: 0,
+    };
+    assert_eq!(auth_on(&fake, &file).await.1, none);
+
+    // file を持たないまとめ役は、file に触らない。
+    let before = tokio::fs::read(&file).await.expect("file が在る");
+    let plain = fake.auth();
+    let other = sign_in(&plain).await;
+    plain.logout(&other).await;
+    assert_eq!(tokio::fs::read(&file).await.expect("file が在る"), before);
+
+    std::fs::remove_dir_all(file.parent().expect("folder の中")).ok();
+}
+
+#[tokio::test]
+async fn サインアウトの要求が途中で取り消されても_file_からセッションが消える() {
+    let fake = Fake::start().await;
+    let file = session_file();
+    let (auth, _) = auth_on(&fake, &file).await;
+    let session = sign_in(&auth).await;
+
+    // サインアウトを、1 度だけ進めて、捨てる（ブラウザが、答えを待たずに要求を取り消した形）。先に書いた方から
+    // 1 度ずつ進めるので、サインアウトは、file に書く仕事を待つ所で止まり、次の（すぐ済む）方が勝って、捨てられる。
+    let cancelled = tokio::select! {
+        biased;
+        () = auth.logout(&session) => false,
+        () = std::future::ready(()) => true,
+    };
+    assert!(cancelled, "書き終わる前に、捨てられる");
+    assert_eq!(auth.tokens(&session), None);
+
+    // 書き込みは、要求の外で、終わりまで走る。起こし直しても、消したセッションは戻らない。
+    let none = Restored {
+        read: 0,
+        dropped: 0,
+    };
+    for _ in 0..400 {
+        if auth_on(&fake, &file).await.1 == none {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (restarted, restored) = auth_on(&fake, &file).await;
+    assert_eq!(restored, none);
+    assert_eq!(restarted.tokens(&session), None);
+
+    std::fs::remove_dir_all(file.parent().expect("folder の中")).ok();
 }

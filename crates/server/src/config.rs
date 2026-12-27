@@ -7,6 +7,7 @@
 //! | `DECK_OIDC_CLIENT_ID` | IdP に登録した、この server の client の ID（public。secret は無い） | 無い |
 //! | `DECK_LEDGER_URL` | 中継の先の capture-ledger の origin（この機械の中の http だけ） | `http://127.0.0.1:7070` |
 //! | `DECK_VALIDATOR_URL` | WACZ を検証する daemon（wacz-validator）の origin（この機械の中の http だけ） | `http://127.0.0.1:7180` |
+//! | `DECK_SESSION_FILE` | セッションを写す file の絶対の path（起こし直しても、サインインが切れないようにする。手元の開発の環境のための物） | 無い（セッションは、メモリだけ） |
 //!
 //! 待ち受けるのは、この機械の中（127.0.0.1）だけ。ほかの address は、起きる時に断る: capture-deck は手元で開く画面で、
 //! 外から届く所で動かす備え（https・cookie の守り）を持たない。
@@ -14,17 +15,23 @@
 //! サインインの 2 つは、**両方書くか、両方書かないか**。片方だけなら、起きない（サインイン無しで動いている事に、気づかずに
 //! 使わないように）。発行元も、この機械の中の http だけを受ける。IdP に登録する戻り先は、待ち受ける port から決まる
 //! （`http://127.0.0.1:<port>/callback`。サインアウトの後は `http://127.0.0.1:<port>/login`）。
+//!
+//! `DECK_SESSION_FILE` の file には、cookie の値と token が載る（[`crate::auth::store`]）。**絶対の path だけ**を受ける
+//! （相対の path は、起こした folder から解かれ、repo の中に token を書きうる）。サインインの設定が無いのに書いてあれば、
+//! 起きない（書き損ねに、気づけるように）。
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use crate::outbound::loopback;
 
 /// 環境変数の名（使い方に出す）。
-pub const OPTIONAL: [&str; 5] = [
+pub const OPTIONAL: [&str; 6] = [
     "DECK_LISTEN",
     "DECK_OIDC_ISSUER",
     "DECK_OIDC_CLIENT_ID",
     "DECK_LEDGER_URL",
     "DECK_VALIDATOR_URL",
+    "DECK_SESSION_FILE",
 ];
 
 /// WACZ を検証する daemon の既定（capture-ledger の dev の一式の port）。
@@ -47,6 +54,8 @@ pub struct Settings {
     pub ledger: String,
     /// WACZ を検証する daemon の origin（同じ形）。
     pub validator: String,
+    /// セッションを写す file（絶対の path）。無ければ、メモリだけ。在るのは、サインインの設定が在る時だけ。
+    pub session_file: Option<PathBuf>,
 }
 
 /// サインインの IdP の設定。
@@ -98,6 +107,22 @@ impl Settings {
                 ))
             }
         };
+        let session_file = match get("DECK_SESSION_FILE").map(PathBuf::from) {
+            None => None,
+            Some(_) if sign_in.is_none() => {
+                return Err(
+                    "DECK_SESSION_FILE は、サインインの設定（DECK_OIDC_ISSUER と DECK_OIDC_CLIENT_ID）と一緒に書く"
+                        .to_owned(),
+                );
+            }
+            Some(file) if !file.is_absolute() => {
+                return Err(format!(
+                    "DECK_SESSION_FILE（{}）は、絶対の path で書く（token を書く file なので、起こした folder から解かない）",
+                    file.display()
+                ));
+            }
+            Some(file) => Some(file),
+        };
         let ledger = origin("DECK_LEDGER_URL", DEFAULT_LEDGER)?;
         let validator = origin("DECK_VALIDATOR_URL", DEFAULT_VALIDATOR)?;
         let listen = get("DECK_LISTEN");
@@ -115,6 +140,7 @@ impl Settings {
             sign_in,
             ledger,
             validator,
+            session_file,
         })
     }
 }
@@ -295,5 +321,42 @@ mod tests {
             let error = read(Some(listen)).unwrap_err();
             assert!(error.contains("読めない"), "{listen}: {error}");
         }
+    }
+
+    fn read_session_file(file: Option<&str>, sign_in: bool) -> Result<Settings, String> {
+        Settings::from_lookup(|name| match name {
+            "DECK_SESSION_FILE" => file.map(str::to_owned),
+            "DECK_OIDC_ISSUER" if sign_in => Some("http://127.0.0.1:4566/pool".to_owned()),
+            "DECK_OIDC_CLIENT_ID" if sign_in => Some("deck".to_owned()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn セッションの_file_は_絶対の_path_で_サインインの設定と一緒に書く() {
+        // 書かなければ、メモリだけ（空の値も、無いのと同じ）。
+        for file in [None, Some("")] {
+            assert_eq!(read_session_file(file, true).unwrap().session_file, None);
+            assert_eq!(read_session_file(file, false).unwrap().session_file, None);
+        }
+        assert_eq!(
+            read_session_file(Some("/var/tmp/deck/sessions.env"), true)
+                .unwrap()
+                .session_file,
+            Some(PathBuf::from("/var/tmp/deck/sessions.env"))
+        );
+        // 相対の path は、起きる時に断る（起こした folder から解かない）。
+        for file in [
+            "sessions.env",
+            ".dev/deck-sessions.env",
+            "./sessions.env",
+            "~/sessions.env",
+        ] {
+            let error = read_session_file(Some(file), true).unwrap_err();
+            assert!(error.contains("絶対の path"), "{file}: {error}");
+        }
+        // サインインの設定が無いのに書いてあれば、断る。
+        let error = read_session_file(Some("/var/tmp/deck/sessions.env"), false).unwrap_err();
+        assert!(error.contains("サインインの設定"), "{error}");
     }
 }
