@@ -1161,3 +1161,30 @@ fn コマンドの行に打って_enter_を押すと_送る() {
         )]
     );
 }
+
+#[test]
+fn 卓の計器と列の数は_capture_ledger_の数と合う() {
+    // 走っているクロール: 取れた 123・取れず 7・見つけた 456（リンクの記録が在るので、起点 1 つを足して、待ちは 327）。
+    let mut body: serde_json::Value = serde_json::from_str(&crawls_json(2)).unwrap();
+    for (name, value) in [
+        ("pagesCaptured", serde_json::json!(123)),
+        ("pagesFailed", serde_json::json!(7)),
+        ("pagesDiscovered", serde_json::json!(456)),
+        ("linksRecorded", serde_json::json!(true)),
+    ] {
+        body["crawls"][0][name] = value;
+    }
+    // 終わったクロール: 取れた 89。
+    body["crawls"][1]["pagesCaptured"] = serde_json::json!(89);
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(body.to_string())));
+    let harness = harness(app);
+    // 計器（見ているクロール＝頭の、走っているクロール）。
+    for number in ["123", "7", "327", "456"] {
+        harness.get_by_label(number);
+    }
+    // 列: 走っている物は「済んだ数 / 全部」、終わった物は、取れた数。
+    harness.get_by_label("走行中 · 130/457");
+    harness.get_by_label("止まった · 89");
+}
