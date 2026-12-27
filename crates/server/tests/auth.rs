@@ -693,9 +693,14 @@ async fn サインアウトの要求が途中で取り消されても_file_か�
     let (auth, _) = auth_on(&fake, &file).await;
     let session = sign_in(&auth).await;
 
-    // サインアウトを、1 度だけ進めて、捨てる（ブラウザが、答えを待たずに要求を取り消した形）。
-    let cancelled = tokio::time::timeout(Duration::ZERO, auth.logout(&session)).await;
-    assert!(cancelled.is_err(), "書き終わる前に、捨てられる");
+    // サインアウトを、1 度だけ進めて、捨てる（ブラウザが、答えを待たずに要求を取り消した形）。先に書いた方から
+    // 1 度ずつ進めるので、サインアウトは、file に書く仕事を待つ所で止まり、次の（すぐ済む）方が勝って、捨てられる。
+    let cancelled = tokio::select! {
+        biased;
+        () = auth.logout(&session) => false,
+        () = std::future::ready(()) => true,
+    };
+    assert!(cancelled, "書き終わる前に、捨てられる");
     assert_eq!(auth.tokens(&session), None);
 
     // 書き込みは、要求の外で、終わりまで走る。起こし直しても、消したセッションは戻らない。
