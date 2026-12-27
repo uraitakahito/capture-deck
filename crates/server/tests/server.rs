@@ -234,7 +234,8 @@ async fn 知らない_path_は_404() {
         "/static/no.js",
         "/static/../Cargo.toml",
         "/api/crawls",
-        "/login",
+        "/login/",
+        "/callback/x",
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
