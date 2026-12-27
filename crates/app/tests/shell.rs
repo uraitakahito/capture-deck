@@ -1539,20 +1539,65 @@ fn table_live(count: usize) -> App {
     app
 }
 
-/// 開いているクロールへの頼み（詳細と、ページの表の頭）。
+/// 開いているクロールへの頼み（詳細と、ページの表の頭）。頼みの番号は、[`plain`] と同じ 0 にしてある。
 fn opening(at: usize) -> [Effect; 2] {
     [
-        Effect::Ask(Ask::Crawl(crawl_key(at))),
+        Effect::Ask(Ask::Crawl {
+            crawl: crawl_key(at),
+            turn: 0,
+        }),
         Effect::Ask(Ask::Rows {
             crawl: crawl_key(at),
             after: None,
+            turn: 0,
         }),
     ]
 }
 
+/// 頼みの番号を 0 にした形（何を訊いたかだけを比べる。番号は、古い答えを捨てる試験で見る）。
+fn plain(effects: Vec<Effect>) -> Vec<Effect> {
+    effects
+        .into_iter()
+        .map(|effect| match effect {
+            Effect::Ask(Ask::Crawl { crawl, .. }) => Effect::Ask(Ask::Crawl { crawl, turn: 0 }),
+            Effect::Ask(Ask::Rows { crawl, after, .. }) => Effect::Ask(Ask::Rows {
+                crawl,
+                after,
+                turn: 0,
+            }),
+            other => other,
+        })
+        .collect()
+}
+
+/// 今の頼みの番号。
+fn turn(app: &App) -> u32 {
+    app.status()["turn"].parse().expect("頼みの番号")
+}
+
+/// 開いているクロールの詳細の答えを、今の頼みの番号で渡す。
+fn tell_crawl(app: &mut App, at: usize, result: Result<String, Refusal>) {
+    let turn = turn(app);
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(at),
+        turn,
+        result,
+    });
+}
+
+/// ページの表の答えを、今の頼みの番号で渡す。
+fn tell_rows(app: &mut App, at: usize, result: Result<String, Refusal>) {
+    let turn = turn(app);
+    app.tell(Answer::Rows {
+        crawl: crawl_key(at),
+        turn,
+        result,
+    });
+}
+
 /// 積んだ頼みのうち、ページの表への頼み（描く間に、時が進んで積まれる、ほかの読み直しは見ない）。
 fn rows_asks(app: &mut App) -> Vec<Effect> {
-    app.take_effects()
+    plain(app.take_effects())
         .into_iter()
         .filter(|effect| matches!(effect, Effect::Ask(Ask::Rows { .. })))
         .collect()
@@ -1562,6 +1607,7 @@ fn rows_after(at: usize, after: &str) -> Effect {
     Effect::Ask(Ask::Rows {
         crawl: crawl_key(at),
         after: Some(after.to_owned()),
+        turn: 0,
     })
 }
 
@@ -1570,16 +1616,10 @@ fn 表でクロールを開くと_詳細とページの表を読んで出す() {
     let mut app = table_live(2);
     // 表では、リンクの構成でなく、開いているクロールの詳細と、ページの表を訊く。
     app.tick(1.0);
-    assert_eq!(app.take_effects(), opening(0));
+    assert_eq!(plain(app.take_effects()), opening(0));
     assert_eq!(app.status()["rows"], "0");
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, ROWS_PAGE, Some("100"))),
-    });
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, ROWS_PAGE, Some("100"))));
     assert_eq!(app.status()["rows"], "100");
     // 今の時刻を渡すと、かかった時間が出る（始めてから 12.3 秒）。
     app.set_wall(1_798_330_397_423);
@@ -1595,10 +1635,7 @@ fn 表でクロールを開くと_詳細とページの表を読んで出す() {
     harness.get_by_label("続きを読む").click();
     harness.run_steps(3);
     assert_eq!(rows_asks(harness.state_mut()), [rows_after(0, "100")]);
-    harness.state_mut().tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(100, 150, None)),
-    });
+    tell_rows(harness.state_mut(), 0, Ok(rows_json(100, 150, None)));
     harness.run_steps(3);
     assert_eq!(harness.state().status()["rows"], "150");
     // 続きが無ければ、ボタンは出ない。
@@ -1612,9 +1649,11 @@ fn 表でクロールを開くと_詳細とページの表を読んで出す() {
         .click();
     harness.run_steps(3);
     assert_eq!(harness.state().status()["screen"], "check");
-    assert!(harness.state_mut().take_effects().contains(&Effect::Visit(
-        "/check/00000000-0a0a-4000-8000-00000000000a?view=table".to_owned()
-    )));
+    assert!(
+        plain(harness.state_mut().take_effects()).contains(&Effect::Visit(
+            "/check/00000000-0a0a-4000-8000-00000000000a?view=table".to_owned()
+        ))
+    );
 }
 
 #[test]
@@ -1622,35 +1661,23 @@ fn 走っている間は_開いているクロールを読み直し_出してい
     let mut app = table_live(1);
     app.tick(1.0);
     app.take_effects();
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 100, Some("100"))),
-    });
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
     // 5 秒たつまでは、訊かない。
     app.tick(1.0 + LINKS_PACE - 0.1);
-    assert!(!app.take_effects().contains(&opening(0)[0]));
+    assert!(!plain(app.take_effects()).contains(&opening(0)[0]));
     // 5 秒たった: 詳細と、ページの表を頭から。
     app.tick(1.0 + LINKS_PACE);
-    let asked = app.take_effects();
+    let asked = plain(app.take_effects());
     assert!(asked.contains(&opening(0)[0]) && asked.contains(&opening(0)[1]));
     // 答えを待つ間は、重ねて訊かない。読み直している途中も、前の行を出したまま。
     app.tick(1.0 + LINKS_PACE * 3.0);
-    assert!(!app.take_effects().contains(&opening(0)[0]));
+    assert!(!plain(app.take_effects()).contains(&opening(0)[0]));
     assert_eq!(app.status()["rows"], "100");
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
     // 頭の 100 行で、出していた数に足りたので、続きは訊かない。
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 100, Some("100"))),
-    });
-    assert_eq!(app.take_effects(), []);
+    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
+    assert_eq!(plain(app.take_effects()), []);
     assert_eq!(app.status()["rows"], "100");
 }
 
@@ -1661,46 +1688,45 @@ fn 終わったクロールは_読めたら読み直さず_読めなければ訊
     app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
     app.take_effects();
     app.tick(1.0);
-    assert_eq!(app.take_effects(), opening(0));
-    // ページの表を読めなかった: 訳を出し、5 秒の後に訊き直す。
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Err(Refusal::Status {
+    assert_eq!(plain(app.take_effects()), opening(0));
+    // ページの表を読めなかった: 訳を出し、間を延ばして訊き直す（終わった後に、続けて読めない時は、5 秒の 2 倍ずつ）。
+    let refused = || {
+        Err(Refusal::Status {
             status: 502,
             body: "{}".to_owned(),
-        }),
-    });
+        })
+    };
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, refused());
     app.tick(1.0 + LINKS_PACE);
-    let asked = app.take_effects();
+    assert!(!plain(app.take_effects()).contains(&opening(0)[0]));
+    app.tick(1.0 + LINKS_PACE * 2.0);
+    let asked = plain(app.take_effects());
     assert!(asked.contains(&opening(0)[0]) && asked.contains(&opening(0)[1]));
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 3, None)),
-    });
+    // また読めない（詳細も、ページも）: 1 回と数えて、次は、4 倍の間。
+    tell_crawl(&mut app, 0, refused());
+    tell_rows(&mut app, 0, refused());
+    let again = 1.0 + LINKS_PACE * 2.0;
+    app.tick(again + LINKS_PACE * 3.0);
+    assert!(!plain(app.take_effects()).contains(&opening(0)[0]));
+    app.tick(again + LINKS_PACE * 4.0);
+    let asked = plain(app.take_effects());
+    assert!(asked.contains(&opening(0)[0]) && asked.contains(&opening(0)[1]));
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
     assert_eq!(app.status()["rows"], "3");
     // 読めた: もう訊かない。
     for now in [100.0, 200.0] {
         app.tick(now);
-        assert!(!app.take_effects().contains(&opening(0)[0]), "{now}");
+        assert!(!plain(app.take_effects()).contains(&opening(0)[0]), "{now}");
     }
     // サインインが切れた、と server が言えば、サインインへ移る。
     let mut app = table_live(1);
     app.tick(1.0);
     app.take_effects();
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Err(signed_out()),
-    });
+    tell_rows(&mut app, 0, Err(signed_out()));
     assert_eq!(
-        app.take_effects(),
+        plain(app.take_effects()),
         [Effect::Go(
             "/login?back=%2Fcrawls%3Fview%3Dtable".to_owned()
         )]
@@ -1708,18 +1734,57 @@ fn 終わったクロールは_読めたら読み直さず_読めなければ訊
 }
 
 #[test]
+fn クロールを替えて戻っても_前の頼みの答えは捨てて_表は頭から() {
+    // 終わったクロールを開いて、頭の 100 行を読み、「続きを読む」を押した。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    app.tick(1.0);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
+    let mut harness = harness(app);
+    harness.get_by_label("続きを読む").click();
+    harness.run_steps(3);
+    let before = turn(harness.state());
+    // 続きの答えが届く前に、別のクロールを開いて、すぐ戻る。
+    for at in [1, 0] {
+        harness
+            .state_mut()
+            .open(&format!("/crawls/{}", crawl_key(at)), "?view=table");
+        harness.run_steps(3);
+    }
+    let app = harness.state_mut();
+    assert_eq!(app.status()["rows"], "0");
+    assert!(turn(app) > before);
+    // 遅れて届いた、前の頼みの「続き」の答え（100 行目から）は、捨てる（頭の答えとして受けない）。
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        turn: before,
+        result: Ok(rows_json(100, 200, None)),
+    });
+    assert_eq!(app.status()["rows"], "0");
+    // 前の頼みの詳細の答えも、捨てる（今の頼みの答えを待ち続ける）。
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        turn: before,
+        result: Err(Refusal::Unreachable),
+    });
+    // 今の頼みの答えを受ける。
+    tell_crawl(app, 0, Ok(detail_json(0)));
+    tell_rows(app, 0, Ok(rows_json(0, 100, Some("100"))));
+    assert_eq!(app.status()["rows"], "100");
+    harness.run_steps(3);
+    harness.get_by_label("https://example.com/page-0");
+    harness.get_by_label("ページの数の上限 30");
+}
+
+#[test]
 fn 開くクロールを替えたら_前の物を捨てて訊き_前の答えは捨てる() {
     let mut harness = harness({
         let mut app = table_live(3);
         app.tick(1.0);
-        app.tell(Answer::Crawl {
-            crawl: crawl_key(0),
-            result: Ok(detail_json(0)),
-        });
-        app.tell(Answer::Rows {
-            crawl: crawl_key(0),
-            result: Ok(rows_json(0, 5, None)),
-        });
+        tell_crawl(&mut app, 0, Ok(detail_json(0)));
+        tell_rows(&mut app, 0, Ok(rows_json(0, 5, None)));
         app.take_effects();
         app
     });
@@ -1728,23 +1793,20 @@ fn 開くクロールを替えたら_前の物を捨てて訊き_前の答えは
     harness.run_steps(3);
     // 前のクロールの行は捨て、選んだクロールを訊く。
     assert_eq!(harness.state().status()["rows"], "0");
-    let asked = harness.state_mut().take_effects();
+    let asked = plain(harness.state_mut().take_effects());
     assert!(asked.contains(&opening(2)[0]) && asked.contains(&opening(2)[1]));
     // 前のクロールの答えが、後から届いても、捨てる。
-    harness.state_mut().tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 9, None)),
-    });
+    tell_rows(harness.state_mut(), 0, Ok(rows_json(0, 9, None)));
     assert_eq!(harness.state().status()["rows"], "0");
-    harness.state_mut().tell(Answer::Rows {
-        crawl: crawl_key(2),
-        result: Ok(rows_json(0, 2, None)),
-    });
+    tell_rows(harness.state_mut(), 2, Ok(rows_json(0, 2, None)));
     assert_eq!(harness.state().status()["rows"], "2");
     // 卓・空間を見ている間は、ページの表を訊かない（リンクの構成を訊く）。
     let mut app = watching(1);
     app.tick(1.0);
-    assert_eq!(app.take_effects(), [Effect::Ask(Ask::Links(crawl_key(0)))]);
+    assert_eq!(
+        plain(app.take_effects()),
+        [Effect::Ask(Ask::Links(crawl_key(0)))]
+    );
 }
 
 #[test]
@@ -1752,38 +1814,23 @@ fn 読み直しで_出している行が多ければ_続きも読んでから入
     let mut app = table_live(1);
     app.tick(1.0);
     app.take_effects();
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 100, Some("100"))),
-    });
-    app.tell(Answer::Crawl {
-        crawl: crawl_key(0),
-        result: Ok(detail_json(0)),
-    });
+    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
     // 続きを読んで、150 行を出している。
     let mut harness = harness(app);
     harness.get_by_label("続きを読む").click();
     harness.run_steps(3);
     harness.state_mut().take_effects();
-    harness.state_mut().tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(100, 150, Some("150"))),
-    });
+    tell_rows(harness.state_mut(), 0, Ok(rows_json(100, 150, Some("150"))));
     let app = harness.state_mut();
     assert_eq!(app.status()["rows"], "150");
     // 読み直し: 頭の 100 行では足りないので、続きも訊く。読み終えるまで、前の 150 行を出したまま。
     app.tick(100.0);
     app.take_effects();
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(0, 100, Some("100"))),
-    });
-    assert_eq!(app.take_effects(), [rows_after(0, "100")]);
+    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
+    assert_eq!(plain(app.take_effects()), [rows_after(0, "100")]);
     assert_eq!(app.status()["rows"], "150");
-    app.tell(Answer::Rows {
-        crawl: crawl_key(0),
-        result: Ok(rows_json(100, 160, Some("160"))),
-    });
-    assert_eq!(app.take_effects(), []);
+    tell_rows(&mut app, 0, Ok(rows_json(100, 160, Some("160"))));
+    assert_eq!(plain(app.take_effects()), []);
     assert_eq!(app.status()["rows"], "160");
 }

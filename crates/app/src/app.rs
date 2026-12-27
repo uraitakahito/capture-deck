@@ -56,12 +56,15 @@ pub enum Ask {
     Links(String),
     /// この人が、クロールを始めてよいか（`GET /api/me`）。
     Me,
-    /// クロール 1 つの、一覧に無い欄（`GET /api/crawls/{id}`）。持つのは、クロールの id の全体。
-    Crawl(String),
-    /// クロール 1 つのページの表（`GET /api/crawls/{id}/pages`）。`after` は、続きの印（無ければ、頭から）。
+    /// クロール 1 つの、一覧に無い欄（`GET /api/crawls/{id}`）。`crawl` は、クロールの id の全体。`turn` は、頼みの
+    /// 番号（答えに、そのまま載せて返す。古い頼みの答えを、画面が見分ける）。
+    Crawl { crawl: String, turn: u32 },
+    /// クロール 1 つのページの表（`GET /api/crawls/{id}/pages`）。`after` は、続きの印（無ければ、頭から）。`turn` は、
+    /// 頼みの番号。
     Rows {
         crawl: String,
         after: Option<String>,
+        turn: u32,
     },
 }
 
@@ -82,11 +85,13 @@ pub enum Answer {
     /// [`Ask::Crawl`] の答え。`crawl` は、訊いたクロールの id の全体。
     Crawl {
         crawl: String,
+        turn: u32,
         result: Result<String, Refusal>,
     },
-    /// [`Ask::Rows`] の答え。
+    /// [`Ask::Rows`] の答え。`turn` は、頼みに載っていた番号。
     Rows {
         crawl: String,
+        turn: u32,
         result: Result<String, Refusal>,
     },
     /// [`Effect::Start`] の答え。
@@ -172,6 +177,13 @@ struct Opened {
     settled: bool,
     /// 訊いた時、そのクロールは走っていたか。
     running: bool,
+    /// 今の頼みの番号（詳細と、ページの表の頭から続きまでが、同じ番号）。違う番号の答えは、古い頼みの物なので捨てる
+    /// （クロールを替えて戻った時に、前の頼みの答えが遅れて届く事が在る）。
+    turn: u32,
+    /// 終わった後に、続けて読めなかった回の数（訊き直す間を延ばす。走っている間の失敗は、数えない）と、今の回を、
+    /// もう数えたか。
+    failures: u32,
+    failed: bool,
 }
 
 /// server に訊けなかった訳。訊いた物ごとに持つ（片方が通っても、もう片方の訳を消さない）。
@@ -240,6 +252,8 @@ pub struct App {
     links_asked: Option<LinksAsked>,
     /// 表のクロールの画面で開いている、クロール 1 つの詳細とページの表。
     opened: Opened,
+    /// 開いているクロールへの頼みに振った番号の、いちばん新しい物（開くクロールを替えても、戻さない）。
+    turns: u32,
     /// 今の時刻（UNIX のミリ秒。外の層が渡す。かかった時間の「今まで」に使う）。
     wall_ms: Option<i64>,
 }
@@ -276,6 +290,7 @@ impl App {
             crawls_waiting: false,
             links_asked: None,
             opened: Opened::default(),
+            turns: 0,
             wall_ms: None,
         }
         .opened(path)
@@ -449,8 +464,14 @@ impl App {
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
             }
             Answer::Started(result) => self.started(result),
-            Answer::Crawl { crawl, result } => {
-                if self.opened.crawl != crawl || !self.opened.waiting_detail {
+            Answer::Crawl {
+                crawl,
+                turn,
+                result,
+            } => {
+                // 今の頼みの答えだけを受ける（前のクロール・前の頼みの答えは、捨てる）。
+                let opened = &self.opened;
+                if opened.crawl != crawl || opened.turn != turn || !opened.waiting_detail {
                     return;
                 }
                 self.opened.waiting_detail = false;
@@ -460,19 +481,24 @@ impl App {
                         self.troubles.opened = None;
                     }
                     Ok(Err(error)) => {
-                        self.opened.settled = false;
+                        self.opened_failed();
                         self.troubles.opened = Some(Trouble::Unreadable(error.0));
                     }
                     Err(refusal) => {
-                        self.opened.settled = false;
+                        self.opened_failed();
                         if let Some(trouble) = self.refused(refusal) {
                             self.troubles.opened = Some(trouble);
                         }
                     }
                 }
             }
-            Answer::Rows { crawl, result } => {
-                if self.opened.crawl != crawl || !self.opened.waiting_rows {
+            Answer::Rows {
+                crawl,
+                turn,
+                result,
+            } => {
+                let opened = &self.opened;
+                if opened.crawl != crawl || opened.turn != turn || !opened.waiting_rows {
                     return;
                 }
                 match result.map(|body| ledger::rows(&body)) {
@@ -510,6 +536,7 @@ impl App {
                         self.effects.push(Effect::Ask(Ask::Rows {
                             crawl: opened.crawl.clone(),
                             after: Some(after),
+                            turn: opened.turn,
                         }));
                         return;
                     }
@@ -532,7 +559,18 @@ impl App {
     fn stop_rows(&mut self) {
         self.opened.filling = None;
         self.opened.waiting_rows = false;
-        self.opened.settled = false;
+        self.opened_failed();
+    }
+
+    /// 開いているクロールの今の回が、読めなかった。終わった後の形は、まだ取れていない。終わってから訊いた回なら、
+    /// 続けて読めなかった数に入れる（1 回に 1 度。詳細とページの両方が読めなくても、1 つ）。
+    fn opened_failed(&mut self) {
+        let opened = &mut self.opened;
+        opened.settled = false;
+        if !opened.running && !opened.failed {
+            opened.failed = true;
+            opened.failures = opened.failures.saturating_add(1);
+        }
     }
 
     /// 開いているクロールのページの表の、続きを読む（「続きを読む」を押した）。
@@ -547,6 +585,7 @@ impl App {
             self.effects.push(Effect::Ask(Ask::Rows {
                 crawl: opened.crawl.clone(),
                 after: Some(after),
+                turn: opened.turn,
             }));
         }
     }
@@ -564,6 +603,7 @@ impl App {
     ///
     /// - 開くクロールが替わった: すぐ（前のクロールの物は捨てる）。
     /// - 走っている・終わった後の形を、まだ読めていない: 前に訊いてから [`LINKS_PACE`] 秒の後（答えを待つ間は、訊かない）。
+    ///   終わった後に、続けて読めない時は、間を 2 倍ずつ、80 秒まで延ばす（リンクの構成と、同じ決め）。
     fn opened_due(&self) -> Option<f64> {
         let crawl = self.opening()?;
         if self.opened.crawl != crawl.key {
@@ -571,7 +611,12 @@ impl App {
         }
         let waiting = self.opened.waiting_detail || self.opened.waiting_rows;
         let running = crawl.state == CrawlState::Running;
-        (!waiting && (running || !self.opened.settled)).then_some(self.opened.asked_at + LINKS_PACE)
+        let pace = if running {
+            LINKS_PACE
+        } else {
+            LINKS_PACE * f64::from(1u32 << self.opened.failures.min(LINKS_BACKOFF_STEPS))
+        };
+        (!waiting && (running || !self.opened.settled)).then_some(self.opened.asked_at + pace)
     }
 
     /// 開いているクロールの詳細と、ページの表を頭から、訊く。
@@ -587,19 +632,31 @@ impl App {
             };
             self.troubles.opened = None;
         }
+        self.turns += 1;
         let opened = &mut self.opened;
+        opened.turn = self.turns;
         opened.asked_at = self.now;
         opened.running = running;
+        // 走っている間の失敗は、持ち越さない（終わってからの失敗だけを数える）。
+        opened.failed = false;
+        if running {
+            opened.failures = 0;
+        }
         // 終わってから訊いた答えを、みな読めたら、終わった後の形が取れた（読めなければ、答えの所で倒す）。
         opened.settled = !running;
         opened.waiting_detail = true;
         opened.waiting_rows = true;
         opened.want = opened.rows.len().max(ROWS_PAGE);
         opened.filling = Some(Vec::new());
-        self.effects.push(Effect::Ask(Ask::Crawl(key.clone())));
+        let turn = opened.turn;
+        self.effects.push(Effect::Ask(Ask::Crawl {
+            crawl: key.clone(),
+            turn,
+        }));
         self.effects.push(Effect::Ask(Ask::Rows {
             crawl: key,
             after: None,
+            turn,
         }));
     }
 
@@ -901,6 +958,7 @@ impl App {
             ),
             ("events", self.feed.len().to_string()),
             ("rows", self.opened.rows.len().to_string()),
+            ("turn", self.opened.turn.to_string()),
             (
                 "start",
                 if self.prompt.busy { "sending" } else { "idle" }.to_owned(),

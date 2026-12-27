@@ -156,17 +156,25 @@ impl Shell {
             Effect::Ask(Ask::Crawls) => self.ask("/api/crawls".to_owned(), Answer::Crawls),
             Effect::Ask(Ask::Me) => self.ask("/api/me".to_owned(), Answer::Me),
             // id と、続きの印は、画面が、形（英数字と `-`・数字）を見てから頼んでいる。
-            Effect::Ask(Ask::Crawl(crawl)) => {
+            Effect::Ask(Ask::Crawl { crawl, turn }) => {
                 self.ask(format!("/api/crawls/{crawl}"), move |result| {
-                    Answer::Crawl { crawl, result }
+                    Answer::Crawl {
+                        crawl,
+                        turn,
+                        result,
+                    }
                 });
             }
-            Effect::Ask(Ask::Rows { crawl, after }) => {
+            Effect::Ask(Ask::Rows { crawl, after, turn }) => {
                 let url = match &after {
                     Some(after) => format!("/api/crawls/{crawl}/pages?after={after}"),
                     None => format!("/api/crawls/{crawl}/pages"),
                 };
-                self.ask(url, move |result| Answer::Rows { crawl, result });
+                self.ask(url, move |result| Answer::Rows {
+                    crawl,
+                    turn,
+                    result,
+                });
             }
             Effect::Start { body, key } => {
                 let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
