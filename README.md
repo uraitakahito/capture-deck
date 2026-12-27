@@ -35,6 +35,12 @@ cargo test --locked
 ci/check-hygiene.sh                     # 入れてはいけない字（home の path・mail・鍵）と、秘密の走査
 ```
 
+比べの試験（`crates/server/tests/compare.rs`）は、capture-workbench の server と、この server に同じ要求を送って、答えを比べる。capture-workbench の checkout の場所を渡した時だけ流れる（`node` が要る）。
+
+```sh
+DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck --test compare
+```
+
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 
 この repo は public。秘密・手元の path・本物のデータの写しを入れない。
