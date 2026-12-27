@@ -33,6 +33,41 @@ pub struct Data {
     sample_pages: Option<usize>,
 }
 
+/// 知らせの調子（色を決める）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// うまくいった。
+    Ok,
+    /// 気を付ける。
+    Warn,
+    /// うまくいかなかった。
+    Bad,
+    /// ただの知らせ。
+    Plain,
+}
+
+/// 卓のコマンドの行の様子。
+#[derive(Default)]
+pub struct Prompt {
+    /// 打った字。
+    pub line: String,
+    /// 行の上に出す知らせ（読めなかった訳・server の答え）。
+    pub said: Option<(Tone, String)>,
+    /// 送って、答えを待っている（その間は、行を打てない。二重に送らない）。
+    pub busy: bool,
+    /// 次に、打てる形で行を描く時に、行へ戻す（focus を当てる）。
+    pub refocus: bool,
+}
+
+/// 卓で、人がした事。
+#[derive(Default)]
+pub struct Acts {
+    /// クロールの列で押して選んだクロールの番号。
+    pub chosen: Option<usize>,
+    /// コマンドの行で、Enter を押した。
+    pub entered: bool,
+}
+
 /// 出来事の流れに溜める数の上限（古い物から捨てる）。
 pub const FEED_MAX: usize = 200;
 
@@ -102,6 +137,13 @@ impl Data {
     /// 見ているクロール（表の右の枠・卓の計器と輪・空間が描くクロール）。
     pub fn watched(&self) -> Option<&Crawl> {
         self.crawls.get(self.watched_index()?)
+    }
+
+    /// クロール `key`（id の全体）を選ぶ。一覧に、まだ無くてもよい（始めたばかりのクロール。一覧に現れた時から、
+    /// 見るクロールになる。それまでは、一覧の頭）。
+    pub fn follow(&mut self, key: String) {
+        self.chosen = Some(key);
+        self.sync_pages();
     }
 
     /// 一覧の `index` 番目のクロールを選ぶ（見るクロールを替える）。
@@ -268,10 +310,10 @@ mod tests {
             [None, Some(0), Some(0), Some(0), Some(0), Some(1)]
         );
         let palette = theme::of(capture_deck_core::view::View::Deck);
-        let mut command = String::new();
+        let mut prompt = Prompt::default();
         let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut command);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt);
         });
         egui::__run_test_ui(|ui| {
             space::show(ui, Lang::Ja, palette, &data);
@@ -357,10 +399,10 @@ mod tests {
     fn ページが無くても_描ける() {
         let data = Data::new(capture_deck_core::sample::crawls(), Vec::new());
         let palette = theme::of(capture_deck_core::view::View::Space);
-        let mut command = String::new();
+        let mut prompt = Prompt::default();
         let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut command);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt);
         });
         egui::__run_test_ui(|ui| {
             space::show(ui, Lang::Ja, palette, &data);

@@ -88,6 +88,9 @@ pub const MANY_MAX: usize = 5000;
 ///
 /// ページが多い時の、描きの速さと読みやすさを見るための物。起点から、取れたページの下に 2〜7 枚ずつ、浅い方から
 /// 順に足していく。およそ 7 割が取れた・2 割強が待ち・残りが、取れなかった・取らない。同じ数には、いつも同じ並びを返す。
+///
+/// 取れたページの初めの子は、いつも取れたページにする（いちばん深い所に、子を持てるページが、いつも 1 枚は在る。
+/// だから、どの数を頼んでも、その数だけ返す）。
 pub fn many(count: usize) -> Vec<Page> {
     let count = count.clamp(1, MANY_MAX);
     let mut dice = Dice(607);
@@ -103,11 +106,12 @@ pub fn many(count: usize) -> Vec<Page> {
         // 子を持つのは、取れたページだけ。
         if pages[parent].state == PageState::Captured {
             let depth = pages[parent].depth.saturating_add(1);
-            for _ in 0..2 + dice.roll(6) {
+            for child in 0..2 + dice.roll(6) {
                 if pages.len() == count {
                     break;
                 }
                 let (state, reason) = match dice.roll(100) {
+                    _ if child == 0 => (PageState::Captured, None),
                     0..70 => (PageState::Captured, None),
                     70..94 => (PageState::Pending, None),
                     94..97 => (PageState::Failed, Some("503".to_owned())),
@@ -315,6 +319,10 @@ mod tests {
 
     #[test]
     fn 数の多い並びは_頼んだ数だけ在り_親が子より前で_浅い順() {
+        // どの数を頼んでも、その数だけ返す（途中で、子を持てるページが尽きない）。
+        for count in 1..=400 {
+            assert_eq!(many(count).len(), count);
+        }
         for count in [1, 2, 130, 1500, MANY_MAX] {
             let pages = many(count);
             assert_eq!(pages.len(), count);

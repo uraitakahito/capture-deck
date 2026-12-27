@@ -67,8 +67,16 @@ impl Shell {
     fn new(ctx: egui::Context) -> Self {
         let (path, search) = here();
         let lang = lang();
+        let mut app = App::new(lang, &path, &search);
+        // クロールを始める要求の鍵の種（推し当てられない字）。
+        if let Some(seed) = web_sys::window()
+            .and_then(|window| window.crypto().ok())
+            .map(|crypto| crypto.random_uuid())
+        {
+            app.set_key_seed(seed);
+        }
         let shell = Self {
-            app: App::new(lang, &path, &search),
+            app,
             written: RefCell::default(),
             inbox: Rc::default(),
             ctx,
@@ -84,7 +92,7 @@ impl Shell {
     fn ask(&self, url: String, wrap: impl FnOnce(Result<String, Refusal>) -> Answer + 'static) {
         let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = wrap(get(&url, lang).await);
+            let answer = wrap(send(&url, lang, None).await);
             inbox.borrow_mut().push(answer);
             ctx.request_repaint();
         });
@@ -121,6 +129,15 @@ impl Shell {
                 }
             }
             Effect::Ask(Ask::Crawls) => self.ask("/api/crawls".to_owned(), Answer::Crawls),
+            Effect::Ask(Ask::Me) => self.ask("/api/me".to_owned(), Answer::Me),
+            Effect::Start { body, key } => {
+                let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
+                wasm_bindgen_futures::spawn_local(async move {
+                    let answer = send("/api/crawls", lang, Some((&body, &key))).await;
+                    inbox.borrow_mut().push(Answer::Started(answer));
+                    ctx.request_repaint();
+                });
+            }
             // id は、画面が、形（英数字と `-`）を見てから頼んでいる。
             Effect::Ask(Ask::Links(crawl)) => {
                 self.ask(format!("/api/crawls/{crawl}/links"), move |result| {
@@ -206,9 +223,12 @@ fn lang() -> Lang {
         .unwrap_or_default()
 }
 
-/// 同じ origin の `url` を GET で訊き、本文の字を返す。画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの
-/// 文をその言語で返す）。通った答えでなければ、状態の番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
-async fn get(url: &str, lang: Lang) -> Result<String, Refusal> {
+/// 同じ origin の `url` を訊き、本文の字を返す。`post` が無ければ GET。在れば（本文の JSON と、鍵）、POST で、
+/// 本文の型と `Idempotency-Key` を付ける（`Origin` は、ブラウザが付ける。server の書く道の門が見る）。
+///
+/// 画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの文をその言語で返す）。通った答えでなければ、状態の
+/// 番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
+async fn send(url: &str, lang: Lang, post: Option<(&str, &str)>) -> Result<String, Refusal> {
     let unreachable = |_: JsValue| Refusal::Unreachable;
     let window = web_sys::window().ok_or(Refusal::Unreachable)?;
     let headers = web_sys::Headers::new().map_err(unreachable)?;
@@ -216,7 +236,17 @@ async fn get(url: &str, lang: Lang) -> Result<String, Refusal> {
         .set("Accept-Language", lang.id())
         .map_err(unreachable)?;
     let init = web_sys::RequestInit::new();
-    init.set_method("GET");
+    match post {
+        None => init.set_method("GET"),
+        Some((body, key)) => {
+            headers
+                .set("Content-Type", "application/json")
+                .map_err(unreachable)?;
+            headers.set("Idempotency-Key", key).map_err(unreachable)?;
+            init.set_method("POST");
+            init.set_body(&JsValue::from_str(body));
+        }
+    }
     init.set_headers(&headers);
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(unreachable)?;
     let response: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
