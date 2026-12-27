@@ -6,21 +6,6 @@ use crate::ring::Spot;
 /// 空間の中の場所（x は右、y は上、z は奥。輪 1 つぶんの幅が 1）。
 pub type Point = [f32; 3];
 
-/// 輪の上の点（`spots`）を、空間に置く。答えは同じ並び。
-///
-/// 輪は床（x と z）に寝かせる。高さ（y）は、番号から決まる散らし（-0.5〜0.5）に、輪の番号を掛けた物: 起点は床の上で、
-/// 外の輪ほど上下に散る。同じ並びには、いつも同じ答えを返す。
-pub fn lift(spots: &[Spot]) -> Vec<Point> {
-    spots
-        .iter()
-        .enumerate()
-        .map(|(index, spot)| {
-            let [x, z] = spot.flat();
-            [x, scatter(index) * f32::from(spot.ring) * 0.6, z]
-        })
-        .collect()
-}
-
 /// 層の間（深さが 1 つ増えるごとに、下がる高さ）。
 pub const TIER_GAP: f32 = 0.8;
 
@@ -160,27 +145,6 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn 起点は床の上で_外の輪ほど散る() {
-        let spots: Vec<_> = (0..40u8)
-            .map(|i| Spot {
-                angle: f32::from(i) * 0.3,
-                ring: i % 4,
-                radius: f32::from(i % 4),
-            })
-            .collect();
-        let points = lift(&spots);
-        for (spot, point) in spots.iter().zip(&points) {
-            let [x, z] = spot.flat();
-            assert_eq!([point[0], point[2]], [x, z]);
-            assert!(point[1].abs() <= 0.3 * f32::from(spot.ring) + 1e-6);
-            if spot.ring == 0 {
-                assert_eq!(point[1], 0.0);
-            }
-        }
-        assert_eq!(lift(&spots), points);
-    }
 
     #[test]
     fn 真ん中の点は_画面の真ん中に写る() {

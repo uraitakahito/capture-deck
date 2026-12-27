@@ -15,7 +15,7 @@ use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{Profile, Screen, is_id};
-use capture_deck_core::view::View;
+use capture_deck_core::view::{View, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
@@ -329,6 +329,12 @@ pub struct App {
     screen: Option<Screen>,
     /// URL の `?…` のうち、画面を移っても残す対（`sample=<数>`。無ければ空）。
     keep: String,
+    /// 端末の好みが「動きを減らす」か（外の層が渡す）。
+    reduced: bool,
+    /// 動きを出すかを、人が決めた値（URL の `motion=`・上の帯の切り替え）。決めていなければ、端末の好みに従う。
+    motion_set: Option<bool>,
+    /// 空間のカメラの様子。
+    space: views::space::SpaceState,
     view: View,
     /// 見た目を当てた見せ方（替わったら、当て直す）。
     styled: Option<View>,
@@ -394,6 +400,9 @@ impl App {
             path: path.to_owned(),
             screen: None,
             keep: sample_size(search).map_or_else(String::new, |pages| format!("sample={pages}")),
+            reduced: false,
+            motion_set: motion_from_search(search),
+            space: views::space::SpaceState::default(),
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
             effects: Vec::new(),
@@ -462,6 +471,10 @@ impl App {
         self.path = path.to_owned();
         if let Some(view) = View::from_search(search) {
             self.view = view;
+        }
+        // 動きの設定も、URL に在れば、それに合わせる（無ければ、今のまま）。
+        if let Some(motion) = motion_from_search(search) {
+            self.motion_set = Some(motion);
         }
         let screen = Screen::parse(path);
         self.read_conditions(screen.as_ref(), search);
@@ -536,11 +549,33 @@ impl App {
             query.push('&');
             query.push_str(&self.shelf.conds.query());
         }
+        // 動きの設定は、人が決めた時だけ書く（決めていなければ、端末の好みに従う）。
+        if let Some(motion) = self.motion_set {
+            query.push_str(if motion { "&motion=on" } else { "&motion=off" });
+        }
         if !self.keep.is_empty() {
             query.push('&');
             query.push_str(&self.keep);
         }
         query
+    }
+
+    /// 端末の好みが「動きを減らす」かを渡す（外の層が、起きた時に 1 度）。
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced = reduced;
+    }
+
+    /// 動き（空間の自動の回り・卓の掃く線）を出すか。人が決めていれば、その値。決めていなければ、端末の好み。
+    pub fn motion(&self) -> bool {
+        self.motion_set.unwrap_or(!self.reduced)
+    }
+
+    /// 動きを出すかを、切り替える。端末の好みと同じ値に戻った時は、決めていない形に戻す（URL に書かない）。
+    fn toggle_motion(&mut self) {
+        let next = !self.motion();
+        self.motion_set = (next == self.reduced).then_some(next);
+        self.effects
+            .push(Effect::Url(format!("{}{}", self.path, self.query())));
     }
 
     /// 訊けなかった訳を、字にする（サインインが切れていれば、サインインへ移る）。
@@ -1457,6 +1492,10 @@ impl App {
             ),
             ("archives", self.shelf.rows.len().to_string()),
             (
+                "motion",
+                if self.motion() { "on" } else { "off" }.to_owned(),
+            ),
+            (
                 "validation",
                 match &self.checking {
                     checking if checking.waiting || checking.stale => "asking",
@@ -1499,6 +1538,8 @@ impl App {
         }
         let palette = theme::of(view);
         let mut chosen = view;
+        let mut toggled = false;
+        let motion = self.motion();
         Panel::top("bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(text::BRAND).color(palette.accent).strong());
@@ -1510,6 +1551,15 @@ impl App {
                     if button.on_hover_text(about).clicked() {
                         chosen = each;
                     }
+                }
+                ui.separator();
+                // 動きを出すかの切り替え（灯っていれば、出している）。
+                let switch = ui.selectable_label(motion, text::motion(self.lang));
+                if switch
+                    .on_hover_text(text::motion_about(self.lang))
+                    .clicked()
+                {
+                    toggled = true;
                 }
                 // 右の端に、画面に入っている第三者のソフトウェアの許しの文の一覧への link。
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1539,6 +1589,11 @@ impl App {
                 });
             });
         });
+        if toggled {
+            self.toggle_motion();
+            ui.ctx().request_repaint();
+        }
+        let motion = self.motion();
         // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表のタブで選んだ画面。
         let mut pressed = None;
         let mut entered = false;
@@ -1638,11 +1693,15 @@ impl App {
                         &self.data,
                         &self.feed,
                         &mut self.prompt,
+                        motion,
                     );
                     pressed = acts.chosen;
                     entered = acts.entered;
                 }
-                View::Space => views::space::show(ui, self.lang, palette, &self.data),
+                View::Space => {
+                    let state = &mut self.space;
+                    views::space::show(ui, self.lang, palette, &self.data, state, motion);
+                }
             },
             None => {
                 ui.label(text::lost(self.lang));

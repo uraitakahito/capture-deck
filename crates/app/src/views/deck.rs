@@ -31,6 +31,7 @@ pub fn show(
     data: &Data,
     feed: &Feed,
     prompt: &mut Prompt,
+    motion: bool,
 ) -> Acts {
     let watched = data.watched_index();
     let mut acts = Acts::default();
@@ -114,7 +115,7 @@ pub fn show(
             );
         });
     }
-    ring(ui, lang, palette, data);
+    ring(ui, lang, palette, data, motion);
     acts
 }
 
@@ -221,7 +222,7 @@ const HOVER_REACH: f32 = 14.0;
 ///
 /// ページが多い時は、点・線・光を、数に合わせて細く薄くする（[`density`]）。点に寄せると、そのページのラベル（結末と URL）を
 /// 出す。寄せていない時は、取れなかったページの初めの 1 つのラベルを出す。
-fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
+fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let rect = response.rect;
     let rings = data.spots.iter().map(|spot| spot.ring).max().unwrap_or(0);
@@ -247,11 +248,11 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
             palette.mute,
         );
     }
-    // 回る光の帯。クロールが走っている間だけ回し、その間だけ描き直しを頼む。
+    // 回る光の帯。クロールが走っている間だけ回し、その間だけ描き直しを頼む（動きを切る設定の時は、出さない）。
     let running = data
         .watched()
         .is_some_and(|crawl| crawl.state == CrawlState::Running);
-    if running && rings > 0 {
+    if running && rings > 0 && motion {
         let time = ui.input(|input| input.time);
         let sweep = (time / SWEEP_SECONDS).fract() as f32 * TAU;
         let reach = unit * f32::from(rings);

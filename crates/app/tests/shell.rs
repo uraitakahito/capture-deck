@@ -2817,3 +2817,69 @@ fn 日の境と時刻は_渡した端末の暦で() {
     });
     harness(app).get_by_label("12-27 09:13+09:00");
 }
+
+/// [`harness`] の別の名（試験の中で、`harness` という名の変数を持っている時に呼ぶ）。
+fn harness_of(app: App) -> Harness<'static, App> {
+    harness(app)
+}
+
+#[test]
+fn 動きの設定は_url_と端末の好みで決まり_上の帯で切り替える() {
+    // 既定は、動きを出す。上の帯で切ると、URL に書く。
+    let mut harness = opened("/crawls", "?view=space");
+    assert_eq!(harness.state().status()["motion"], "on");
+    harness.get_by_label("動き").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["motion"], "off");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=space&motion=off".to_owned())]
+    );
+    // もう 1 度押すと、端末の好みと同じに戻るので、URL から消える。
+    harness.get_by_label("動き").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["motion"], "on");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=space".to_owned())]
+    );
+
+    // URL の motion=off で開く。画面を移っても、残す。
+    let mut moving = opened("/crawls", "?view=table&motion=off");
+    assert_eq!(moving.state().status()["motion"], "off");
+    moving.get_by_label("アーカイブ").click();
+    moving.run_steps(3);
+    assert_eq!(
+        moving.state_mut().take_effects(),
+        [Effect::Visit("/archives?view=table&motion=off".to_owned())]
+    );
+
+    // 端末の好みが「動きを減らす」: 初めから切れている。入れると、URL に motion=on と書く。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.set_reduced_motion(true);
+    assert_eq!(app.status()["motion"], "off");
+    let mut reduced = harness_of(app);
+    reduced.get_by_label("動き").click();
+    reduced.run_steps(3);
+    assert_eq!(reduced.state().status()["motion"], "on");
+    assert_eq!(
+        reduced.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=deck&motion=on".to_owned())]
+    );
+    // 端末の好みより、URL が勝つ。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck&motion=on");
+    app.set_reduced_motion(true);
+    assert_eq!(app.status()["motion"], "on");
+}
+
+#[test]
+fn 動きを切ると_空間は_描き直しを頼み続けない() {
+    // 切っている時は、描き直しの頼みが収まる。
+    assert!(
+        opened("/crawls", "?view=space&motion=off")
+            .try_run()
+            .is_ok()
+    );
+    // 出している時は、回り続けるので、収まらない。
+    assert!(opened("/crawls", "?view=space").try_run().is_err());
+}

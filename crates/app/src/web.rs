@@ -77,6 +77,16 @@ impl Shell {
         {
             app.set_key_seed(seed);
         }
+        // 動きを出すかの初めの値は、端末の好み（動きを減らす）から。
+        let reduced = web_sys::window()
+            .and_then(|window| {
+                window
+                    .match_media("(prefers-reduced-motion: reduce)")
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|query| query.matches());
+        app.set_reduced_motion(reduced);
         // 日の境と、表の時刻は、この端末の暦。
         app.set_calendar(crate::Calendar {
             midnight: local_midnight,

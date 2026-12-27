@@ -506,6 +506,20 @@ pub fn filter_long_url(lang: Lang) -> &'static str {
     )
 }
 
+/// 上の帯の、動きを出すかの切り替えの名。
+pub fn motion(lang: Lang) -> &'static str {
+    t(lang, "動き", "Motion")
+}
+
+/// 動きの切り替えの説明。
+pub fn motion_about(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "空間の自動の回りと、卓の掃く線を出す（切ると、変わった時だけ描き直す）",
+        "Show the auto-rotation and the sweep line (when off, redraw only on changes)",
+    )
+}
+
 /// サインアウトの link。
 pub fn sign_out(lang: Lang) -> &'static str {
     t(lang, "サインアウト", "Sign out")
