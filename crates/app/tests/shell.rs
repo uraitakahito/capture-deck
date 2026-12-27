@@ -671,6 +671,30 @@ fn 終わった後の形を読めるまでは_リンクの構成を訊き直す(
     app.tick(50.0);
     assert!(!app.take_effects().contains(&links));
 
+    // 走っている間の失敗は、数えない: 走っている間に何度読めなくても、終わった後の初めの間は、5 秒のまま。
+    let mut app = watching(1);
+    let mut now = 1.0;
+    app.tick(now);
+    assert!(app.take_effects().contains(&links));
+    for _ in 0..4 {
+        app.tell(Answer::Links {
+            crawl: crawl_key(0),
+            result: Err(Refusal::Unreachable),
+        });
+        now += LINKS_PACE;
+        app.tick(now);
+        assert!(app.take_effects().contains(&links), "{now}");
+    }
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Err(Refusal::Unreachable),
+    });
+    app.tick(now + LINKS_PACE - 0.1);
+    assert!(!app.take_effects().contains(&links));
+    app.tick(now + LINKS_PACE);
+    assert!(app.take_effects().contains(&links));
+
     // ずっと読めないクロールには、間を 2 倍ずつ、80 秒まで延ばして訊く（5 秒おきに訊き続けない）。
     let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));

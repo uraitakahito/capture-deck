@@ -111,7 +111,7 @@ struct LinksAsked {
     waiting: bool,
     /// 終わった後の形を、読めたか（終わってから訊いた答えを、読めた）。読めるまでは、訊き直す。
     settled: bool,
-    /// 続けて、訊けなかった・読めなかった回数（読めたら 0 に戻す）。
+    /// 終わったクロールを、続けて、訊けなかった・読めなかった回数（読めたら 0 に戻す。走っている間の失敗は、数えない）。
     failures: u32,
 }
 
@@ -262,11 +262,13 @@ impl App {
                         // 終わってから訊いた答えを読めたら、終わった後の形が取れた。
                         let read = matches!(read, Ok(Ok(_)));
                         asked.settled = !asked.running && read;
-                        asked.failures = if read {
-                            0
-                        } else {
-                            asked.failures.saturating_add(1)
-                        };
+                        // 数えるのは、終わってから訊いた答えの失敗だけ（走っている間は、間を延ばさない。走っている間の
+                        // 失敗を、終わった後の初めの間に持ち越さない）。
+                        if read {
+                            asked.failures = 0;
+                        } else if !asked.running {
+                            asked.failures = asked.failures.saturating_add(1);
+                        }
                     }
                     _ => return,
                 }

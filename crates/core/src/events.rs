@@ -39,9 +39,10 @@ pub enum Event {
     More { pages: u32 },
 }
 
-/// クロールの一覧の、前と後を比べる。答えは、古いクロールの出来事が先。
+/// クロールの一覧の、前と後を比べる。答えは、**出す順**（上から読む順）: 新しいクロールの出来事が先で、1 つのクロールの
+/// 中は、後に起きた事が先（終わった → 現れた・増えた）。
 ///
-/// - 前に無かったクロール: 現れた（もう終わっていれば、続けて、終わった）。
+/// - 前に無かったクロール: 現れた（もう終わっていれば、終わった、も）。
 /// - 走っていたクロール: 取れた数・取れなかった数が増えていれば、増えた分。ほかの様子になっていれば、終わった。
 ///
 /// `watched`（クロールの id の全体）のクロールは、増えた分を出さない（ページ 1 枚ずつの出来事 [`pages`] が、同じ事を
@@ -52,8 +53,8 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
         .map(|crawl| (crawl.key.as_str(), crawl))
         .collect();
     let mut events = Vec::new();
-    // 一覧は新しい順なので、後ろ（古い方）から見る。
-    for crawl in after.iter().rev() {
+    // 一覧は、新しい順。
+    for crawl in after {
         let ended = || Event::CrawlEnded {
             crawl: crawl.id.clone(),
             origin: crawl.origin.clone(),
@@ -61,15 +62,18 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
         };
         match known.get(crawl.key.as_str()) {
             None => {
+                if crawl.state != CrawlState::Running {
+                    events.push(ended());
+                }
                 events.push(Event::CrawlStarted {
                     crawl: crawl.id.clone(),
                     origin: crawl.origin.clone(),
                 });
+            }
+            Some(old) if old.state == CrawlState::Running => {
                 if crawl.state != CrawlState::Running {
                     events.push(ended());
                 }
-            }
-            Some(old) if old.state == CrawlState::Running => {
                 let captured = crawl.captured.saturating_sub(old.captured);
                 let failed = crawl.failed.saturating_sub(old.failed);
                 if (captured > 0 || failed > 0) && watched != Some(crawl.key.as_str()) {
@@ -79,9 +83,6 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
                         failed,
                     });
                 }
-                if crawl.state != CrawlState::Running {
-                    events.push(ended());
-                }
             }
             Some(_) => {}
         }
@@ -89,8 +90,11 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
     events
 }
 
-/// クロール 1 つのページの、前と後を比べる。ページは、出す字（[`Page::path`]。クロールの中で、URL は 1 つずつ）で
-/// 突き合わせる。
+/// クロール 1 つのページの、前と後を比べる。答えは、**出す順**（上から読む順。気を付けて見る物が先）。
+///
+/// ページは、出す字（[`Page::path`]。scheme を除いた URL）で突き合わせる。だから、scheme だけが違う同じ URL
+/// （`http://…` と `https://…`）が 1 つのクロールに在ると、1 つに見える（片方の出来事が出なかったり、二重に出たり
+/// しうる）。
 ///
 /// - 新しい待ちのページ: 枚数を、1 つの出来事に（[`Event::Found`]）。
 /// - 結末が決まった（前に無かった物も）・結末が替わったページ: 1 枚ずつ。取れなかった・取らない・取れた、の順に並べ、
@@ -218,27 +222,27 @@ mod tests {
             captured,
             failed,
         };
-        // 古いクロールの出来事が先。
+        // 出す順: 新しいクロールの出来事が先。1 つのクロールの中は、後に起きた事が先。
         assert_eq!(
             crawls(&before, &after, None),
             [
-                progress("a", 3, 1),
-                ended("a", CrawlState::CompletedWithFailures),
-                progress("b", 4, 1),
-                started("c"),
-                started("d"),
                 ended("d", CrawlState::SinglePage),
+                started("d"),
+                started("c"),
+                progress("b", 4, 1),
+                ended("a", CrawlState::CompletedWithFailures),
+                progress("a", 3, 1),
             ]
         );
         // 見ているクロールは、増えた分を出さない（終わった事は出す）。
         assert_eq!(
             crawls(&before, &after, Some("a-full")),
             [
-                ended("a", CrawlState::CompletedWithFailures),
-                progress("b", 4, 1),
-                started("c"),
-                started("d"),
                 ended("d", CrawlState::SinglePage),
+                started("d"),
+                started("c"),
+                progress("b", 4, 1),
+                ended("a", CrawlState::CompletedWithFailures),
             ]
         );
         // 一覧の外へ押し出された物は、出来事にしない。

@@ -34,14 +34,18 @@ pub struct Data {
 /// 出来事の流れに溜める数の上限（古い物から捨てる）。
 pub const FEED_MAX: usize = 200;
 
-/// 出来事の流れ（古い順）。出来事と、起きたと分かった時刻（画面が起きてからの秒）。
+/// 出来事の流れ。出来事と、起きたと分かった時刻（画面が起きてからの秒）。
+///
+/// 中の並びは、頭が、いちばん後に出す物（[`Feed::newest_first`] が、後ろから読む）。
 #[derive(Default)]
 pub struct Feed(VecDeque<(f64, Event)>);
 
 impl Feed {
-    /// 出来事を足す。[`FEED_MAX`] を越えたら、古い物から捨てる。
-    pub fn push(&mut self, at: f64, events: impl IntoIterator<Item = Event>) {
-        for event in events {
+    /// 1 度の比べの出来事（出す順に並んでいる）を足す。**足した物どうしの並びは、そのまま**出す（後から足した比べが、
+    /// 先に足した比べの上に出る）。[`FEED_MAX`] を越えたら、古い比べの、下に出る物から捨てる。
+    pub fn push(&mut self, at: f64, events: Vec<Event>) {
+        // 後ろから読んだ時に、渡された順になるように、逆に積む。
+        for event in events.into_iter().rev() {
             if self.0.len() == FEED_MAX {
                 self.0.pop_front();
             }
@@ -58,7 +62,7 @@ impl Feed {
         self.0.is_empty()
     }
 
-    /// 新しい順に見る。
+    /// 出す順に見る: 新しい比べが先で、1 度の比べの中は、足された順。
     pub fn newest_first(&self) -> impl Iterator<Item = &(f64, Event)> {
         self.0.iter().rev()
     }
@@ -240,6 +244,72 @@ mod tests {
         egui::__run_test_ui(|ui| {
             space::show(ui, Lang::Ja, palette, &data);
         });
+    }
+
+    #[test]
+    fn 出来事の流れは_新しい比べを先に_比べの中は足した順に出す() {
+        let found = |pages| Event::Found { pages };
+        let mut feed = Feed::default();
+        feed.push(1.0, vec![found(1), found(2)]);
+        feed.push(2.0, vec![found(3), found(4), found(5)]);
+        feed.push(3.0, Vec::new());
+        let shown: Vec<_> = feed.newest_first().cloned().collect();
+        assert_eq!(
+            shown,
+            [
+                (2.0, found(3)),
+                (2.0, found(4)),
+                (2.0, found(5)),
+                (1.0, found(1)),
+                (1.0, found(2)),
+            ]
+        );
+        // 1 度の比べで、取れなかったページは、取れたページより上に出る（比べが作った順のまま）。
+        let page = |path: &str, state| Page {
+            path: path.to_owned(),
+            parent: None,
+            depth: 1,
+            state,
+            reason: None,
+        };
+        let before = [
+            page("/a", PageState::Pending),
+            page("/b", PageState::Pending),
+        ];
+        let after = [
+            page("/a", PageState::Captured),
+            page("/b", PageState::Failed),
+            page("/c", PageState::Pending),
+        ];
+        let events = capture_deck_core::events::pages(&before, &after);
+        let mut feed = Feed::default();
+        feed.push(1.0, events.clone());
+        let shown: Vec<_> = feed
+            .newest_first()
+            .map(|(_, event)| event.clone())
+            .collect();
+        assert_eq!(shown, events);
+        let at = |state| {
+            shown
+                .iter()
+                .position(
+                    |event| matches!(event, Event::Page { state: found, .. } if *found == state),
+                )
+                .expect("その結末の出来事")
+        };
+        assert!(at(PageState::Failed) < at(PageState::Captured));
+
+        // 上限を越えたら、古い比べの、下に出る物から捨てる。
+        let mut feed = Feed::default();
+        feed.push(1.0, (0..FEED_MAX as u32).map(found).collect());
+        feed.push(2.0, vec![found(1000), found(1001)]);
+        assert_eq!(feed.len(), FEED_MAX);
+        let shown: Vec<_> = feed
+            .newest_first()
+            .map(|(_, event)| event.clone())
+            .collect();
+        assert_eq!(shown[..3], [found(1000), found(1001), found(0)]);
+        assert_eq!(shown[FEED_MAX - 1], found(FEED_MAX as u32 - 3));
     }
 
     #[test]
