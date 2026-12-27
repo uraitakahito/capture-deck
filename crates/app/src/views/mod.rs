@@ -1,5 +1,6 @@
 //! 3 つの見せ方。どれも、同じデータ（[`Data`]）を描く。
 pub mod archives;
+pub mod check;
 pub mod deck;
 pub mod space;
 pub mod start;
@@ -79,6 +80,10 @@ pub struct TableActs {
     pub more_archives: bool,
     /// アーカイブ 1 つの画面で、絵を開くボタンを押した（アーカイブの id）。
     pub shot: Option<String>,
+    /// 検証の画面で、「検証し直す」を押した。
+    pub recheck: bool,
+    /// 検証の画面で、仕様の節・出典の link を押した（新しいタブで開く URL）。
+    pub open: Option<String>,
 }
 
 /// 表の画面に渡す物（画面ごとの枠）。
@@ -87,6 +92,18 @@ pub struct Panes<'a> {
     pub start: StartPane<'a>,
     pub archives: ArchivesPane<'a>,
     pub archive: ArchivePane<'a>,
+    pub check: CheckPane<'a>,
+}
+
+/// 表の「検証」の画面に渡す物。
+#[derive(Clone, Copy)]
+pub struct CheckPane<'a> {
+    /// 読めた報告（まだなら、無い）。
+    pub report: Option<&'a capture_deck_core::check::Report>,
+    /// 検証を頼んで、答えを待っている。
+    pub asking: bool,
+    /// 訳（頼めなかった・読めなかった）。
+    pub said: Option<&'a str>,
 }
 
 /// 表の「アーカイブ」の一覧に渡す物。
@@ -558,6 +575,11 @@ mod tests {
                         loading: false,
                         said: None,
                         offset: |_| 0,
+                    },
+                    check: CheckPane {
+                        report: None,
+                        asking: false,
+                        said: None,
                     },
                 },
             );

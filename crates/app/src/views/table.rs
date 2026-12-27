@@ -7,7 +7,7 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
-use super::{CrawlPane, Data, Panes, TableActs, archives, page_color, start, state_color};
+use super::{CrawlPane, Data, Panes, TableActs, archives, check, page_color, start, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -57,8 +57,9 @@ pub fn show(
         Screen::Start => start::show(ui, lang, palette, panes.start, &mut acts),
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
         Screen::Archive(id) => archives::one(ui, lang, palette, id, panes.archive, &mut acts),
-        Screen::Check { .. } => {
-            ui.label(RichText::new(text::coming(lang)).color(palette.mute));
+        Screen::Check { archive, profile } => {
+            let which = (archive.as_str(), *profile);
+            check::show(ui, lang, palette, which, panes.check, &mut acts);
         }
     }
     acts

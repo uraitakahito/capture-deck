@@ -10,6 +10,8 @@
 //! アーカイブの絞りの条件（画面の URL の読み方・組み方・capture-ledger への問い合わせ）も、`public/archives.js` の
 //! `parseConditions`・`archivesHref`・`ledgerPath` と並べる（端末の暦は UTC にして比べる）。
 //!
+//! 検証の報告の決め（結論・帯・rule の束ね方・指摘の数の字・印・指摘の場所の字）も、`public/check.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -17,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use capture_deck_core::archives::{self, Archive, Conditions, Next, utc_midnight};
+use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::ledger;
@@ -406,4 +409,184 @@ fn アーカイブの行の継ぎ方は_capture_workbench_と同じ() {
         let joined = archives::join_rows(rows(head), rows(later));
         assert_eq!(ids(joined), said["joined"], "{head:?} {later:?}");
     }
+}
+
+/// 検証の報告の作り物（rule の結果を、番号 `seed` から決まった順で混ぜる）。
+fn check_report(seed: u64, rules: usize) -> Value {
+    let outcomes = [
+        "passed",
+        "failed",
+        "warned",
+        "noted",
+        "skipped",
+        "excluded",
+        "brand-new",
+        "other",
+        "passed",
+        "",
+    ];
+    let areas = ["package", "cdxj", "warc", "solo"];
+    let mut state = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    let mut next = |most: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % most
+    };
+    let rules: Vec<Value> = (0..rules)
+        .map(|at| {
+            let area = areas[next(4) as usize];
+            let name = if area == "solo" {
+                format!("solo{at}")
+            } else {
+                format!("{area}/rule-{at}")
+            };
+            json!({
+                "rule": name,
+                "outcome": outcomes[next(10) as usize],
+                "counts": { "error": next(3), "warning": next(2), "info": next(4) },
+                "conformance": "MUST",
+                "description": "説明",
+                "docs": [],
+            })
+        })
+        .collect();
+    json!({
+        "validatorVersion": "0.63.0",
+        "profile": { "name": "spec" },
+        "summary": { "durationMs": 12 },
+        "rules": rules,
+        "issues": [
+            { "rule": "cdxj/rule-0", "severity": "error", "message": "m", "location": { "entry": "indexes/index.cdx", "line": 3, "offset": 120 } },
+            { "rule": "cdxj/rule-0", "severity": "warning", "message": "m", "location": { "entry": "indexes/index.cdx", "line": 0 } },
+            { "rule": "cdxj/rule-0", "severity": "info", "message": "m", "location": { "line": 2 } },
+            { "rule": "cdxj/rule-0", "severity": "info", "message": "m", "location": { "entry": "a b/日本.warc.gz", "offset": 0 } },
+            { "rule": "cdxj/rule-0", "severity": "info", "message": "m" },
+        ],
+        "entries": [
+            { "path": "datapackage.json", "present": true, "issues": [] },
+            { "path": "pages/pages.jsonl", "present": false, "issues": [] },
+            { "path": "indexes/index.cdx", "present": true, "issues": [{ "rule": "cdxj/rule-0", "severity": "error" }] },
+            { "path": "archive/data.warc.gz", "present": seed.is_multiple_of(2), "issues": [] },
+        ],
+    })
+}
+
+#[test]
+fn 検証の報告の決めは_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let mut reports: Vec<Value> = (0..24)
+        .map(|seed| check_report(seed, 3 + (seed as usize % 9) * 2))
+        .collect();
+    reports.push(check_report(99, 0));
+    // rule ごとの結果を持たない報告（古い検証器）。
+    let mut stale = check_report(7, 4);
+    stale.as_object_mut().expect("object").remove("rules");
+    reports.push(stale);
+    let script = r#"
+        const [file, reports] = process.argv.slice(1);
+        const m = await import(file);
+        const num = (text) => { const hit = /(\d+)/.exec(text); return hit === null ? null : Number(hit[1]); };
+        const names = (groups) => groups.map((group) => [group.area, group.rules.map((rule) => rule.rule)]);
+        const said = JSON.parse(reports).map((report) => {
+          const verdict = m.verdict(report);
+          const rules = report.rules ?? [];
+          const groups = m.ruleGroupsOf(rules);
+          return {
+            verdict: [verdict.kind, num(verdict.text)],
+            band: m.checkBandOf(rules).map((part) => [part.kind, num(part.text)]),
+            ran: names(groups.ran),
+            notRun: names(groups.notRun),
+            counts: rules.map((rule) => m.countsText(rule.counts)),
+            marks: rules.map((rule) => m.outcomeMark(rule.outcome).glyph),
+            opens: rules.map((rule) => m.opensFirst(rule)),
+            places: report.issues.map((issue) => m.issuePlaceOf("id", issue)?.text ?? null),
+            flagged: m.flaggedEntries(report.entries),
+          };
+        });
+        console.log(JSON.stringify(said));
+    "#;
+    let file = format!("file://{}", dir.join("public/check.js").display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(Value::from(reports.clone()).to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let workbench: Vec<Value> =
+        serde_json::from_slice(&output.stdout).expect("node の答えを読める");
+    assert_eq!(workbench.len(), reports.len());
+    let mut verdicts = std::collections::BTreeSet::new();
+    for (at, (report, said)) in reports.iter().zip(&workbench).enumerate() {
+        let read = check::report(&report.to_string()).expect("報告を読める");
+        let rules = read.rules.clone().unwrap_or_default();
+        // 結論: 色の分けと、数。
+        let verdict = match check::verdict(&read) {
+            Verdict::Stale => json!(["bad", null]),
+            Verdict::Failed(count) => json!(["bad", count]),
+            Verdict::Warned(count) => json!(["warn", count]),
+            Verdict::Ok => json!(["ok", null]),
+        };
+        assert_eq!(verdict, said["verdict"], "結論: {at}");
+        verdicts.insert(verdict.to_string());
+        // 帯: 部品の並びと、数。
+        let band: Vec<Value> = check::band(&rules)
+            .into_iter()
+            .map(|(part, count)| {
+                let kind = match part {
+                    Band::Failed => "bad",
+                    Band::Warned | Band::Other => "warn",
+                    Band::Passed => "ok",
+                    Band::Noted | Band::NotRun | Band::Total => "muted",
+                };
+                json!([kind, count])
+            })
+            .collect();
+        assert_eq!(Value::from(band), said["band"], "帯: {at}");
+        // 束: 範囲の並びと、束の中の rule の並び。
+        let (ran, not_run) = check::groups(&rules);
+        let names = |groups: &[check::Group<'_>]| -> Value {
+            groups
+                .iter()
+                .map(|group| {
+                    let rules: Vec<&str> =
+                        group.rules.iter().map(|rule| rule.name.as_str()).collect();
+                    json!([group.area, rules])
+                })
+                .collect()
+        };
+        assert_eq!(names(&ran), said["ran"], "走らせた rule: {at}");
+        assert_eq!(names(&not_run), said["notRun"], "走らせなかった rule: {at}");
+        // rule ごと: 指摘の数の字・印・最初から開くか。
+        let counts: Vec<String> = rules.iter().map(|rule| rule.counts.text()).collect();
+        assert_eq!(json!(counts), said["counts"], "数: {at}");
+        let marks: Vec<&str> = rules.iter().map(|rule| rule.outcome.glyph()).collect();
+        assert_eq!(json!(marks), said["marks"], "印: {at}");
+        let opens: Vec<bool> = rules
+            .iter()
+            .map(|rule| rule.outcome.opens_first())
+            .collect();
+        assert_eq!(json!(opens), said["opens"], "開く: {at}");
+        // 指摘の場所の字・印の付くファイルの数。
+        let places: Vec<Option<&str>> = read
+            .issues
+            .iter()
+            .map(|issue| issue.place.as_deref())
+            .collect();
+        assert_eq!(json!(places), said["places"], "場所: {at}");
+        assert_eq!(
+            json!(check::flagged_entries(&read.entries)),
+            said["flagged"],
+            "印: {at}"
+        );
+    }
+    // 結論の 3 つの色が、みな出ている（比べが、片寄っていない）。
+    assert!(verdicts.len() >= 4, "{verdicts:?}");
 }

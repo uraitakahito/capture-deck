@@ -114,7 +114,7 @@ impl Shell {
     fn ask(&self, url: String, wrap: impl FnOnce(Result<String, Refusal>) -> Answer + 'static) {
         let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = wrap(send(&url, lang, None).await);
+            let answer = wrap(send(&url, lang, How::Get).await);
             inbox.borrow_mut().push(answer);
             ctx.request_repaint();
         });
@@ -196,8 +196,30 @@ impl Shell {
             Effect::Start { body, key } => {
                 let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
                 wasm_bindgen_futures::spawn_local(async move {
-                    let answer = send("/api/crawls", lang, Some((&body, &key))).await;
+                    let how = How::Post {
+                        body: &body,
+                        key: &key,
+                    };
+                    let answer = send("/api/crawls", lang, how).await;
                     inbox.borrow_mut().push(Answer::Started(answer));
+                    ctx.request_repaint();
+                });
+            }
+            // id は、画面が、path の形（英数字と `-`）で受けた物。報告の言語は、画面の言語。
+            Effect::Validate { archive, profile } => {
+                let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
+                wasm_bindgen_futures::spawn_local(async move {
+                    let url = format!(
+                        "/wacz/{archive}/validate?locale={}&profile={}",
+                        lang.id(),
+                        profile.name()
+                    );
+                    let result = send(&url, lang, How::PostEmpty).await;
+                    inbox.borrow_mut().push(Answer::Validated {
+                        archive,
+                        profile,
+                        result,
+                    });
                     ctx.request_repaint();
                 });
             }
@@ -292,12 +314,22 @@ fn lang() -> Lang {
         .unwrap_or_default()
 }
 
+/// 要求の送り方。
+enum How<'a> {
+    /// 読む（GET）。
+    Get,
+    /// 本文（JSON）と、鍵（`Idempotency-Key`）を付けて、書く（POST）。
+    Post { body: &'a str, key: &'a str },
+    /// 本文の無い POST（検証を頼む）。
+    PostEmpty,
+}
+
 /// 同じ origin の `url` を訊き、本文の字を返す。`post` が無ければ GET。在れば（本文の JSON と、鍵）、POST で、
 /// 本文の型と `Idempotency-Key` を付ける（`Origin` は、ブラウザが付ける。server の書く道の門が見る）。
 ///
 /// 画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの文をその言語で返す）。通った答えでなければ、状態の
 /// 番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
-async fn send(url: &str, lang: Lang, post: Option<(&str, &str)>) -> Result<String, Refusal> {
+async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
     let unreachable = |_: JsValue| Refusal::Unreachable;
     let window = web_sys::window().ok_or(Refusal::Unreachable)?;
     let headers = web_sys::Headers::new().map_err(unreachable)?;
@@ -305,9 +337,10 @@ async fn send(url: &str, lang: Lang, post: Option<(&str, &str)>) -> Result<Strin
         .set("Accept-Language", lang.id())
         .map_err(unreachable)?;
     let init = web_sys::RequestInit::new();
-    match post {
-        None => init.set_method("GET"),
-        Some((body, key)) => {
+    match how {
+        How::Get => init.set_method("GET"),
+        How::PostEmpty => init.set_method("POST"),
+        How::Post { body, key } => {
             headers
                 .set("Content-Type", "application/json")
                 .map_err(unreachable)?;
