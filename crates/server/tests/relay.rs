@@ -42,6 +42,7 @@ impl Desk {
                 origin: ledger.origin.clone(),
                 http: Http::new(Duration::from_secs(5)),
             }),
+            validator: None,
         });
         let cookie = sign_in(&deck).await;
         Self {
@@ -234,6 +235,7 @@ async fn サインインしていなければ_401_で_login_を言い_上流へ�
         port: PORT,
         auth: None,
         ledger: None,
+        validator: None,
     });
     let response = send(&open, Method::GET, "/api/crawls", &[], "").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -351,6 +353,7 @@ async fn capture_ledger_に届かなければ_502_で_何が居ないかを言�
             origin: closed.clone(),
             http: Http::new(Duration::from_secs(5)),
         }),
+        validator: None,
     });
     let cookie = sign_in(&deck).await;
     let response = send(
@@ -767,6 +770,51 @@ async fn 断る時の_allow_は_その行き先が受ける_method_を言う() {
             Some(allow),
             "{method} {target}"
         );
+    }
+    assert!(desk.ledger.asked().is_empty());
+}
+
+#[tokio::test]
+async fn サインインの設定だけが無い_server_は_中継しない() {
+    // 実際の起動で起こりうる形: 中継の先は既定で在るが、サインインの設定が無い。
+    let ledger = FakeLedger::start().await;
+    let deck = app(&Config {
+        port: PORT,
+        auth: None,
+        ledger: Some(Ledger {
+            origin: ledger.origin.clone(),
+            http: Http::new(Duration::from_secs(5)),
+        }),
+        validator: None,
+    });
+    let page = [
+        ("origin", ORIGIN),
+        ("content-type", "application/json"),
+        ("cookie", "deck_session=made-up"),
+    ];
+    for (method, target) in [(Method::GET, "/api/crawls"), (Method::POST, "/api/crawls")] {
+        let response = send(&deck, method.clone(), target, &page, "{}").await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {target}"
+        );
+        assert_eq!(json(response).await["error"], "not signed in");
+    }
+    assert!(ledger.asked().is_empty());
+}
+
+#[tokio::test]
+async fn byte_の道に_決めた形でない_query_が付いた行き先は_字の道として流さずに断る() {
+    let desk = Desk::start().await;
+    for target in [
+        format!("/api/archives/{UUID}/screenshots/after-load?v=1"),
+        format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
+        format!("/api/crawls/{UUID}/replay-bundle/wacz?x=1"),
+    ] {
+        let response = desk.get(&target).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{target}");
+        assert_eq!(json(response).await["error"], "bad path", "{target}");
     }
     assert!(desk.ledger.asked().is_empty());
 }

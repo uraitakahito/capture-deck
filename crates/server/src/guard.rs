@@ -2,7 +2,7 @@
 //!
 //! 1. [`stamp`]: どの答えにも、型の推し量りを止める header などを付ける（断った答えにも付く）。
 //! 2. [`guard`]: `Host` で断り、読む method（`GET`・`HEAD`）のほかを断る。`HEAD` は `GET` と同じに答え、本文を捨てる
-//!    （サインインの道は、`GET` だけ。中継の道 `/api/…` の method は、中継が自分で決める）。
+//!    （サインインの道は、`GET` だけ。中継の道 `/api/…` と `/wacz/…` の method は、道が自分で決める）。
 //!
 //! `Host` で断った要求は、記録に 1 行残す（問い合わせごとの行は出さない）。
 use axum::body::Body;
@@ -17,8 +17,8 @@ use crate::refusal;
 /// - `Host` が `127.0.0.1:<port>` か `localhost:<port>`（`port` は待ち受けている port）でなければ断る。よその site が、
 ///   自分の名前をこの機械に向け直して届ける要求（DNS rebinding）は、`Host` がその site の名になるので、ここで止まる。
 ///   どの道でも見る（読む道だけでも、開いたままのブラウザを通して中身が読まれる）。
-/// - 読む method（`GET`・`HEAD`）のほかを断る。サインインの道は `GET` だけ。中継の道（`/api/…`）の method は、ここでは
-///   見ずに、中継が自分で決める（書く道の POST は、決まった形だけ。`crate::relay`）。
+/// - 読む method（`GET`・`HEAD`）のほかを断る。サインインの道は `GET` だけ。中継の道（`/api/…`）と、WACZ の中身を読む道
+///   （`/wacz/…`）の method は、ここでは見ずに、道が自分で決める（`crate::relay`・`crate::wacz`）。
 ///
 /// `HEAD` は `GET` にして通し、答えの本文を捨てる（状態と header は `GET` と同じ）。
 pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) -> Response {
@@ -36,8 +36,10 @@ pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) ->
         );
         return refusal(StatusCode::FORBIDDEN, "not the deck host");
     }
-    // 中継の道（`/api/…`）の method は、中継が自分で決める（書く道の POST・包んだ WACZ の HEAD は、そのまま上流へ運ぶ）。
-    if request.uri().path().starts_with("/api/") {
+    // 中継の道（`/api/…`）と、WACZ の中身を読む道（`/wacz/…`）の method は、道が自分で決める（書く道の POST・包んだ WACZ の
+    // HEAD は、そのまま上流へ運ぶ。検証を頼む道は POST）。
+    let path = request.uri().path();
+    if path.starts_with("/api/") || path.starts_with("/wacz/") {
         return next.run(request).await;
     }
     // サインインの道は、GET だけ。HEAD を GET として通すと、本文を捨てるだけの要求が、サインインの途中を作り、

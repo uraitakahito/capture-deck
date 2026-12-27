@@ -1,7 +1,8 @@
 //! capture-deck の server。画面を配り、人をサインインさせ、capture-ledger の API を中継する。
 //!
 //! 持つ道: 画面（HTML と、それが読む物）・`/healthz`・サインインの道（`/login`・`/callback`・`/logout`。[`signin`]）・
-//! capture-ledger への中継（`/api/*`。[`relay`]）。どの道の前にも、守りの層（`guard`）を掛ける。
+//! capture-ledger への中継（`/api/*`。[`relay`]）・WACZ の中身を読む道（`/wacz/*`。[`wacz`]）。どの道の前にも、
+//! 守りの層（`guard`）を掛ける。
 //!
 //! サインインの設定（[`config`]）が在れば、画面は、サインインした人にだけ配る（していなければ、`/login` へ回す）。
 //! 無ければ、今までどおり誰にでも配る。
@@ -11,6 +12,7 @@ mod guard;
 pub mod outbound;
 pub mod relay;
 pub mod signin;
+pub mod wacz;
 mod web;
 
 use std::sync::Arc;
@@ -51,6 +53,8 @@ pub struct Config {
     pub auth: Option<Arc<Auth>>,
     /// 中継の先（capture-ledger）。無ければ、中継しない（`/api/*` は、サインインしていないのと同じに答える）。
     pub ledger: Option<relay::Ledger>,
+    /// WACZ を検証する daemon。無ければ、WACZ の中身を読む道（`/wacz/*`）は、サインインしていないのと同じに答える。
+    pub validator: Option<wacz::Validator>,
 }
 
 /// 道が持つ物。
@@ -58,6 +62,7 @@ pub struct Config {
 pub(crate) struct App {
     pub(crate) auth: Option<Arc<Auth>>,
     pub(crate) ledger: Option<relay::Ledger>,
+    pub(crate) validator: Option<wacz::Validator>,
 }
 
 /// 動かす Router。
@@ -65,6 +70,7 @@ pub fn app(config: &Config) -> Router {
     let app = App {
         auth: config.auth.clone(),
         ledger: config.ledger.clone(),
+        validator: config.validator.clone(),
     };
     // 画面と、画面が読む物は、`Accept-Encoding: gzip` の問いに gzip で返す。**中継の答えは縮めない**: 包んだ WACZ は
     // 数 GB の zip で、縮める手間が掛かるだけで、長さ（`Content-Length`）も失う。
@@ -78,6 +84,7 @@ pub fn app(config: &Config) -> Router {
         .route("/callback", get(signin::callback))
         .route("/logout", get(signin::logout))
         .route("/api/{*rest}", any(relay::api))
+        .route("/wacz/{*rest}", any(wacz::read))
         .with_state(app)
         .merge(pages);
     protect(routes, config)

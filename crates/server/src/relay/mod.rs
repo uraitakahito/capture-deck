@@ -63,7 +63,7 @@ pub struct Ledger {
 }
 
 /// 断る答え。本文は `{"error": "<句>", …}`（句は決まった字。画面が、自分の言語の文にする）。
-fn told(status: StatusCode, body: &serde_json::Value) -> Response {
+pub(crate) fn told(status: StatusCode, body: &serde_json::Value) -> Response {
     let marks = [
         (header::CONTENT_TYPE, "application/json; charset=utf-8"),
         (header::CACHE_CONTROL, "no-store"),
@@ -72,7 +72,7 @@ fn told(status: StatusCode, body: &serde_json::Value) -> Response {
 }
 
 /// サインインしていない（セッションが無い・取り直せない）。画面は `login` を見て、サインインへ回る。
-fn not_signed_in(phrase: &'static str) -> Response {
+pub(crate) fn not_signed_in(phrase: &'static str) -> Response {
     told(
         StatusCode::UNAUTHORIZED,
         &serde_json::json!({ "error": phrase, "login": "/login" }),
@@ -132,18 +132,18 @@ pub fn write_refusal(headers: &HeaderMap) -> Option<(StatusCode, &'static str)> 
 /// 上流へ運ぶ、頼みの言語。画面は、いまの画面の言語を `Accept-Language: ja` か `en` の形で付けて頼む。**値がちょうど
 /// その 2 つのどちらかの時だけ運ぶ**（ブラウザが自分で付ける `ja,en-US;q=0.9` などは、ブラウザの設定で、画面の言語とは
 /// 違いうる）。
-fn spoken_language(headers: &HeaderMap) -> Option<HeaderValue> {
+pub(crate) fn spoken_language(headers: &HeaderMap) -> Option<HeaderValue> {
     let value = headers.get(header::ACCEPT_LANGUAGE)?;
     matches!(value.as_bytes(), b"ja" | b"en").then(|| value.clone())
 }
 
 /// 上流へ送る要求 1 つ（401 の後に、同じ物を送り直せる形）。
-struct Outgoing {
-    method: Method,
-    target: String,
-    body: Option<Bytes>,
-    language: Option<HeaderValue>,
-    idempotency: Option<HeaderValue>,
+pub(crate) struct Outgoing {
+    pub(crate) method: Method,
+    pub(crate) target: String,
+    pub(crate) body: Option<Bytes>,
+    pub(crate) language: Option<HeaderValue>,
+    pub(crate) idempotency: Option<HeaderValue>,
 }
 
 impl Outgoing {
@@ -180,7 +180,7 @@ fn unreachable(ledger: &Ledger, failure: &Failure) -> Response {
 }
 
 /// その人の token を付けて、capture-ledger へ送る。401 なら、1 度だけ取り直して送り直す。
-async fn to_ledger(
+pub(crate) async fn to_ledger(
     ledger: &Ledger,
     auth: &Auth,
     session: &str,
@@ -223,7 +223,7 @@ async fn to_ledger(
 }
 
 /// 上流の答えを、状態と、決まった見出しと、本文の byte のまま返す。
-fn pass(upstream: Response<Body>, allowed: &[HeaderName], head: bool) -> Response {
+pub(crate) fn pass(upstream: Response<Body>, allowed: &[HeaderName], head: bool) -> Response {
     let (parts, body) = upstream.into_parts();
     let mut response = Response::new(if head { Body::empty() } else { body });
     *response.status_mut() = parts.status;
@@ -252,7 +252,8 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
         tracing::info!(reason = phrase, path = %parts.uri.path(), "refused");
         return told(status, &serde_json::json!({ "error": phrase }));
     }
-    if !write && !routes::is_read_target(target) {
+    if !write && (!routes::is_read_target(target) || routes::is_bytes_path_with_other_query(target))
+    {
         return told(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "bad path" }),
@@ -307,7 +308,7 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
 }
 
 /// 要求の行き先の字そのまま（path と、付いていれば `?…`）。
-fn target_of(uri: &Uri) -> &str {
+pub(crate) fn target_of(uri: &Uri) -> &str {
     uri.path_and_query()
         .map_or_else(|| uri.path(), |target| target.as_str())
 }

@@ -6,6 +6,7 @@
 //! | `DECK_OIDC_ISSUER` | サインインの IdP の発行元（`iss`）の URL | 無い（サインイン無しで動く） |
 //! | `DECK_OIDC_CLIENT_ID` | IdP に登録した、この server の client の ID（public。secret は無い） | 無い |
 //! | `DECK_LEDGER_URL` | 中継の先の capture-ledger の origin（この機械の中の http だけ） | `http://127.0.0.1:7070` |
+//! | `DECK_VALIDATOR_URL` | WACZ を検証する daemon（wacz-validator）の origin（この機械の中の http だけ） | `http://127.0.0.1:7180` |
 //!
 //! 待ち受けるのは、この機械の中（127.0.0.1）だけ。ほかの address は、起きる時に断る: capture-deck は手元で開く画面で、
 //! 外から届く所で動かす備え（https・cookie の守り）を持たない。
@@ -18,12 +19,16 @@ use std::net::{Ipv4Addr, SocketAddr};
 use crate::outbound::loopback;
 
 /// 環境変数の名（使い方に出す）。
-pub const OPTIONAL: [&str; 4] = [
+pub const OPTIONAL: [&str; 5] = [
     "DECK_LISTEN",
     "DECK_OIDC_ISSUER",
     "DECK_OIDC_CLIENT_ID",
     "DECK_LEDGER_URL",
+    "DECK_VALIDATOR_URL",
 ];
+
+/// WACZ を検証する daemon の既定（capture-ledger の dev の一式の port）。
+const DEFAULT_VALIDATOR: &str = "http://127.0.0.1:7180";
 
 /// 中継の先の既定（capture-ledger の dev の一式の port）。
 const DEFAULT_LEDGER: &str = "http://127.0.0.1:7070";
@@ -40,6 +45,8 @@ pub struct Settings {
     pub sign_in: Option<SignIn>,
     /// 中継の先の capture-ledger の origin（`http://127.0.0.1:<port>`。末尾の `/` は無い）。
     pub ledger: String,
+    /// WACZ を検証する daemon の origin（同じ形）。
+    pub validator: String,
 }
 
 /// サインインの IdP の設定。
@@ -77,17 +84,22 @@ impl Settings {
                 );
             }
         };
-        let ledger = get("DECK_LEDGER_URL").unwrap_or_else(|| DEFAULT_LEDGER.to_owned());
-        // token を付けて送る先。origin だけを受ける（path や query を持つ形は、中継する行き先とつなげた時に、別の道になる）。
-        let origin = loopback(&ledger).filter(|uri| {
-            matches!(uri.path(), "" | "/") && uri.query().is_none() && !ledger.contains('#')
-        });
-        if origin.is_none() {
-            return Err(format!(
-                "DECK_LEDGER_URL（{ledger}）は、この機械の中の http の origin ではない。http://127.0.0.1:<port> の形で書く"
-            ));
-        }
-        let ledger = ledger.trim_end_matches('/').to_owned();
+        // token や、署名付きの URL を送る先。origin だけを受ける（path や query を持つ形は、行き先とつなげた時に、別の道になる）。
+        let origin = |name: &str, default: &str| {
+            let value = get(name).unwrap_or_else(|| default.to_owned());
+            let fits = loopback(&value).is_some_and(|uri| {
+                matches!(uri.path(), "" | "/") && uri.query().is_none() && !value.contains('#')
+            });
+            if fits {
+                Ok(value.trim_end_matches('/').to_owned())
+            } else {
+                Err(format!(
+                    "{name}（{value}）は、この機械の中の http の origin ではない。http://127.0.0.1:<port> の形で書く"
+                ))
+            }
+        };
+        let ledger = origin("DECK_LEDGER_URL", DEFAULT_LEDGER)?;
+        let validator = origin("DECK_VALIDATOR_URL", DEFAULT_VALIDATOR)?;
         let listen = get("DECK_LISTEN");
         let listen = listen.as_deref().unwrap_or(DEFAULT_LISTEN);
         let listen: SocketAddr = listen.parse().map_err(|_| {
@@ -102,6 +114,7 @@ impl Settings {
             listen,
             sign_in,
             ledger,
+            validator,
         })
     }
 }
@@ -166,6 +179,35 @@ mod tests {
         ] {
             let error = read_ledger(Some(ledger)).unwrap_err();
             assert!(error.contains("origin ではない"), "{ledger}: {error}");
+        }
+    }
+
+    #[test]
+    fn 検証の_daemon_の先も_この機械の中の_origin_だけ() {
+        let read = |value: Option<&str>| {
+            Settings::from_lookup(|name| {
+                if name == "DECK_VALIDATOR_URL" {
+                    value.map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+        };
+        assert_eq!(read(None).unwrap().validator, "http://127.0.0.1:7180");
+        assert_eq!(
+            read(Some("http://127.0.0.1:17180/")).unwrap().validator,
+            "http://127.0.0.1:17180"
+        );
+        for value in [
+            "https://validator.example",
+            "http://localhost:7180",
+            "http://127.0.0.1:7180/validate",
+        ] {
+            let error = read(Some(value)).unwrap_err();
+            assert!(
+                error.contains("DECK_VALIDATOR_URL") && error.contains("origin ではない"),
+                "{error}"
+            );
         }
     }
 
