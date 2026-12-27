@@ -2,7 +2,7 @@
 //!
 //! ここは薄い層: 開いた URL と言語を画面に渡し、画面が頼む事（[`Effect`]）を行い、server の答えを画面に渡す。
 //! server に訊くのは、同じ origin の道だけ（`/healthz` と、中継の `/api/…`）。セッションの cookie は、ブラウザが付ける。
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -56,6 +56,8 @@ struct Shell {
     inbox: Rc<RefCell<Vec<Answer>>>,
     ctx: egui::Context,
     lang: Lang,
+    /// ブラウザの「戻る」「進む」で、URL が替わった（次に描く時に、今の URL の画面を開く）。
+    moved: Rc<Cell<bool>>,
     /// 描きにかかった時間（秒）の、溜めている合計と回数。
     spent: (f32, u32),
 }
@@ -81,8 +83,23 @@ impl Shell {
             inbox: Rc::default(),
             ctx,
             lang,
+            moved: Rc::default(),
             spent: (0.0, 0),
         };
+        // ブラウザの「戻る」「進む」で URL が替わったら、その画面を開く（受け皿に印を置き、次に描く時に読む）。
+        let (moved, ctx) = (shell.moved.clone(), shell.ctx.clone());
+        let on_move = Closure::<dyn FnMut()>::new(move || {
+            moved.set(true);
+            ctx.request_repaint();
+        });
+        let listening = web_sys::window().map(|window| {
+            window.add_event_listener_with_callback("popstate", on_move.as_ref().unchecked_ref())
+        });
+        if let Some(Err(error)) = listening {
+            log::error!("popstate を聞けない: {error:?}");
+        }
+        // 画面が在る間、聞き続ける。
+        on_move.forget();
         // 起きた時に 1 度、誰として見ているかを訊く。
         shell.ask("/healthz".to_owned(), Answer::Health);
         shell
@@ -107,6 +124,14 @@ impl Shell {
                     .map(|history| history.replace_state_with_url(&JsValue::NULL, "", Some(&url)));
                 if let Some(Err(error)) = replaced {
                     log::error!("URL を書き替えられない: {error:?}");
+                }
+            }
+            Effect::Visit(url) => {
+                let pushed = web_sys::window()
+                    .and_then(|window| window.history().ok())
+                    .map(|history| history.push_state_with_url(&JsValue::NULL, "", Some(&url)));
+                if let Some(Err(error)) = pushed {
+                    log::error!("URL を進められない: {error:?}");
                 }
             }
             Effect::Open(url) => {
@@ -187,6 +212,10 @@ impl Shell {
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.pace(frame.info().cpu_usage);
+        if self.moved.replace(false) {
+            let (path, search) = here();
+            self.app.open(&path, &search);
+        }
         let answers = std::mem::take(&mut *self.inbox.borrow_mut());
         for answer in answers {
             self.app.tell(answer);

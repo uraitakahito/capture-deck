@@ -59,6 +59,15 @@ pub struct Prompt {
     pub refocus: bool,
 }
 
+/// 表で、人がした事。
+#[derive(Default)]
+pub struct TableActs {
+    /// クロールの一覧の行で押して選んだクロールの番号。
+    pub chosen: Option<usize>,
+    /// タブで選んだ、移る先の画面。
+    pub go: Option<capture_deck_core::screen::Screen>,
+}
+
 /// 卓で、人がした事。
 #[derive(Default)]
 pub struct Acts {
@@ -144,6 +153,21 @@ impl Data {
     pub fn follow(&mut self, key: String) {
         self.chosen = Some(key);
         self.sync_pages();
+    }
+
+    /// 選びを解く（いちばん新しいクロールを見る）。
+    pub fn unfollow(&mut self) {
+        self.chosen = None;
+        self.sync_pages();
+    }
+
+    /// 人が選んだクロールの id の全体（一覧に在る間だけ）。選んでいなければ無い。
+    pub fn chosen(&self) -> Option<&str> {
+        let chosen = self.chosen.as_deref()?;
+        self.crawls
+            .iter()
+            .any(|crawl| crawl.key == chosen)
+            .then_some(chosen)
     }
 
     /// 一覧の `index` 番目のクロールを選ぶ（見るクロールを替える）。
@@ -408,7 +432,13 @@ mod tests {
             space::show(ui, Lang::Ja, palette, &data);
         });
         egui::__run_test_ui(|ui| {
-            table::show(ui, Lang::Ja, palette, &data);
+            table::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &capture_deck_core::screen::Screen::Crawls,
+            );
         });
     }
 }

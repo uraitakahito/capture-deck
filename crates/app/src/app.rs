@@ -12,7 +12,7 @@ use capture_deck_core::command::{self, Command, Held, Mistake};
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
-use capture_deck_core::screen::Screen;
+use capture_deck_core::screen::{Screen, is_id};
 use capture_deck_core::view::View;
 use egui::{CentralPanel, Panel, RichText, Ui};
 
@@ -28,6 +28,8 @@ const LICENSES: &str = "/static/licenses.txt";
 pub enum Effect {
     /// ブラウザの URL を、この path と `?…` に書き替える（履歴は増やさない）。
     Url(String),
+    /// ブラウザの URL を、この path と `?…` に進める（履歴を増やす。ブラウザの「戻る」で、前の画面へ戻れる）。
+    Visit(String),
     /// この URL を、新しいタブで開く。
     Open(String),
     /// この URL へ、今のタブで移る（サインイン・サインアウト）。
@@ -157,6 +159,8 @@ pub struct App {
     path: String,
     /// path から引いた画面。知らない path なら無い。
     screen: Option<Screen>,
+    /// URL の `?…` のうち、画面を移っても残す対（`sample=<数>`。無ければ空）。
+    keep: String,
     view: View,
     /// 見た目を当てた見せ方（替わったら、当て直す）。
     styled: Option<View>,
@@ -199,7 +203,8 @@ impl App {
         Self {
             lang,
             path: path.to_owned(),
-            screen: Screen::parse(path),
+            screen: None,
+            keep: sample_size(search).map_or_else(String::new, |pages| format!("sample={pages}")),
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
             effects: Vec::new(),
@@ -220,6 +225,66 @@ impl App {
             crawls_asked: None,
             crawls_waiting: false,
             links_asked: None,
+        }
+        .opened(path)
+    }
+
+    /// `path` の画面を開いた形にする（作った時）。
+    fn opened(mut self, path: &str) -> Self {
+        self.show(Screen::parse(path));
+        self
+    }
+
+    /// ブラウザの URL が替わった（「戻る」「進む」）。`path` と `search`（`?…`）の画面と見せ方を開く。頼みは積まない
+    /// （URL は、もう替わっている）。
+    pub fn open(&mut self, path: &str, search: &str) {
+        self.path = path.to_owned();
+        if let Some(view) = View::from_search(search) {
+            self.view = view;
+        }
+        self.show(Screen::parse(path));
+    }
+
+    /// 画面を替える（URL は触らない）。URL と、画面の様子を合わせる:
+    /// - クロール 1 つの画面なら、そのクロールを、見るクロールにする。クロールの一覧なら、選びを解く。
+    /// - 表だけが持つ画面なら、見せ方を表にする（そこから別の画面へ移っても、表のまま）。
+    fn show(&mut self, screen: Option<Screen>) {
+        match &screen {
+            Some(Screen::Crawl(id)) => self.data.follow(id.clone()),
+            Some(Screen::Crawls) => self.data.unfollow(),
+            Some(screen) if screen.table_only() => self.view = View::Table,
+            _ => {}
+        }
+        self.screen = screen;
+    }
+
+    /// 画面 `screen` へ移る: 画面を替え、ブラウザの URL を進める（履歴を増やす）。
+    ///
+    /// クロールの一覧へ移る時に、人が選んだクロールが在れば、そのクロールの画面へ移る（選んだ物を保ち、URL にも書く）。
+    fn go(&mut self, screen: Screen) {
+        let screen = match (screen, self.data.chosen()) {
+            (Screen::Crawls, Some(key)) if is_id(key) => Screen::Crawl(key.to_owned()),
+            (screen, _) => screen,
+        };
+        self.show(Some(screen.clone()));
+        self.path = screen.path();
+        self.effects
+            .push(Effect::Visit(format!("{}{}", self.path, self.query())));
+    }
+
+    /// 今の URL の `?…`（見せ方と、残す対）。
+    fn query(&self) -> String {
+        match self.keep.as_str() {
+            "" => self.view.search(),
+            keep => format!("{}&{keep}", self.view.search()),
+        }
+    }
+
+    /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
+    fn shown_view(&self) -> View {
+        match &self.screen {
+            Some(screen) if screen.table_only() => View::Table,
+            _ => self.view,
         }
     }
 
@@ -422,7 +487,16 @@ impl App {
                 self.say(Tone::Ok, text::start_done(lang, short(&id).as_deref()));
                 self.prompt.line.clear();
                 if let Some(id) = id {
-                    self.data.follow(id);
+                    // 始めたクロールを、見るクロールにする。URL にも書く（id が URL に書ける形の時。履歴は増やさない）。
+                    self.data.follow(id.clone());
+                    if is_id(&id) && matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_)))
+                    {
+                        let screen = Screen::Crawl(id);
+                        self.path = screen.path();
+                        self.effects
+                            .push(Effect::Url(format!("{}{}", self.path, self.query())));
+                        self.screen = Some(screen);
+                    }
                 }
                 // 一覧を、間を待たずに訊き直す。
                 self.crawls_asked = None;
@@ -507,7 +581,7 @@ impl App {
     /// - 終わっていて、終わった後の形を読めている: 訊かない。
     fn links_due(&self) -> Option<f64> {
         let crawl = self.data.watched().filter(|_| self.data.live)?;
-        if !askable(&crawl.key) {
+        if !is_id(&crawl.key) {
             return None;
         }
         match &self.links_asked {
@@ -569,7 +643,7 @@ impl App {
             return;
         }
         self.sent_to_sign_in = true;
-        let here = format!("{}{}", self.path, self.view.search());
+        let here = format!("{}{}", self.path, self.query());
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }
@@ -581,8 +655,13 @@ impl App {
 
     /// 画面の様子（`<body>` の `data-` に書く。ブラウザの試験が読む）。
     pub fn status(&self) -> BTreeMap<&'static str, String> {
-        let screen = match self.screen {
+        let screen = match &self.screen {
             Some(Screen::Crawls) => "crawls",
+            Some(Screen::Crawl(_)) => "crawl",
+            Some(Screen::Start) => "start",
+            Some(Screen::Archives) => "archives",
+            Some(Screen::Archive(_)) => "archive",
+            Some(Screen::Check { .. }) => "check",
             None => "lost",
         };
         let session = match self.session {
@@ -593,7 +672,7 @@ impl App {
         };
         BTreeMap::from([
             ("screen", screen.to_owned()),
-            ("view", self.view.name().to_owned()),
+            ("view", self.shown_view().name().to_owned()),
             ("session", session.to_owned()),
             (
                 "data",
@@ -623,26 +702,27 @@ impl App {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
-        if self.styled != Some(self.view) {
-            theme::apply(ui.ctx(), self.view);
-            self.styled = Some(self.view);
+        let view = self.shown_view();
+        if self.styled != Some(view) {
+            theme::apply(ui.ctx(), view);
+            self.styled = Some(view);
             // この回の `ui` は、替える前の見た目を持って作られている。今の回から新しい見た目で描き、
             // 次の回も描かせる（描き直しを頼まないと、入力が来るまで前の色の絵が残る）。
             ui.set_style(ui.ctx().global_style());
             ui.ctx().request_repaint();
         }
-        let palette = theme::of(self.view);
-        let mut chosen = self.view;
+        let palette = theme::of(view);
+        let mut chosen = view;
         Panel::top("bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(text::BRAND).color(palette.accent).strong());
                 ui.separator();
-                for view in View::ALL {
-                    let name = text::view_name(self.lang, view);
-                    let about = text::view_about(self.lang, view);
-                    let button = ui.selectable_label(view == self.view, name);
+                for each in View::ALL {
+                    let name = text::view_name(self.lang, each);
+                    let about = text::view_about(self.lang, each);
+                    let button = ui.selectable_label(each == view, name);
                     if button.on_hover_text(about).clicked() {
-                        chosen = view;
+                        chosen = each;
                     }
                 }
                 // 右の端に、画面に入っている第三者のソフトウェアの許しの文の一覧への link。
@@ -673,13 +753,16 @@ impl App {
                 });
             });
         });
-        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか。
+        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表のタブで選んだ画面。
         let mut pressed = None;
         let mut entered = false;
-        CentralPanel::default().show(ui, |ui| match self.screen {
-            Some(Screen::Crawls) => match self.view {
+        let mut wanted = None;
+        CentralPanel::default().show(ui, |ui| match &self.screen {
+            Some(screen) => match view {
                 View::Table => {
-                    pressed = views::table::show(ui, self.lang, palette, &self.data);
+                    let acts = views::table::show(ui, self.lang, palette, &self.data, screen);
+                    pressed = acts.chosen;
+                    wanted = acts.go;
                 }
                 View::Deck => {
                     let acts = views::deck::show(
@@ -707,14 +790,34 @@ impl App {
             ui.ctx().request_repaint();
         }
         if let Some(index) = pressed {
-            // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。
+            // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。選んだクロールを、URL にも書く
+            // （履歴は増やさない。id が URL に書ける形の時だけ）。
             self.data.choose(index);
+            // id が URL に書ける形でない時は、クロールの一覧の URL に戻す（前に選んだクロールの URL を残さない）。
+            let screen = match self.data.watched() {
+                Some(crawl) if is_id(&crawl.key) => Screen::Crawl(crawl.key.clone()),
+                _ => Screen::Crawls,
+            };
+            self.path = screen.path();
+            self.effects
+                .push(Effect::Url(format!("{}{}", self.path, self.query())));
+            self.screen = Some(screen);
             ui.ctx().request_repaint();
         }
-        if chosen != self.view {
+        if let Some(screen) = wanted {
+            self.go(screen);
+            ui.ctx().request_repaint();
+        }
+        if chosen != view {
             self.view = chosen;
-            self.effects
-                .push(Effect::Url(format!("{}{}", self.path, chosen.search())));
+            // 表だけが持つ画面から、卓・空間を選んだら、クロールの一覧へ移る（その見せ方が持つ画面）。
+            let leaves = self.screen.as_ref().is_some_and(Screen::table_only);
+            if leaves {
+                self.go(Screen::Crawls);
+            } else {
+                self.effects
+                    .push(Effect::Url(format!("{}{}", self.path, self.query())));
+            }
             // 色の組が替わるので、すぐ描き直す。
             ui.ctx().request_repaint();
         }
@@ -728,16 +831,6 @@ fn sample_size(search: &str) -> Option<usize> {
         .split('&')
         .find_map(|pair| pair.strip_prefix("sample="))
         .and_then(|size| size.parse().ok())
-}
-
-/// クロールの id が、server に訊ける形か（英数字と `-` だけ。capture-ledger の id は UUID）。違う形の id を、URL に
-/// 組まない（server も、読む道の行き先を、形で絞っている）。
-fn askable(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= 64
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// URL の値として運べる形にする（英数字と `-._~` のほかを `%XX` に）。
