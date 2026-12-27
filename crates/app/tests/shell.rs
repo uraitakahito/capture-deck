@@ -1971,40 +1971,35 @@ fn 始める権限が無い人は_始めるボタンを押せない() {
 
 #[test]
 fn 起点が空の時と_確かめが始められないと言う時は_始めるボタンを押せない() {
+    // 「クロールを始める」を押して、積まれた、始める要求の数。
+    let pressed = |app: App| {
+        let mut harness = harness(app);
+        harness.get_by_label("クロールを始める").click();
+        harness.run_steps(3);
+        starts(harness.state_mut()).len()
+    };
+    // 辿る欄を書いて、確かめの答えを受けた画面。
+    let checked = |result: Result<String, Refusal>| {
+        let mut app = ready_to_start();
+        app.tick(10.0);
+        app.fill(form_of("https://example.com/", true));
+        app.tick(10.0 + CHECK_DELAY);
+        app.tell(Answer::Check {
+            target: CHECK_TARGET.to_owned(),
+            result,
+        });
+        app
+    };
     // 起点が空。
-    let mut harness = harness(ready_to_start());
-    harness.get_by_label("クロールを始める").click();
-    harness.run_steps(3);
-    assert_eq!(starts(harness.state_mut()), []);
-    assert_eq!(harness.state().status()["start"], "idle");
-
+    assert_eq!(pressed(ready_to_start()), 0);
     // 辿るのに、確かめが「始められない」と答えた。
-    let mut app = ready_to_start();
-    app.tick(10.0);
-    app.fill(form_of("https://example.com/", true));
-    app.tick(10.0 + CHECK_DELAY);
-    app.tell(Answer::Check {
-        target: CHECK_TARGET.to_owned(),
-        result: Ok(r#"{"ok":false,"seeds":[{"url":"https://example.com/","valid":true,"followed":false}],"rules":[]}"#.to_owned()),
-    });
-    let mut harness = harness(app);
-    harness.get_by_label("クロールを始める").click();
-    harness.run_steps(3);
-    assert_eq!(starts(harness.state_mut()), []);
-
+    let refused = r#"{"ok":false,"seeds":[{"url":"https://example.com/","valid":true,"followed":false}],"rules":[]}"#;
+    assert_eq!(pressed(checked(Ok(refused.to_owned()))), 0);
+    // 確かめが通れば、押せる。
+    let fine = r#"{"ok":true,"seeds":[{"url":"https://example.com/","valid":true,"followed":true}],"rules":[]}"#;
+    assert_eq!(pressed(checked(Ok(fine.to_owned()))), 1);
     // 確かめられなかった時は、止めない（始める時に、capture-ledger が言う）。
-    let mut app = ready_to_start();
-    app.tick(10.0);
-    app.fill(form_of("https://example.com/", true));
-    app.tick(10.0 + CHECK_DELAY);
-    app.tell(Answer::Check {
-        target: CHECK_TARGET.to_owned(),
-        result: Err(Refusal::Unreachable),
-    });
-    let mut harness = harness(app);
-    harness.get_by_label("クロールを始める").click();
-    harness.run_steps(3);
-    assert_eq!(starts(harness.state_mut()).len(), 1);
+    assert_eq!(pressed(checked(Err(Refusal::Unreachable))), 1);
 }
 
 #[test]
