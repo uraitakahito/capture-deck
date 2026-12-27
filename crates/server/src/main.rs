@@ -39,7 +39,7 @@ async fn main() -> ExitCode {
 /// 起きて、止める合図まで受け続ける。
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::from_env()?;
-    // 止める合図の受け口は、待ち受ける前に作る（起きた行を見てすぐ送られた合図も、受けてから閉じる）。
+    // 止める合図の受け手は、待ち受ける前に作る（起きた行を見てすぐ送られた合図も、受けてから閉じる）。
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(settings.listen).await?;

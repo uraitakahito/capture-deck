@@ -74,7 +74,7 @@ pub struct Answer {
     pub body: Bytes,
 }
 
-/// 外へ送る口。
+/// 外へ送る手（HTTP の client）。
 #[derive(Clone, Debug)]
 pub struct Http {
     client: Client<HttpConnector, Full<Bytes>>,

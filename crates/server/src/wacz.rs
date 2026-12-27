@@ -67,7 +67,7 @@ pub const VALIDATOR_PATIENCE: std::time::Duration = std::time::Duration::from_se
 pub struct Validator {
     /// daemon の origin（`http://127.0.0.1:7180`。末尾の `/` は無い）。
     pub origin: String,
-    /// 送る口。
+    /// 送る手（HTTP の client）。
     pub http: Http,
 }
 
