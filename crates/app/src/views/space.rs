@@ -85,12 +85,19 @@ pub fn show(
         camera = camera.orbit(-moved.x * 0.008, moved.y * 0.006);
         touched = true;
     }
-    if response.hovered() {
+    // 輪とつまむ操作は、指が空間の上に在る時だけ読む。キーは、どの欄にも focus が無い時も読む（空間には、字を打つ
+    // 欄が無い。キーだけで使う人が、指を置かずに動かせる）。
+    let hovered = response.hovered();
+    if hovered || ui.memory(|memory| memory.focused().is_none()) {
         let (scroll, pinch, keys) = ui.input(|input| {
             let pressed = |key| input.key_pressed(key);
             (
-                input.smooth_scroll_delta.y,
-                input.zoom_delta(),
+                if hovered {
+                    input.smooth_scroll_delta.y
+                } else {
+                    0.0
+                },
+                if hovered { input.zoom_delta() } else { 1.0 },
                 [
                     pressed(Key::ArrowLeft),
                     pressed(Key::ArrowRight),

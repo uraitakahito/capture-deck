@@ -2873,6 +2873,34 @@ fn 動きの設定は_url_と端末の好みで決まり_上の帯で切り替�
 }
 
 #[test]
+fn 空間のカメラは_指を置かなくても_キーで動かせ_寄りは限りで止まる() {
+    // 動きを切って開く（自動の回りで、角が替わらないように）。指は、どこにも置いていない。
+    let mut harness = opened("/crawls", "?view=space&motion=off");
+    assert_eq!(harness.state().status()["camera"], "0.60 0.42 1.00");
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.72 0.42 1.00");
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 1.00");
+    // 寄り続けても、点を包む球の外で止まる。引き続けても、限りで止まる。
+    for _ in 0..12 {
+        harness.key_press(egui::Key::Plus);
+        harness.run_steps(2);
+    }
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 0.40");
+    for _ in 0..24 {
+        harness.key_press(egui::Key::Minus);
+        harness.run_steps(2);
+    }
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 2.50");
+    // 0 で、初めの向きと寄りに戻す。
+    harness.key_press(egui::Key::Num0);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.60 0.42 1.00");
+}
+
+#[test]
 fn 動きを切ると_空間は_描き直しを頼み続けない() {
     // 切っている時は、描き直しの頼みが収まる。
     assert!(

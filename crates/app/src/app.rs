@@ -1495,6 +1495,14 @@ impl App {
                 "motion",
                 if self.motion() { "on" } else { "off" }.to_owned(),
             ),
+            // 空間のカメラ: 縦の軸の回りの角・見下ろす角・寄り（枠に収まる離れに掛ける数）。
+            (
+                "camera",
+                format!(
+                    "{:.2} {:.2} {:.2}",
+                    self.space.yaw, self.space.pitch, self.space.zoom
+                ),
+            ),
             (
                 "validation",
                 match &self.checking {
