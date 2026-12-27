@@ -21,6 +21,7 @@ async fn send(method: Method, path: &str, headers: &[(&str, &str)]) -> Response<
         port: PORT,
         auth: None,
         ledger: None,
+        validator: None,
     };
     app(&config)
         .oneshot(request)

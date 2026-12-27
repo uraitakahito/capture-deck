@@ -42,6 +42,7 @@ impl Desk {
                 origin: ledger.origin.clone(),
                 http: Http::new(Duration::from_secs(5)),
             }),
+            validator: None,
         });
         let cookie = sign_in(&deck).await;
         Self {
@@ -234,6 +235,7 @@ async fn サインインしていなければ_401_で_login_を言い_上流へ�
         port: PORT,
         auth: None,
         ledger: None,
+        validator: None,
     });
     let response = send(&open, Method::GET, "/api/crawls", &[], "").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -351,6 +353,7 @@ async fn capture_ledger_に届かなければ_502_で_何が居ないかを言�
             origin: closed.clone(),
             http: Http::new(Duration::from_secs(5)),
         }),
+        validator: None,
     });
     let cookie = sign_in(&deck).await;
     let response = send(
