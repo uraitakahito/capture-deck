@@ -1134,6 +1134,14 @@ fn 読めない命令と_始められない時は_訳を出して_送らない()
 
 #[test]
 fn コマンドの行に打って_enter_を押すと_送る() {
+    // help は、使い方を出す（送らない）。
+    let mut app = ready();
+    app.run("help");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label(
+        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000]（--depth 0 は、このページだけ。書かない数は、capture-ledger の既定）",
+    );
+
     let mut harness = harness(ready());
     harness.state_mut().take_effects();
     let line = egui::accesskit::Role::TextInput;
@@ -1152,9 +1160,4 @@ fn コマンドの行に打って_enter_を押すと_送る() {
             "seed-1".to_owned()
         )]
     );
-    // help は、使い方を出す。
-    let mut app = ready();
-    app.run("help");
-    assert_eq!(starts(&mut app), []);
-    harness(app);
 }
