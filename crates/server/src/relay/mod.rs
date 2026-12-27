@@ -58,7 +58,7 @@ pub const PASS_BYTES: [HeaderName; 6] = [
 pub struct Ledger {
     /// capture-ledger の origin（`http://127.0.0.1:7070`。末尾の `/` は無い）。
     pub origin: String,
-    /// 送る口。
+    /// 送る手（HTTP の client）。
     pub http: Http,
 }
 

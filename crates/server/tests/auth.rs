@@ -540,7 +540,7 @@ async fn 大きすぎる答えと_遅い答えは_受けない() {
 }
 
 #[tokio::test]
-async fn 外へ送る口は_この機械の外へ送らない() {
+async fn 外へ送る手は_この機械の外へ送らない() {
     let http = Http::new(PATIENCE);
     for url in [
         "http://192.168.1.10:4566/p",

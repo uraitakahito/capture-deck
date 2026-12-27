@@ -1,4 +1,4 @@
-//! 空間: リンクの構成を 3D の空間に置き、ゆっくり回して眺める。字は、四隅の札だけ。
+//! 空間: リンクの構成を 3D の空間に置き、ゆっくり回して眺める。字は、四隅のカードだけ。
 //!
 //! egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use capture_deck_core::crawl::{Crawl, PageState};
@@ -112,7 +112,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     }
     ui.ctx().request_repaint();
 
-    // 四隅の札。
+    // 四隅のカード。
     if let Some(crawl) = data.watched() {
         card(ui, "space-crawl", Align2::LEFT_TOP, rect, palette, |ui| {
             crawl_card(ui, lang, palette, crawl);
@@ -130,7 +130,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     );
 }
 
-/// 走っているクロールの札。
+/// 走っているクロールのカード。
 fn crawl_card(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
     ui.label(
         RichText::new(format!("CRAWL {}", crawl.id))
@@ -159,7 +159,7 @@ fn crawl_card(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
     ));
 }
 
-/// 空間の隅（`corner`）に、枠付きの札を置く。
+/// 空間の隅（`corner`）に、枠付きのカードを置く。
 fn card(
     ui: &Ui,
     id: &'static str,

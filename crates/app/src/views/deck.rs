@@ -214,13 +214,13 @@ fn feed_rows(ui: &mut Ui, lang: Lang, palette: &Palette, feed: &Feed) {
         });
 }
 
-/// 点に寄せた時に、札を出す近さ（画面の点の数）。
+/// 点に寄せた時に、ラベルを出す近さ（画面の点の数）。
 const HOVER_REACH: f32 = 14.0;
 
 /// 中央の深さの輪。残りの広さの真ん中に描く。
 ///
-/// ページが多い時は、点・線・光を、数に合わせて細く薄くする（[`density`]）。点に寄せると、そのページの札（結末と URL）を
-/// 出す。寄せていない時は、取れなかったページの初めの 1 つの札を出す。
+/// ページが多い時は、点・線・光を、数に合わせて細く薄くする（[`density`]）。点に寄せると、そのページのラベル（結末と URL）を
+/// 出す。寄せていない時は、取れなかったページの初めの 1 つのラベルを出す。
 fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let rect = response.rect;
@@ -309,7 +309,7 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         };
         painter.circle_filled(at(index), radius_of(index), color);
     }
-    // 札: 点に寄せていれば、いちばん近いページ。寄せていなければ、取れなかったページの初めの 1 つ。
+    // ラベル: 点に寄せていれば、いちばん近いページ。寄せていなければ、取れなかったページの初めの 1 つ。
     let hovered = response.hover_pos().and_then(|pointer| {
         let near = (0..data.pages.len())
             .map(|index| (index, at(index).distance_sq(pointer)))
@@ -337,7 +337,7 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         }
         let label = tag_text(lang, page);
         let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), color);
-        // 札は、点の右上に出す。枠からはみ出す時は、内へ寄せる。
+        // ラベルは、点の右上に出す。枠からはみ出す時は、内へ寄せる。
         let mut anchor = at(index) + vec2(12.0, -12.0 - galley.size().y);
         anchor.x = anchor
             .x
@@ -360,7 +360,7 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     }
 }
 
-/// 札の字: 結末（取れなかった・取らなかった訳が在れば、訳も）と、出す字。
+/// ラベルの字: 結末（取れなかった・取らなかった訳が在れば、訳も）と、出す字。
 fn tag_text(lang: Lang, page: &capture_deck_core::crawl::Page) -> String {
     let state = match page.state {
         PageState::Captured => t(lang, "取れた", "captured"),

@@ -71,7 +71,7 @@ fn 表は_一覧と_選んだクロールの様子を出す() {
 }
 
 #[test]
-fn 空間は_四隅の札を出す() {
+fn 空間は_四隅のカードを出す() {
     let harness = opened("/crawls", "?view=space");
     harness.get_by_label("CRAWL 7c1e0a42");
     harness.get_by_label("news.example.jp");
