@@ -1,7 +1,7 @@
 //! サインインのまとめ役: サインインの途中とセッション（[`super::flow`]）を持ち、IdP（[`super::idp`]）と話す。
 //!
 //! 道（`/login`・`/callback`・`/logout`・中継）は、これを呼ぶだけにする。乱数は、いつも OS の物を使う。
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::flow::{Pending, Secret, Sessions, Tokens, os_random};
@@ -57,12 +57,13 @@ pub enum Renewal {
 pub struct Auth {
     idp: Idp,
     pending: Mutex<Pending>,
-    sessions: Mutex<Sessions>,
+    /// file に写す仕事（[`Auth::changed`]）が、要求の外で読むので、分け合える形で持つ。
+    sessions: Arc<Mutex<Sessions>>,
     /// 取り直しを 1 つずつにする錠（[`Auth::refresh`]）。IdP の答えを待つ間も持つので、tokio の錠。
     refreshing: tokio::sync::Mutex<()>,
     /// セッションの file（手元の開発の環境で、起こし直してもサインインが切れないようにする物）。無ければ、メモリだけ。
     /// 錠は、file に書く順を 1 つずつにする（後から変わった置き場の写しを、先の写しが上書きしない）。
-    store: Option<tokio::sync::Mutex<Store>>,
+    store: Option<Arc<tokio::sync::Mutex<Store>>>,
 }
 
 /// file から読んだ数。
@@ -80,7 +81,7 @@ impl Auth {
         Self {
             idp,
             pending: Mutex::default(),
-            sessions: Mutex::default(),
+            sessions: Arc::default(),
             refreshing: tokio::sync::Mutex::default(),
             store: None,
         }
@@ -97,20 +98,31 @@ impl Auth {
         let mut sessions = Sessions::default();
         sessions.restore(loaded.rows);
         let auth = Self {
-            sessions: Mutex::new(sessions),
-            store: Some(tokio::sync::Mutex::new(store)),
+            sessions: Arc::new(Mutex::new(sessions)),
+            store: Some(Arc::new(tokio::sync::Mutex::new(store))),
             ..Self::new(idp)
         };
         (auth, restored)
     }
 
-    /// セッションが変わった。file が在れば、今の置き場を写す。
+    /// セッションが変わった。file が在れば、今の置き場を写す。写し終わるまで待つ。
+    ///
+    /// **写す仕事は、要求から切り離して走らせる。** 要求の中でそのまま書くと、書いている途中でブラウザが要求を取り消した
+    /// 時（押し直し・すぐ別の所へ移る）に、書き込みごと捨てられ、file が古いまま残る: サインアウトで消したセッションが
+    /// file に残り、起こし直しで戻る。切り離しておけば、要求が捨てられても、書き込みは終わりまで走る。
     async fn changed(&self) {
-        if let Some(store) = &self.store {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let (store, sessions) = (Arc::clone(store), Arc::clone(&self.sessions));
+        let written = tokio::spawn(async move {
             // file の錠を持ってから、置き場を読む（書く順と、読んだ順が、同じになる）。file に書く間も持つので、tokio の錠。
             let store = store.lock().await;
-            let rows = lock(&self.sessions).rows(now());
+            let rows = lock(&sessions).rows(now());
             store.save(rows).await;
+        });
+        if written.await.is_err() {
+            tracing::warn!("session file: the writer stopped before finishing");
         }
     }
 

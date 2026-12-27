@@ -1,6 +1,6 @@
 //! server を起こす binary。
 //! - 設定は環境変数（[`capture_deck::config`]）。形が違えば、訳を出して起きない。
-//! - 記録は stdout だけ（data も file も持たない）。
+//! - 記録は stdout だけ。file を持つのは、設定で場所を渡された時の、セッションの file だけ（[`capture_deck::auth::store`]）。
 //! - 止める合図（SIGTERM・SIGINT）で新しい問い合わせを断り、走っている物を終えてから閉じる。
 use std::process::ExitCode;
 use std::sync::Arc;

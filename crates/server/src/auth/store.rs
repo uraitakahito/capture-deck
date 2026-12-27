@@ -12,14 +12,18 @@
 //!
 //! - 書くのは、設定（`DECK_SESSION_FILE`）で場所を渡された時だけ。場所は、絶対の path だけを受ける（[`crate::config`]）。
 //!   発行元は、この server では、いつも、この機械の中の IdP（設定が、ほかを受けない）。
-//! - 権限は、いつも 0600（持ち主だけ）。隣の一時の file に 0600 で書いてから、名を替える（書きかけを残さない。在る file の
-//!   権限に頼らない）。
+//! - 権限は、いつも 0600（持ち主だけ）。隣の一時の file（`<file>.tmp.env`）に 0600 で書いてから、名を替える（書きかけを
+//!   残さない。在る file の権限に頼らない）。親の folder を作る時は、0700 で作る。
 //! - 載せるのは、新しい方から [`FILED_KEEP`] 個まで。
 //! - 読む時、発行元か client が今の設定と違えば、行を 1 つも読まない（IdP を作り直した後の物で、取り直せない）。サインイン
-//!   から 30 日（[`super::flow::SESSION_MS`]）を過ぎた行と、読めない行も捨てる。
+//!   から 30 日（[`super::flow::SESSION_MS`]）を過ぎた行・サインインの時刻が先の行・読めない行も捨てる。
 //! - **中身は、どこにも出さない**（記録に出すのは、読んだ数・捨てた数・誤りの種類だけ）。
 //!
-//! 読めない・書けない時は、止まらずに、メモリだけで続ける（訳を 1 行出す）。
+//! 読めない・書けない時は、止まらずに、メモリだけで続ける（訳を 1 行出す）。書けなかった時は、古い file も消す
+//! （消したはずのセッションを、起こし直しで戻さない）。
+//!
+//! 1 つの file は、1 つの server だけが使う（2 つの server に同じ場所を渡すと、片方が消したセッションを、もう片方が
+//! 書き戻す）。
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -79,6 +83,15 @@ impl Store {
     /// file の場所。
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 一時の file の場所（file の隣。名も `.env` で終えるので、在る間も、「開かない」決まりが当たる）。名は、いつも同じ:
+    /// 書くのは 1 つずつ（まとめ役の錠）なので、ぶつからない。前の起動が、書いている途中で止まって残した物も、次に書く
+    /// 時に消える。
+    fn temporary(&self) -> PathBuf {
+        let mut temporary = self.path.clone().into_os_string();
+        temporary.push(".tmp.env");
+        PathBuf::from(temporary)
     }
 
     /// file を読む。`now` は、今の時刻（UNIX のミリ秒）。無い file は、空。読めない file も、空（訳を 1 行出す）。
@@ -147,14 +160,17 @@ impl Store {
                 URL_SAFE_NO_PAD.encode(entry.to_string())
             ));
         }
-        // 一時の名も `.env` で終える（在る間も、「開かない」決まりが当たる）。
-        let mut temporary = self.path.clone().into_os_string();
-        temporary.push(format!(".{}.tmp.env", std::process::id()));
-        let temporary = PathBuf::from(temporary);
+        let temporary = self.temporary();
         if let Err(error) = write_private(&temporary, &self.path, text.as_bytes()).await {
+            // 書きかけと、古い file を消す（古い file には、もう消したセッションが載っているかもしれない）。
             let _ = fs::remove_file(&temporary).await;
+            let stale = match fs::remove_file(&self.path).await {
+                Ok(()) => "removed",
+                Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => "absent",
+                Err(_) => "LEFT IN PLACE",
+            };
             tracing::warn!(
-                "session file: cannot write ({}); sessions stay in memory only: {}",
+                "session file: cannot write ({}); sessions stay in memory only; the old file: {stale}: {}",
                 error.kind(),
                 self.path.display()
             );
@@ -179,7 +195,10 @@ async fn read_capped(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// 行 1 つを読む。使えなければ `None`（id が空・id の字が違う・JSON でない・欄の型が違う・寿命を過ぎた）。
+/// サインインの時刻が、今より先でも受ける幅（ミリ秒。時計の小さなずれ）。これより先の行は、捨てる（寿命が、切れなくなる）。
+const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
+
+/// 行 1 つを読む。使えなければ `None`（id が空・id の字が違う・JSON でない・欄の型が違う・寿命を過ぎた・時刻が先）。
 fn row(id: &str, encoded: &str, now: u64) -> Option<Row> {
     // セッションの id は、base64url の字（この server が、乱数から作る）。
     let shaped = !id.is_empty()
@@ -197,7 +216,8 @@ fn row(id: &str, encoded: &str, now: u64) -> Option<Row> {
         Some(refresh) => Some(Secret::new(refresh.as_str()?)),
     };
     let at = entry.get("at")?.as_u64()?;
-    (now.saturating_sub(at) <= SESSION_MS).then(|| Row {
+    let alive = at <= now.saturating_add(CLOCK_SKEW_MS) && now.saturating_sub(at) <= SESSION_MS;
+    alive.then(|| Row {
         id: id.to_owned(),
         tokens: Tokens {
             access: Secret::new(access),
@@ -209,10 +229,15 @@ fn row(id: &str, encoded: &str, now: u64) -> Option<Row> {
 
 /// `bytes` を、持ち主だけが読める file として `path` に置く: `temporary` に 0600 で新しく作って書き、`path` へ名を替える。
 async fn write_private(temporary: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // 親の folder が無ければ、持ち主だけが入れる形で作る（在る folder の権限は、変えない）。
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .await?;
     }
-    // 前の起動が残した一時の file は、消してから作る（`create_new` は、在る file を開かない。権限は、作る時に決まる）。
+    // 残っている一時の file は、消してから作る（`create_new` は、在る file も symlink も開かない。権限は、作る時に決まる）。
     match fs::remove_file(temporary).await {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -307,8 +332,7 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
         // 前の起動が残した、誰でも読める一時の file が在っても、同じ。
-        let mut stale = store.path().to_path_buf().into_os_string();
-        stale.push(format!(".{}.tmp.env", std::process::id()));
+        let stale = store.temporary();
         fs::write(&stale, "stale").await.unwrap();
         fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o666))
             .await
@@ -389,8 +413,13 @@ mod tests {
                 "S_null={}",
                 encode(serde_json::json!({ "accessToken": "a", "refreshToken": null, "at": NOW }))
             ),
-            // 捨てる物: 30 日を 1 ミリ秒過ぎた・id が空・id の字が違う・base64 でない・JSON でない・欄が無い・型が違う。
+            // 時計の小さなずれ（先の時刻）は、受ける。
+            format!("S_skew={}", good(NOW + CLOCK_SKEW_MS)),
+            // 捨てる物: 30 日を 1 ミリ秒過ぎた・時刻が先すぎる・id が空・id の字が違う・base64 でない・JSON でない・欄が無い・
+            // 型が違う。
             format!("S_old={}", good(NOW - SESSION_MS - 1)),
+            format!("S_future={}", good(NOW + CLOCK_SKEW_MS + 1)),
+            format!("S_forever={}", good(u64::MAX)),
             format!("S_={}", good(NOW)),
             format!("S_a/b={}", good(NOW)),
             "S_b64=***".to_owned(),
@@ -412,8 +441,8 @@ mod tests {
         fs::write(store.path(), lines.join("\n")).await.unwrap();
         let loaded = store.read(NOW).await;
         let ids: Vec<&str> = loaded.rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, ["edge", "null"]);
-        assert_eq!(loaded.dropped, 9);
+        assert_eq!(ids, ["edge", "null", "skew"]);
+        assert_eq!(loaded.dropped, 11);
         fs::remove_dir_all(folder).await.ok();
     }
 
@@ -425,6 +454,22 @@ mod tests {
         assert!(store.read(NOW).await.rows.is_empty());
         store.save(vec![session("a", NOW, None)]).await;
         assert!(folder.is_dir());
+        // 書きかけは、残さない。
+        assert!(!store.temporary().exists());
+
+        // 書けなかった時は、古い file も消す（消したはずのセッションを、起こし直しで戻さない）。
+        let locked = folder.join("locked");
+        fs::create_dir_all(&locked).await.unwrap();
+        let kept = Store::new(locked.join("deck-sessions.env"), ISSUER, CLIENT);
+        kept.save(vec![session("a", NOW, None)]).await;
+        assert_eq!(kept.read(NOW).await.rows.len(), 1);
+        // 一時の file の所に、空でない folder を置いて、書けなくする。
+        fs::create_dir_all(kept.temporary().join("in-the-way"))
+            .await
+            .unwrap();
+        kept.save(Vec::new()).await;
+        assert!(!kept.path().exists());
+        assert!(kept.read(NOW).await.rows.is_empty());
         // 字でない file。
         let binary = Store::new(folder.join("binary.env"), ISSUER, CLIENT);
         fs::write(binary.path(), [0xff, 0xfe, 0x00]).await.unwrap();
@@ -435,10 +480,18 @@ mod tests {
             .await
             .unwrap();
         assert!(huge.read(NOW).await.rows.is_empty());
-        // 親の folder が無ければ、作る。
+        // 親の folder が無ければ、持ち主だけが入れる形で作る。
         let deep = Store::new(folder.join("a/b/deck-sessions.env"), ISSUER, CLIENT);
         deep.save(vec![session("a", NOW, None)]).await;
         assert_eq!(deep.read(NOW).await.rows.len(), 1);
+        for made in ["a", "a/b"] {
+            let mode = fs::metadata(folder.join(made))
+                .await
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700, "{made}");
+        }
         fs::remove_dir_all(folder).await.ok();
     }
 
