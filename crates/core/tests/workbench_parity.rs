@@ -214,7 +214,9 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
         "https://example.com/",
         "  https://example.com/a b?q=1&r=日本  \n\nhttp://example.org/x*y-z_.~!'()\n",
     ];
-    let limits = [("", ""), ("3", ""), ("", "50"), ("10", "10000")];
+    // 数は、capture-ledger の範囲の内（深さ 0〜10・ページ数 1〜10000）の端も入れる。範囲の外は、こちらだけが、
+    // 送る前に断る（capture-workbench は、そのまま送り、capture-ledger が断る）ので、比べない。
+    let limits = [("", ""), ("3", ""), ("", "50"), ("10", "10000"), ("0", "1")];
     let mut inputs = Vec::new();
     for (name, preset) in presets {
         for seed in seeds {

@@ -326,10 +326,10 @@ pub fn form_mistake(lang: Lang, mistake: &capture_deck_core::command::FormMistak
         (Lang::Ja, FormMistake::NoSeeds) => "起点の URL を、1 つ以上書く".to_owned(),
         (Lang::En, FormMistake::NoSeeds) => "Write at least one seed URL".to_owned(),
         (Lang::Ja, FormMistake::BadDepth(value)) => {
-            format!("最大の深さは、1〜10 の数で書く: 「{value}」")
+            format!("最大の深さは、0〜10 の数で書く: 「{value}」")
         }
         (Lang::En, FormMistake::BadDepth(value)) => {
-            format!("Max depth must be a number from 1 to 10: \"{value}\"")
+            format!("Max depth must be a number from 0 to 10: \"{value}\"")
         }
         (Lang::Ja, FormMistake::BadPages(value)) => {
             format!("最大のページ数は、1〜10000 の数で書く: 「{value}」")

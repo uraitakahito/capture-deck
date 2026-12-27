@@ -47,7 +47,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
                 ui.label(RichText::new(t(lang, "最大の深さ", "Max depth")).color(palette.mute));
                 ui.add(
                     TextEdit::singleline(&mut form.max_depth)
-                        .hint_text(format!("1〜{MAX_DEPTH}"))
+                        .hint_text(format!("0〜{MAX_DEPTH}"))
                         .desired_width(70.0),
                 );
                 ui.label(RichText::new(t(lang, "最大のページ数", "Max pages")).color(palette.mute));
@@ -70,8 +70,10 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
         });
     }
     ui.add_space(8.0);
-    // 答えを待つ間・始める権限が無い時は、押せない。
-    let can = !pane.busy && pane.allowed != Some(false);
+    // 答えを待つ間・始める権限が無い時・起点が空の時・辿るのに、確かめが「始められない」と答えた時は、押せない
+    // （capture-workbench と同じ）。確かめられなかった時・確かめている途中は、止めない（始める時に、capture-ledger が言う）。
+    let refused = form.follow && matches!(pane.check, Check::Read(read) if !read.ok);
+    let can = !pane.busy && pane.allowed != Some(false) && !form.seed_list().is_empty() && !refused;
     if ui
         .add_enabled(
             can,

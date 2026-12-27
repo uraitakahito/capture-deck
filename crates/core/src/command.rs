@@ -209,7 +209,7 @@ pub struct Form {
 pub enum FormMistake {
     /// 起点が無い。
     NoSeeds,
-    /// 最大の深さが、1〜[`MAX_DEPTH`] の数でない（書いた字）。
+    /// 最大の深さが、0〜[`MAX_DEPTH`] の数でない（書いた字）。
     BadDepth(String),
     /// 最大のページ数が、1〜[`MAX_PAGES`] の数でない（書いた字）。
     BadPages(String),
@@ -242,19 +242,21 @@ impl Form {
                 rules: Vec::new(),
             });
         }
-        let number = |text: &str, most: u32| match text.trim() {
+        // 数の範囲は、capture-ledger の決め（深さ 0〜10・ページ数 1〜10000）。capture-workbench は、書いた字を数にして、
+        // そのまま送る（範囲の外は、capture-ledger が断る）。こちらは、範囲の外と、数でない字を、送る前に断る。
+        let number = |text: &str, least: u32, most: u32| match text.trim() {
             "" => Ok(None),
             text => text
                 .parse::<u32>()
                 .ok()
-                .filter(|number| (1..=most).contains(number))
+                .filter(|number| (least..=most).contains(number))
                 .map(Some)
                 .ok_or(()),
         };
-        let max_depth = number(&self.max_depth, u32::from(MAX_DEPTH))
+        let max_depth = number(&self.max_depth, 0, u32::from(MAX_DEPTH))
             .map_err(|()| FormMistake::BadDepth(self.max_depth.trim().chars().take(20).collect()))?
             .map(|depth| u8::try_from(depth).unwrap_or(MAX_DEPTH));
-        let max_pages = number(&self.max_pages, MAX_PAGES).map_err(|()| {
+        let max_pages = number(&self.max_pages, 1, MAX_PAGES).map_err(|()| {
             FormMistake::BadPages(self.max_pages.trim().chars().take(20).collect())
         })?;
         Ok(Start {
@@ -568,7 +570,7 @@ mod tests {
         assert_eq!(form("", true).start(), Err(FormMistake::NoSeeds));
         assert_eq!(form(" \n  \n", false).start(), Err(FormMistake::NoSeeds));
         for (depth, pages, want) in [
-            ("0", "", FormMistake::BadDepth("0".to_owned())),
+            ("-1", "", FormMistake::BadDepth("-1".to_owned())),
             ("11", "", FormMistake::BadDepth("11".to_owned())),
             ("two", "", FormMistake::BadDepth("two".to_owned())),
             ("", "0", FormMistake::BadPages("0".to_owned())),
@@ -580,6 +582,13 @@ mod tests {
             one.max_pages = pages.to_owned();
             assert_eq!(one.start(), Err(want), "{depth} {pages}");
         }
+        // 辿る時の深さ 0 も、書いたとおりに送る（規則も送る。capture-workbench と同じ）。
+        let mut zero = form("https://example.com/", true);
+        zero.max_depth = "0".to_owned();
+        assert_eq!(
+            zero.start().unwrap().body(),
+            r#"{"maxDepth":0,"rules":[{"follow":"same-host"}],"seeds":["https://example.com/"]}"#
+        );
         // 端の数は、受ける。
         let mut edge = form("https://example.com/", true);
         edge.max_depth = "10".to_owned();

@@ -1929,7 +1929,7 @@ fn 欄を読めない時は_送らずに_訳を出す() {
     app.press_start();
     assert_eq!(starts(&mut app), []);
     assert_eq!(app.status()["start"], "idle");
-    harness(app).get_by_label("最大の深さは、1〜10 の数で書く: 「99」");
+    harness(app).get_by_label("最大の深さは、0〜10 の数で書く: 「99」");
 }
 
 #[test]
@@ -1967,6 +1967,44 @@ fn 始める権限が無い人は_始めるボタンを押せない() {
     harness.get_by_label("クロールを始める").click();
     harness.run_steps(3);
     assert_eq!(starts(harness.state_mut()), []);
+}
+
+#[test]
+fn 起点が空の時と_確かめが始められないと言う時は_始めるボタンを押せない() {
+    // 起点が空。
+    let mut harness = harness(ready_to_start());
+    harness.get_by_label("クロールを始める").click();
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()), []);
+    assert_eq!(harness.state().status()["start"], "idle");
+
+    // 辿るのに、確かめが「始められない」と答えた。
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    app.fill(form_of("https://example.com/", true));
+    app.tick(10.0 + CHECK_DELAY);
+    app.tell(Answer::Check {
+        target: CHECK_TARGET.to_owned(),
+        result: Ok(r#"{"ok":false,"seeds":[{"url":"https://example.com/","valid":true,"followed":false}],"rules":[]}"#.to_owned()),
+    });
+    let mut harness = harness(app);
+    harness.get_by_label("クロールを始める").click();
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()), []);
+
+    // 確かめられなかった時は、止めない（始める時に、capture-ledger が言う）。
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    app.fill(form_of("https://example.com/", true));
+    app.tick(10.0 + CHECK_DELAY);
+    app.tell(Answer::Check {
+        target: CHECK_TARGET.to_owned(),
+        result: Err(Refusal::Unreachable),
+    });
+    let mut harness = harness(app);
+    harness.get_by_label("クロールを始める").click();
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()).len(), 1);
 }
 
 #[test]
