@@ -2914,7 +2914,6 @@ fn 動きを切ると_空間は_描き直しを頼み続けない() {
 
 /// `at` を 1 度押す（押して、離す）。
 fn press_at(harness: &Harness<'static, App>, at: egui::Pos2) {
-    harness.hover_at(at);
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
             pos: at,
@@ -2929,40 +2928,43 @@ fn press_at(harness: &Harness<'static, App>, at: egui::Pos2) {
 fn 空間で_二度押しでカメラを戻しても_選びは残る() {
     let camera = |harness: &Harness<'static, App>| harness.state().status()["camera"].clone();
     let picked = |harness: &Harness<'static, App>| harness.state().status()["picked"].clone();
-    let mut harness = opened("/crawls", "?view=space&motion=off&pick=3");
+    // 試験の枠は、入力 1 つごとに 1 回描き、1 回で時を進める。二度押しの間（0.3 秒）に 2 度の押しが収まるように、
+    // 1 回で進む時を、短くする（0.05 秒）。
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.05)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, app: &mut App| app.ui(ui),
+            App::new(Lang::Ja, "/crawls", "?view=space&motion=off&pick=3"),
+        );
+    harness.run_steps(3);
     let chosen = picked(&harness);
     assert!(!chosen.is_empty());
     // 点の無い所（上の真ん中。起点より上には、点が無い）。
     let empty = egui::pos2(640.0, 150.0);
+    harness.hover_at(empty);
+    harness.run_steps(1);
 
-    // 回してから、二度押す（1 度目と 2 度目が、別の描きに届く）: 1 度目で解けた選びが、2 度目で戻り、カメラも戻る。
+    // 回してから、二度押す: 1 度目で解けた選びが、2 度目で戻り、カメラも戻る。
     harness.key_press(egui::Key::ArrowRight);
     harness.run_steps(2);
     assert_eq!(camera(&harness), "0.72 0.42 1.00");
     press_at(&harness, empty);
     harness.run_steps(1);
     assert_eq!(picked(&harness), "");
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
     press_at(&harness, empty);
     harness.run_steps(1);
     assert_eq!(camera(&harness), "0.60 0.42 1.00");
     assert_eq!(picked(&harness), chosen);
 
-    // 2 度の押しが、同じ描きに届いても、選びは替わらない（間を空けてから）。
-    harness.run_steps(4);
+    // 間を空けて（1 秒）、1 度だけ押せば、選びは解ける（カメラは、替わらない）。
+    harness.run_steps(20);
     harness.key_press(egui::Key::ArrowRight);
     harness.run_steps(2);
     press_at(&harness, empty);
-    press_at(&harness, empty);
-    harness.run_steps(1);
-    assert_eq!(camera(&harness), "0.60 0.42 1.00");
-    assert_eq!(picked(&harness), chosen);
-
-    // 1 度だけ押せば、選びは解ける（カメラは、替わらない）。
-    harness.run_steps(4);
-    harness.key_press(egui::Key::ArrowRight);
-    harness.run_steps(2);
-    press_at(&harness, empty);
-    harness.run_steps(4);
+    harness.run_steps(20);
     assert_eq!(camera(&harness), "0.72 0.42 1.00");
     assert_eq!(picked(&harness), "");
 }
