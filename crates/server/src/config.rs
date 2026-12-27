@@ -5,6 +5,7 @@
 //! | `DECK_LISTEN` | 待ち受ける所（`127.0.0.1:<port>`） | `127.0.0.1:7090` |
 //! | `DECK_OIDC_ISSUER` | サインインの IdP の発行元（`iss`）の URL | 無い（サインイン無しで動く） |
 //! | `DECK_OIDC_CLIENT_ID` | IdP に登録した、この server の client の ID（public。secret は無い） | 無い |
+//! | `DECK_LEDGER_URL` | 中継の先の capture-ledger の origin（この機械の中の http だけ） | `http://127.0.0.1:7070` |
 //!
 //! 待ち受けるのは、この機械の中（127.0.0.1）だけ。ほかの address は、起きる時に断る: capture-deck は手元で開く画面で、
 //! 外から届く所で動かす備え（https・cookie の守り）を持たない。
@@ -17,7 +18,15 @@ use std::net::{Ipv4Addr, SocketAddr};
 use crate::outbound::loopback;
 
 /// 環境変数の名（使い方に出す）。
-pub const OPTIONAL: [&str; 3] = ["DECK_LISTEN", "DECK_OIDC_ISSUER", "DECK_OIDC_CLIENT_ID"];
+pub const OPTIONAL: [&str; 4] = [
+    "DECK_LISTEN",
+    "DECK_OIDC_ISSUER",
+    "DECK_OIDC_CLIENT_ID",
+    "DECK_LEDGER_URL",
+];
+
+/// 中継の先の既定（capture-ledger の dev の一式の port）。
+const DEFAULT_LEDGER: &str = "http://127.0.0.1:7070";
 
 /// 待ち受ける所の既定。
 const DEFAULT_LISTEN: &str = "127.0.0.1:7090";
@@ -29,6 +38,8 @@ pub struct Settings {
     pub listen: SocketAddr,
     /// サインインの IdP。無ければ、サインイン無しで動く。
     pub sign_in: Option<SignIn>,
+    /// 中継の先の capture-ledger の origin（`http://127.0.0.1:<port>`。末尾の `/` は無い）。
+    pub ledger: String,
 }
 
 /// サインインの IdP の設定。
@@ -66,6 +77,17 @@ impl Settings {
                 );
             }
         };
+        let ledger = get("DECK_LEDGER_URL").unwrap_or_else(|| DEFAULT_LEDGER.to_owned());
+        // token を付けて送る先。origin だけを受ける（path や query を持つ形は、中継する行き先とつなげた時に、別の道になる）。
+        let origin = loopback(&ledger).filter(|uri| {
+            matches!(uri.path(), "" | "/") && uri.query().is_none() && !ledger.contains('#')
+        });
+        if origin.is_none() {
+            return Err(format!(
+                "DECK_LEDGER_URL（{ledger}）は、この機械の中の http の origin ではない。http://127.0.0.1:<port> の形で書く"
+            ));
+        }
+        let ledger = ledger.trim_end_matches('/').to_owned();
         let listen = get("DECK_LISTEN");
         let listen = listen.as_deref().unwrap_or(DEFAULT_LISTEN);
         let listen: SocketAddr = listen.parse().map_err(|_| {
@@ -76,7 +98,11 @@ impl Settings {
                 "DECK_LISTEN（{listen}）は、この機械の中（127.0.0.1）ではない。capture-deck は 127.0.0.1 だけで待ち受ける"
             ));
         }
-        Ok(Self { listen, sign_in })
+        Ok(Self {
+            listen,
+            sign_in,
+            ledger,
+        })
     }
 }
 
@@ -100,6 +126,47 @@ mod tests {
             "DECK_OIDC_CLIENT_ID" => client_id.map(str::to_owned),
             _ => None,
         })
+    }
+
+    fn read_ledger(value: Option<&str>) -> Result<Settings, String> {
+        Settings::from_lookup(|name| {
+            if name == "DECK_LEDGER_URL" {
+                value.map(str::to_owned)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[test]
+    fn 中継の先は_無ければ既定_在れば_この機械の中の_origin_だけ() {
+        assert_eq!(read_ledger(None).unwrap().ledger, "http://127.0.0.1:7070");
+        assert_eq!(
+            read_ledger(Some("")).unwrap().ledger,
+            "http://127.0.0.1:7070"
+        );
+        assert_eq!(
+            read_ledger(Some("http://127.0.0.1:17070/")).unwrap().ledger,
+            "http://127.0.0.1:17070"
+        );
+        assert_eq!(
+            read_ledger(Some("http://[::1]:7070")).unwrap().ledger,
+            "http://[::1]:7070"
+        );
+        for ledger in [
+            "https://ledger.example",
+            "http://192.168.1.10:7070",
+            "https://127.0.0.1:7070",
+            "http://localhost:7070",
+            "http://127.0.0.1:7070/api",
+            "http://127.0.0.1:7070/?x=1",
+            "http://127.0.0.1:7070/#x",
+            "http://user@127.0.0.1:7070",
+            "127.0.0.1:7070",
+        ] {
+            let error = read_ledger(Some(ledger)).unwrap_err();
+            assert!(error.contains("origin ではない"), "{ledger}: {error}");
+        }
     }
 
     #[test]

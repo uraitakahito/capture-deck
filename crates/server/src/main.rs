@@ -9,6 +9,7 @@ use capture_deck::auth::Auth;
 use capture_deck::auth::idp::{Idp, PATIENCE};
 use capture_deck::config::{self, Settings};
 use capture_deck::outbound::Http;
+use capture_deck::relay::{LEDGER_PATIENCE, Ledger};
 use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
@@ -67,9 +68,18 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
+    // 中継は、サインインの設定が在る時だけ（token が無ければ、capture-ledger は何も返さない）。
+    let ledger = auth.as_ref().map(|_| Ledger {
+        origin: settings.ledger.clone(),
+        http: Http::new(LEDGER_PATIENCE),
+    });
+    if ledger.is_some() {
+        tracing::info!("relay: /api/* -> {}", settings.ledger);
+    }
     let config = capture_deck::Config {
         port: listen.port(),
         auth,
+        ledger,
     };
     axum::serve(listener, capture_deck::app(&config))
         .with_graceful_shutdown(async move {

@@ -1,12 +1,12 @@
-//! この server から外へ送る HTTP（IdP へ。後で、上流の capture-ledger へも）。
+//! この server から外へ送る HTTP（IdP と、上流の capture-ledger へ）。
 //!
 //! 送る先は、**この機械の中（loopback）の http だけ**。capture-deck は、手元の開発の一式とだけ話す: 外の host へ送る
-//! 備え（TLS）を持たないので、token を付けた要求が、平文で機械の外へ出る道を作らない。[`Http::send`] が、送る前に
-//! 毎回見る（設定の検査を通らない道が後でできても、ここで止まる）。
+//! 備え（TLS）を持たないので、token を付けた要求が、平文で機械の外へ出る道を作らない。[`Http::send`] と [`Http::open`] が、
+//! 送る前に毎回見る（設定の検査を通らない道が後でできても、ここで止まる）。
 use std::error::Error;
 use std::time::Duration;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_util::client::legacy::Client;
@@ -82,11 +82,29 @@ pub struct Http {
 }
 
 impl Http {
-    /// `patience` は、要求 1 つ（つなぐ所から、本文を読み終えるまで）に待つ長さ。
+    /// `patience` は、要求 1 つに待つ長さ。[`Http::send`] では、つなぐ所から、本文を読み終えるまで。[`Http::open`] では、
+    /// 答えの頭が届くまで（本文は、受け手が流して読むので、ここでは待たない）。
     pub fn new(patience: Duration) -> Self {
         Self {
             client: Client::builder(TokioExecutor::new()).build(HttpConnector::new()),
             patience,
+        }
+    }
+
+    /// `request` を送り、答えの頭（状態と見出し）まで受ける。本文は、受け手が流して読む（大きさの上限は掛けない）。
+    /// `patience` は、頭が届くまでに待つ長さ。行き先を移す答え（3xx）は、追わずにそのまま返す。
+    pub async fn open(
+        &self,
+        request: Request<Full<Bytes>>,
+    ) -> Result<axum::http::Response<Body>, Failure> {
+        if !is_loopback(request.uri()) {
+            return Err(Failure::NotLoopback);
+        }
+        let exchange = self.client.request(request);
+        match tokio::time::timeout(self.patience, exchange).await {
+            Ok(Ok(response)) => Ok(response.map(Body::new)),
+            Ok(Err(error)) => Err(Failure::Unreachable(chain(&error))),
+            Err(_) => Err(Failure::TooSlow),
         }
     }
 

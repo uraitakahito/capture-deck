@@ -1,7 +1,7 @@
-//! capture-deck の server。画面を配り、人をサインインさせる。
+//! capture-deck の server。画面を配り、人をサインインさせ、capture-ledger の API を中継する。
 //!
-//! 持つ道: 画面（HTML と、それが読む物）・`/healthz`・サインインの道（`/login`・`/callback`・`/logout`。[`signin`]）。
-//! capture-ledger への中継と書く道は、まだ無い。どの道の前にも、守りの層（`guard`）を掛ける。
+//! 持つ道: 画面（HTML と、それが読む物）・`/healthz`・サインインの道（`/login`・`/callback`・`/logout`。[`signin`]）・
+//! capture-ledger への中継（`/api/*`。[`relay`]）。どの道の前にも、守りの層（`guard`）を掛ける。
 //!
 //! サインインの設定（[`config`]）が在れば、画面は、サインインした人にだけ配る（していなければ、`/login` へ回す）。
 //! 無ければ、今までどおり誰にでも配る。
@@ -9,6 +9,7 @@ pub mod auth;
 pub mod config;
 mod guard;
 pub mod outbound;
+pub mod relay;
 pub mod signin;
 mod web;
 
@@ -19,7 +20,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use capture_deck_core::screen::Screen;
 use tower_http::compression::CompressionLayer;
 
@@ -48,33 +49,43 @@ pub struct Config {
     pub port: u16,
     /// サインインのまとめ役。無ければ、サインイン無しで動く。
     pub auth: Option<Arc<Auth>>,
+    /// 中継の先（capture-ledger）。無ければ、中継しない（`/api/*` は、サインインしていないのと同じに答える）。
+    pub ledger: Option<relay::Ledger>,
 }
 
 /// 道が持つ物。
 #[derive(Clone)]
 pub(crate) struct App {
     pub(crate) auth: Option<Arc<Auth>>,
+    pub(crate) ledger: Option<relay::Ledger>,
 }
 
 /// 動かす Router。
 pub fn app(config: &Config) -> Router {
+    let app = App {
+        auth: config.auth.clone(),
+        ledger: config.ledger.clone(),
+    };
+    // 画面と、画面が読む物は、`Accept-Encoding: gzip` の問いに gzip で返す。**中継の答えは縮めない**: 包んだ WACZ は
+    // 数 GB の zip で、縮める手間が掛かるだけで、長さ（`Content-Length`）も失う。
+    let pages = Router::new()
+        .fallback(page)
+        .with_state(app.clone())
+        .layer(CompressionLayer::new());
     let routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/login", get(signin::login))
         .route("/callback", get(signin::callback))
         .route("/logout", get(signin::logout))
-        .fallback(page)
-        .with_state(App {
-            auth: config.auth.clone(),
-        });
+        .route("/api/{*rest}", any(relay::api))
+        .with_state(app)
+        .merge(pages);
     protect(routes, config)
 }
 
 /// `routes` に、守りの層を掛ける。
 pub fn protect(routes: Router, config: &Config) -> Router {
     routes
-        // `Accept-Encoding: gzip` の問いに gzip で返す。守りの層より内に置く（守りの層が断る答えは縮めない）。
-        .layer(CompressionLayer::new())
         .layer(middleware::from_fn_with_state(config.port, guard::guard))
         // 一番外に置く。guard が断った答えにも付く。
         .layer(middleware::from_fn_with_state(
@@ -111,6 +122,8 @@ async fn healthz(State(app): State<App>, headers: HeaderMap) -> Response {
             "version": VERSION,
             "web": web::KIND,
             "signIn": if app.auth.is_some() { "on" } else { "off" },
+            // 書く道の本文の上限。画面は、超える本文を、送る前に止める。
+            "writeLimit": relay::WRITE_LIMIT,
             "signedIn": who.map(|who| serde_json::json!({ "user": who.user, "groups": who.groups })),
         }),
     )
