@@ -29,6 +29,12 @@ const IMAGE: [(&str, &str); 3] = [
     ("sec-fetch-mode", "no-cors"),
     ("sec-fetch-site", "cross-site"),
 ];
+/// よそのページの `new WebSocket(…)` が、Chrome で付ける見出し（`Sec-Fetch-*` は付かない。手元の Chrome で見た形）。
+const WEBSOCKET: [(&str, &str); 3] = [
+    ("upgrade", "websocket"),
+    ("origin", "http://evil.example"),
+    ("sec-websocket-version", "13"),
+];
 
 /// サインインの設定の在る server（偽の IdP とつないだ物）。
 fn deck(fake: &Fake) -> Router {
@@ -435,8 +441,17 @@ async fn サインインの道は_ページを開く要求だけを受ける() {
     let reads = fake.reads();
     let seen = fake.seen().len();
 
-    let hidden: [&[(&str, &str)]; 6] = [
+    let hidden: [&[(&str, &str)]; 9] = [
         &IMAGE,
+        &WEBSOCKET,
+        // 見出しを付けない道具・`Sec-Fetch-*` を付けない古いブラウザ。
+        &[],
+        // Firefox・Safari の WebSocket。
+        &[
+            ("sec-fetch-dest", "empty"),
+            ("sec-fetch-mode", "websocket"),
+            ("upgrade", "websocket"),
+        ],
         &[("sec-fetch-dest", "script"), ("sec-fetch-mode", "no-cors")],
         &[("sec-fetch-dest", "empty"), ("sec-fetch-mode", "cors")],
         &[("sec-fetch-dest", "iframe"), ("sec-fetch-mode", "navigate")],
@@ -476,10 +491,6 @@ async fn サインインの道は_ページを開く要求だけを受ける() {
     );
     let response = open(&deck, &callback, None).await;
     assert_eq!(response.status(), StatusCode::FOUND);
-
-    // 見出しを付けない道具（古いブラウザ・手で打った道具）は通す。
-    let response = send(&deck, Method::GET, "/login", &[]).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
 }
 
 #[tokio::test]
@@ -489,11 +500,16 @@ async fn よそのページが_login_を並べて叩かせても_名乗ってい
     // 人が、サインインを始めた（IdP の画面で名乗っている最中）。
     let state = begin(&deck, "/login?back=%2Fcrawls").await;
 
-    // よそのページが、絵の形で /login を、サインインの途中の上限より多く叩かせる。
-    for _ in 0..MAX_PENDING + 50 {
-        let response = send(&deck, Method::GET, "/login", &IMAGE).await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    // よそのページが、絵の形・WebSocket の形・見出しの無い形で、/login を、サインインの途中の上限より多く叩かせる。
+    let shapes: [&[(&str, &str)]; 3] = [&IMAGE, &WEBSOCKET, &[]];
+    for marks in shapes {
+        for _ in 0..MAX_PENDING + 50 {
+            let response = send(&deck, Method::GET, "/login", marks).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{marks:?}");
+        }
     }
+    // 断った要求は、IdP に何も訊いていない（サインインの途中を作っていない）。
+    assert_eq!(fake.reads(), 1);
 
     // 人が IdP から戻る。途中は残っていて、サインインできる。
     let response = open(&deck, &format!("/callback?code=c&state={state}"), None).await;

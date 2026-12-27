@@ -1,8 +1,8 @@
 //! サインインの道: `/login`（IdP のサインインの画面へ回す）・`/callback`（IdP から戻る）・`/logout`。
 //!
-//! どれも GET で、**ブラウザがページを開く時の要求だけ**を受ける（[`is_navigation`]）。IdP から戻る道は GET の
-//! 行き先の移しなので、書く道の門（Origin と JSON）は掛けられない。代わりに、state と PKCE が、よそのページが作った
-//! 戻りを断り、ページを開く要求だけに絞る事が、よそのページに裏で叩かせる道を塞ぐ。
+//! どれも GET で、**ブラウザがページを開く時の要求だけ**を受ける（[`is_navigation`]。ブラウザが付ける見出しが無い
+//! 要求は、断る）。IdP から戻る道は GET の行き先の移しなので、書く道の門（Origin と JSON）は掛けられない。代わりに、
+//! state と PKCE が、よそのページが作った戻りを断り、ページを開く要求だけに絞る事が、よそのページに裏で叩かせる道を塞ぐ。
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -16,22 +16,34 @@ use crate::{App, refusal};
 
 /// ブラウザが、ページを開くために送った要求か（address bar・link・行き先の移し）。
 ///
-/// 見るのは、ブラウザが自分で付ける見出し（ページの script は書き換えられない）:
-/// - `Sec-Fetch-Dest` が在れば `document`（絵・script・`fetch`・枠の中は、別の値）
-/// - `Sec-Fetch-Mode` が在れば `navigate`
+/// 見るのは、ブラウザが自分で付ける見出し（ページの script は、付けることも外すこともできない）:
+/// - `Sec-Fetch-Dest` が `document`（絵・script・`fetch`・枠の中は、別の値）
+/// - `Sec-Fetch-Mode` が `navigate`
 /// - `Sec-Purpose`・`Purpose` が無い（先読み・先に描く要求でない）
+/// - `Upgrade` が無い（WebSocket をつなぐ要求でない）
 ///
-/// 見出しが無い要求（古いブラウザ・手で打った道具）は通す。
+/// **見出しが無い要求は、断る。** Chrome は、WebSocket をつなぐ時の要求（`GET` と `Upgrade: websocket`）に `Sec-Fetch-*` を
+/// 付けない（手元の Chrome で見た）。無い物を通すと、ページの `new WebSocket('ws://127.0.0.1:<port>/login')` が、裏で
+/// 幾つでも届く。`Sec-Fetch-*` を付けないブラウザ（Safari 16.3 まで）と、見出しを付けない道具では、サインインできない
+/// （画面が WebGL2 を要るので、古いブラウザは、もともと使えない。道具は、この 2 つの見出しを付ければ通る）。
 ///
 /// 絞る訳: サインインの途中は数に上限が在り、超えると古い物から捨てる（[`crate::auth::flow::MAX_PENDING`]）。よその
-/// site のページが `<img src="http://127.0.0.1:<port>/login">` を並べるだけで `/login` を叩かせられると、名乗っている
-/// 最中の人の途中を追い出せる。`/logout` も、絵の形で叩かせられると、黙ってサインアウトさせられる。
+/// site のページ（や、127.0.0.1 の別の port で開いたページ）が、裏で `/login` を並べて叩かせられると、名乗っている最中の人の
+/// 途中を追い出せる。`/logout` も、裏で叩かせられると、黙ってサインアウトさせられる。
+///
+/// 残る事: ページを開く要求そのものは、見分けられない。人が押して開いた別の窓を、よそのページが `/login` へ何度も
+/// 移す事（1 度の押しが要り、窓が見える）と、`/logout` への link を踏ませる事は、ここでは止まらない。害は、サインインの
+/// やり直しまで。
 pub fn is_navigation(headers: &HeaderMap) -> bool {
-    let value = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    let dest = value("sec-fetch-dest").is_none_or(|dest| dest == "document");
-    let mode = value("sec-fetch-mode").is_none_or(|mode| mode == "navigate");
-    let eager = headers.contains_key("sec-purpose") || headers.contains_key("purpose");
-    dest && mode && !eager
+    let is = |name: &str, want: &str| {
+        headers
+            .get(name)
+            .is_some_and(|value| value.as_bytes() == want.as_bytes())
+    };
+    let hidden = ["sec-purpose", "purpose", "upgrade"]
+        .iter()
+        .any(|name| headers.contains_key(*name));
+    is("sec-fetch-dest", "document") && is("sec-fetch-mode", "navigate") && !hidden
 }
 
 /// サインインへ回す URL。`href`（今の path と query）が戻してよい先なら、`?back=` に 1 つの値として載せる。
@@ -168,7 +180,10 @@ pub(crate) async fn callback(
             };
             plain(
                 status,
-                format!("Could not sign in / サインインできませんでした: {error}\n"),
+                format!(
+                    "Could not sign in / サインインできませんでした: {error}\n\
+                     Start again / やり直す: /login\n"
+                ),
             )
         }
     }
@@ -224,32 +239,22 @@ mod tests {
             .collect()
     }
 
+    const NAVIGATE: [(&str, &str); 2] = [
+        ("sec-fetch-dest", "document"),
+        ("sec-fetch-mode", "navigate"),
+    ];
+
     #[test]
     fn ページを開く要求は通す() {
-        for pairs in [
-            // 見出しを付けない道具・古いブラウザ。
-            &[][..],
-            // address bar に打った・bookmark。
-            &[
-                ("sec-fetch-dest", "document"),
-                ("sec-fetch-mode", "navigate"),
-                ("sec-fetch-site", "none"),
-            ],
-            // IdP から戻る行き先の移し（別の port は、同じ site）。
-            &[
-                ("sec-fetch-dest", "document"),
-                ("sec-fetch-mode", "navigate"),
-                ("sec-fetch-site", "same-site"),
-            ],
-            // よその site の link を押した。
-            &[
-                ("sec-fetch-dest", "document"),
-                ("sec-fetch-mode", "navigate"),
-                ("sec-fetch-site", "cross-site"),
-            ],
-        ] {
-            assert!(is_navigation(&headers(pairs)), "{pairs:?}");
+        for site in ["none", "same-site", "same-origin", "cross-site"] {
+            // address bar・bookmark／IdP から戻る行き先の移し（別の port は、同じ site）／この画面の中の link／よその site の link。
+            let mut pairs = NAVIGATE.to_vec();
+            pairs.push(("sec-fetch-site", site));
+            assert!(is_navigation(&headers(&pairs)), "{site}");
         }
+        let mut pairs = NAVIGATE.to_vec();
+        pairs.push(("sec-fetch-user", "?1"));
+        assert!(is_navigation(&headers(&pairs)));
     }
 
     #[test]
@@ -262,19 +267,46 @@ mod tests {
             &[("sec-fetch-dest", "iframe"), ("sec-fetch-mode", "navigate")],
             &[("sec-fetch-dest", "embed"), ("sec-fetch-mode", "navigate")],
             &[("sec-fetch-dest", "document"), ("sec-fetch-mode", "cors")],
-            &[("sec-fetch-dest", "Document")],
-            &[("sec-fetch-dest", "")],
             &[
-                ("sec-fetch-dest", "document"),
+                ("sec-fetch-dest", "Document"),
                 ("sec-fetch-mode", "navigate"),
-                ("sec-purpose", "prefetch"),
             ],
+            &[("sec-fetch-dest", ""), ("sec-fetch-mode", "navigate")],
+            // Firefox・Safari の WebSocket。
             &[
-                ("sec-fetch-dest", "document"),
-                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-dest", "empty"),
+                ("sec-fetch-mode", "websocket"),
+                ("upgrade", "websocket"),
+            ],
+            // 先読み・先に描く要求。
+            &[NAVIGATE[0], NAVIGATE[1], ("sec-purpose", "prefetch")],
+            &[
+                NAVIGATE[0],
+                NAVIGATE[1],
                 ("sec-purpose", "prefetch;prerender"),
             ],
-            &[("purpose", "prefetch")],
+            &[NAVIGATE[0], NAVIGATE[1], ("purpose", "prefetch")],
+            &[NAVIGATE[0], NAVIGATE[1], ("upgrade", "websocket")],
+        ] {
+            assert!(!is_navigation(&headers(pairs)), "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn ブラウザの見出しが無い要求は断る() {
+        for pairs in [
+            // 見出しを付けない道具・古いブラウザ。
+            &[][..],
+            // Chrome の WebSocket（`Sec-Fetch-*` が付かない）。
+            &[
+                ("upgrade", "websocket"),
+                ("origin", "http://evil.example"),
+                ("sec-websocket-version", "13"),
+            ],
+            &[("origin", "http://evil.example")],
+            // 片方だけ。
+            &[("sec-fetch-dest", "document")],
+            &[("sec-fetch-mode", "navigate")],
         ] {
             assert!(!is_navigation(&headers(pairs)), "{pairs:?}");
         }
