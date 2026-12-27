@@ -118,8 +118,19 @@ pub fn is_pack_route(target: &str) -> bool {
 }
 
 /// byte の答えを返す道か（絵と、包んだ WACZ）。この道の答えは、上流の見出しを多めに通す（[`super::PASS_BYTES`]）。
+///
+/// capture-ledger の読む道で、byte を返すのは、この 2 つだけ。取れなかった時の絵（`…/trace/failure-screenshot`）は、
+/// JSON の中に入って返るので、字の道。
 pub fn is_bytes_route(target: &str) -> bool {
     is_screenshot_route(target) || is_pack_route(target)
+}
+
+/// path は byte の道の形なのに、query が、その道の決めた形でない行き先か（絵の道に query・包んだ WACZ の道に `rev` の
+/// ほかの query）。字の道として流すと、上流が付けた守りの印（`sandbox`）と、落とす file の名・長さが落ちるので、
+/// 中継は、この形を断る。
+pub fn is_bytes_path_with_other_query(target: &str) -> bool {
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    is_bytes_route(path) && !is_bytes_route(target)
 }
 
 /// 読む道として、capture-ledger へ渡してよい行き先か。
@@ -257,6 +268,30 @@ mod tests {
             format!("/api/crawls/{UUID}/replay-bundle"),
         ] {
             assert!(!is_bytes_route(&target), "{target}");
+        }
+    }
+
+    #[test]
+    fn byte_の道に_決めた形でない_query_が付いた行き先を見分ける() {
+        for target in [
+            format!("/api/archives/{UUID}/screenshots/after-load?v=1"),
+            format!("/api/archives/{UUID}/screenshots/after-capture-scripts?"),
+            format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
+            format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=0"),
+            format!("/api/crawls/{UUID}/replay-bundle/wacz?x=1"),
+        ] {
+            assert!(is_bytes_path_with_other_query(&target), "{target}");
+            // 字の道としては、通る形（だから、中継が、先に断る）。
+            assert!(is_read_target(&target) || target.ends_with('?'), "{target}");
+        }
+        for target in [
+            format!("/api/archives/{UUID}/screenshots/after-load"),
+            format!("/api/crawls/{UUID}/replay-bundle/wacz"),
+            format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=3"),
+            format!("/api/crawls/{UUID}/pages/1/trace/failure-screenshot?x=1"),
+            "/api/crawls?limit=1".to_owned(),
+        ] {
+            assert!(!is_bytes_path_with_other_query(&target), "{target}");
         }
     }
 

@@ -252,7 +252,8 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
         tracing::info!(reason = phrase, path = %parts.uri.path(), "refused");
         return told(status, &serde_json::json!({ "error": phrase }));
     }
-    if !write && !routes::is_read_target(target) {
+    if !write && (!routes::is_read_target(target) || routes::is_bytes_path_with_other_query(target))
+    {
         return told(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "bad path" }),
