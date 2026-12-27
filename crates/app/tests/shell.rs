@@ -1827,10 +1827,10 @@ fn 読み直しで_出している行が多ければ_続きも読んでから入
     // 読み直し: 頭の 100 行では足りないので、続きも訊く。読み終えるまで、前の 150 行を出したまま。
     app.tick(100.0);
     app.take_effects();
-    tell_rows(&mut app, 0, Ok(rows_json(0, 100, Some("100"))));
+    tell_rows(app, 0, Ok(rows_json(0, 100, Some("100"))));
     assert_eq!(plain(app.take_effects()), [rows_after(0, "100")]);
     assert_eq!(app.status()["rows"], "150");
-    tell_rows(&mut app, 0, Ok(rows_json(100, 160, Some("160"))));
+    tell_rows(app, 0, Ok(rows_json(100, 160, Some("160"))));
     assert_eq!(plain(app.take_effects()), []);
     assert_eq!(app.status()["rows"], "160");
 }
