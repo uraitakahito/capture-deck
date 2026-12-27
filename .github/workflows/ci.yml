@@ -31,7 +31,8 @@ jobs:
       # 塞ぐ呼び出し（clippy.toml の disallowed-methods）と、鍵を握ったままの await も、ここで落ちる。
       - run: cargo clippy --locked --all-targets -- -D warnings
       # 比べの試験（crates/server/tests/compare.rs）の相手: capture-workbench の server。版を commit で決めて取る
-      # （上げる時は、下の ref と注の版を一緒に）。依存の無い Node の server なので、install は要らない。
+      # （上げる時は、下の ref と注の版を一緒に。capture-workbench の振る舞いが変わっていれば、試験の「わざと違える所」の、
+      # capture-workbench の側の確かめも合わせる）。依存の無い Node の server なので、install は要らない。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: uraitakahito/capture-workbench

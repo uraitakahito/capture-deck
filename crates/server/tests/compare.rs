@@ -1,15 +1,19 @@
 //! 比べの試験: 同じ要求を、capture-workbench の server（Node）と、この server の両方へ送り、答えと、上流へ運んだ物を比べる。
 //!
 //! この server のサインインと中継は、capture-workbench の決まりを写した物。写し損ねと、後からのずれを、実物どうしを
-//! 並べて見つける。**違ってよいのは、わざと違える所だけ**（下の `わざと違える所` の試験に、1 つずつ書く）。
+//! 並べて見つける。**この試験の束が送る要求の中で、違ってよいのは、わざと違える所だけ**（下の `わざと違える所` の試験に、
+//! 1 つずつ書く）。束が送らない形の違い（`/healthz` の形・新しいサインインで前のセッションを消す事・サインインして
+//! いない時の `/`・本文の道の型の守り、など）は、ここでは見えない。わざと違える所の全部は、`src/auth/mod.rs`・
+//! `src/relay/mod.rs`・`src/wacz.rs` の頭の注に在る。
 //!
-//! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る）。無ければ、この試験は
-//! 何もしない。CI は、版を決めて取った checkout を渡し、`DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる。
+//! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
+//! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、`DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる。
 //!
 //! 両方の server に、同じ形の偽物（IdP・capture-ledger・検証の daemon）を 1 組ずつ付ける。
 mod common;
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,11 +62,36 @@ struct Side {
     _process: Option<Killed>,
 }
 
+/// 運びの見出し（つなぎ方で決まる物。中継の決まりではない）。見出しの名の集まりを比べる時に、除く。
+const TRANSPORT: [&str; 7] = [
+    "host",
+    "connection",
+    "keep-alive",
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "vary",
+];
+/// 答えの見出しのうち、この server の守りの層が、いつも付ける物（capture-workbench は、上流が付けた時だけ通すか、
+/// 付けない）。わざと違える所なので、名の集まりの比べから除く。
+const ALWAYS_STAMPED: [&str; 3] = ["x-content-type-options", "referrer-policy", "cache-control"];
+/// 上流への要求に、HTTP の client の lib（Node の fetch）が自分で付ける見出し。中継が運んだ物ではないので、除く。
+const ADDED_BY_CLIENT: [&str; 5] = [
+    "user-agent",
+    "accept",
+    "accept-encoding",
+    "accept-language",
+    "sec-fetch-mode",
+];
+
 /// 受けた答えのうち、比べる所。
 #[derive(Debug, PartialEq, Eq)]
 struct Got {
     status: StatusCode,
     content_type: Option<String>,
+    /// 見出しの名の集まり（[`TRANSPORT`] と [`ALWAYS_STAMPED`] を除く）。片方だけが、上流の `Set-Cookie`・`Location`
+    /// などを通すようになったら、ここで違いになる。
+    headers: BTreeSet<String>,
     body: Vec<u8>,
 }
 
@@ -120,6 +149,14 @@ impl Side {
         let got = Got {
             status: answer.status,
             content_type: header("content-type"),
+            headers: answer
+                .headers
+                .keys()
+                .map(|name| name.as_str().to_owned())
+                .filter(|name| {
+                    !TRANSPORT.contains(&name.as_str()) && !ALWAYS_STAMPED.contains(&name.as_str())
+                })
+                .collect(),
             body: answer.body.to_vec(),
         };
         (got, answer.headers)
@@ -172,6 +209,14 @@ fn carried(asked: &Asked) -> serde_json::Value {
     let language = asked
         .header("accept-language")
         .filter(|value| *value != "*");
+    // 運んだ見出しの名の集まり（運びの見出しと、client の lib が自分で付ける物を除く）。片方だけが、ブラウザの見出し
+    // （cookie・origin など）を上流へ運ぶようになったら、ここで違いになる。
+    let names: BTreeSet<&str> = asked
+        .headers
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !TRANSPORT.contains(name) && !ADDED_BY_CLIENT.contains(name))
+        .collect();
     serde_json::json!({
         "method": asked.method,
         "target": asked.target,
@@ -180,6 +225,7 @@ fn carried(asked: &Asked) -> serde_json::Value {
         "idempotency-key": asked.header("idempotency-key"),
         "accept-language": language,
         "cookie": asked.header("cookie"),
+        "names": names,
         "body": asked.body,
     })
 }
@@ -245,61 +291,104 @@ async fn deck() -> Side {
 }
 
 /// capture-workbench の server（`dir` の checkout）を、Node で起こす。
-async fn workbench(dir: &std::path::Path) -> Side {
+///
+/// 空いた port を取ってから node に渡すまでの間に、並んで走る別の試験が、同じ port を取りうる。取られたら、node は
+/// 終わるので、port を取り直して起こし直す。待ち受けたのが、自分の起こした server かは、`/healthz` の印で見る
+/// （[`started`]）。
+async fn workbench(dir: &Path) -> Side {
     let (idp, ledger, validator) = fakes().await;
-    let port = free_port().await;
-    let base = format!("http://127.0.0.1:{port}");
-    let process = Command::new("node")
-        .arg(dir.join("src/server.mjs"))
-        .env("WORKBENCH_PORT", port.to_string())
-        .env("WORKBENCH_LEDGER_URL", &ledger.origin)
-        .env("WORKBENCH_VALIDATOR_URL", &validator.origin)
-        .env("WORKBENCH_OIDC_ISSUER", &idp.issuer)
-        .env("WORKBENCH_OIDC_CLIENT_ID", CLIENT)
-        // セッションは、メモリだけ（file に置かせない）。
-        .env_remove("WORKBENCH_SESSION_FILE")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("node で capture-workbench を起こせる");
-    let side = Side {
-        name: "capture-workbench",
-        base,
-        cookie: String::new(),
-        idp,
-        ledger,
-        validator,
-        http: Http::new(Duration::from_secs(10)),
-        _process: Some(Killed(process)),
-    };
-    // 待ち受けるまで待つ。
+    let http = Http::new(Duration::from_secs(10));
+    for _ in 0..5 {
+        let port = free_port().await;
+        let base = format!("http://127.0.0.1:{port}");
+        let mut process = Killed(
+            Command::new("node")
+                .arg(dir.join("src/server.mjs"))
+                .env("WORKBENCH_PORT", port.to_string())
+                .env("WORKBENCH_LEDGER_URL", &ledger.origin)
+                .env("WORKBENCH_VALIDATOR_URL", &validator.origin)
+                .env("WORKBENCH_OIDC_ISSUER", &idp.issuer)
+                .env("WORKBENCH_OIDC_CLIENT_ID", CLIENT)
+                // 印: `/healthz` が `windmillOrigin` として返す値に、この試験だけの値（偽の capture-ledger の origin）を渡す。
+                .env("WORKBENCH_WINDMILL_URL", &ledger.origin)
+                // セッションは、メモリだけ（file に置かせない）。
+                .env_remove("WORKBENCH_SESSION_FILE")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("node で capture-workbench を起こせる"),
+        );
+        if started(&http, &base, &ledger.origin, &mut process).await {
+            return Side {
+                name: "capture-workbench",
+                base,
+                cookie: String::new(),
+                idp,
+                ledger,
+                validator,
+                http,
+                _process: Some(process),
+            };
+        }
+    }
+    panic!("capture-workbench を、5 度起こしても待ち受けない");
+}
+
+/// 起こした server が待ち受けるまで待つ。`/healthz` の `windmillOrigin` が `mark`（この試験だけの値）と同じなら、自分の
+/// 起こした server が答えている。process が終わった（port を取られた、など）・15 秒の内に答えない時は `false`。
+/// 同じ port で別の server（並んで走る別の試験の物）が答えていても、印が違うので、取り違えない。
+async fn started(http: &Http, base: &str, mark: &str, process: &mut Killed) -> bool {
     for _ in 0..150 {
+        if !matches!(process.0.try_wait(), Ok(None)) {
+            return false;
+        }
         let request = Request::builder()
-            .uri(format!("{}/healthz", side.base))
+            .uri(format!("{base}/healthz"))
             .body(Full::new(Bytes::new()))
             .expect("要求を組める");
-        if side.http.send(request, 64 * 1024).await.is_ok() {
-            return side;
+        if let Ok(answer) = http.send(request, 64 * 1024).await {
+            let body: serde_json::Value =
+                serde_json::from_slice(&answer.body).unwrap_or(serde_json::Value::Null);
+            if body["windmillOrigin"] == mark {
+                return true;
+            }
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("capture-workbench が、15 秒の内に待ち受けない");
+    false
 }
 
 /// capture-workbench の checkout の場所。渡されていなければ `None`（CI では、渡されていなければ落とす）。
+///
+/// 相対の path は、この repo の根から解く: cargo は、結合の試験を package の folder（`crates/server`）で起こすので、
+/// そのままだと、そこから解かれて、別の所を指す。server の file が無ければ、その path を言って落とす。
 fn workbench_dir() -> Option<PathBuf> {
-    match std::env::var("DECK_COMPARE_WORKBENCH") {
-        Ok(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+    let given = match std::env::var("DECK_COMPARE_WORKBENCH") {
+        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => {
             assert!(
                 std::env::var("DECK_EXPECT_COMPARE").is_err(),
                 "DECK_EXPECT_COMPARE が在るのに、DECK_COMPARE_WORKBENCH（capture-workbench の checkout）が無い"
             );
             eprintln!("比べの試験は流さない: DECK_COMPARE_WORKBENCH が無い");
-            None
+            return None;
         }
-    }
+    };
+    let dir = if given.is_absolute() {
+        given
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(given)
+    };
+    let entry = dir.join("src/server.mjs");
+    assert!(
+        entry.is_file(),
+        "DECK_COMPARE_WORKBENCH に、capture-workbench の server が無い: {}",
+        entry.display()
+    );
+    Some(dir)
 }
 
 /// 両方の server を起こし、サインインする。
@@ -360,9 +449,13 @@ async fn 読む道は_同じ答えを返し_上流へ同じ物を運ぶ() {
     };
     let got = same(&sides, Method::GET, "/api/crawls?state=running", signed_in).await;
     assert_eq!(got.status, StatusCode::OK);
+    // 答えの見出しは、型だけ（上流の Set-Cookie も、知らない見出しも、どちらも通さない）。
+    assert_eq!(got.headers, BTreeSet::from(["content-type".to_owned()]));
     let carried = same_carried(&sides, "GET /api/crawls");
     assert_eq!(carried["authorization"], "Bearer access-1");
     assert_eq!(carried["cookie"], serde_json::Value::Null);
+    // 上流へ運ぶ見出しは、token だけ（ブラウザの見出しを、どちらも運ばない）。
+    assert_eq!(carried["names"], serde_json::json!(["authorization"]));
 
     // 頼みの言語は、ちょうど ja か en の時だけ運ぶ。
     for (sent, forwarded) in [
@@ -413,6 +506,11 @@ async fn 書く道は_同じ門を通し_上流へ同じ物を運ぶ() {
     let carried = same_carried(&sides, "POST /api/crawls");
     assert_eq!(carried["idempotency-key"], "key-1");
     assert_eq!(carried["body"], PAGE.body);
+    // 運ぶ見出しは、token・本文の型・鍵（と、別に比べている言語）だけ。`Origin` も cookie も運ばない。
+    assert_eq!(
+        carried["names"],
+        serde_json::json!(["authorization", "content-type", "idempotency-key"])
+    );
 
     // ほかの書く道: 鍵は運ばない。
     for target in [
@@ -773,7 +871,8 @@ async fn wacz_の道は_同じ順で_同じ物を渡す() {
     );
 }
 
-/// わざと違える所。capture-workbench の今の動きと、この server の動きを、並べて書く（どちらかが変わると、ここで落ちる）。
+/// わざと違える所のうち、この試験の束で届く物。capture-workbench の今の動きと、この server の動きを、並べて書く
+/// （どちらかが変わると、ここで落ちる）。束で届かない物は、file の頭の注のとおり。
 #[tokio::test]
 async fn わざと違える所() {
     let Some(sides) = both().await else { return };
@@ -862,4 +961,60 @@ async fn わざと違える所() {
     let (_, deck_headers) = deck.raw(Method::GET, "/api/crawls", signed_in).await;
     assert!(workbench_headers.get("cache-control").is_none());
     assert_eq!(deck_headers["cache-control"], "no-store");
+
+    // 7. byte の道（絵）に、決めた形でない query: workbench は字の道として流し（上流の `sandbox` の印が落ちる）、
+    //    この server は断る。
+    let odd_shot = format!("/api/archives/{ID}/screenshots/after-load?v=1");
+    assert_eq!(workbench.get(&odd_shot).await.status, StatusCode::OK);
+    assert_eq!(deck.get(&odd_shot).await.status, StatusCode::BAD_REQUEST);
+
+    // 8. WACZ の道の数: workbench は、負の数も 0 も、検証の daemon へ渡す。この server は、署名をもらう前に断る。
+    for target in [
+        format!("/wacz/{ID}/line?path=a&n=-1"),
+        format!("/wacz/{ID}/lines?path=a&from=0&count=0"),
+    ] {
+        assert_eq!(
+            workbench.get(&target).await.status,
+            StatusCode::OK,
+            "{target}"
+        );
+        assert_eq!(
+            deck.get(&target).await.status,
+            StatusCode::BAD_REQUEST,
+            "{target}"
+        );
+    }
+
+    // 9. 取り直しで、IdP の側が誤った時（5xx）: workbench はセッションを消す（次も 401）。この server は 502 で答え、
+    //    セッションを残す（IdP が戻れば、続けられる）。セッションを壊すので、最後に見る。
+    for side in [workbench, deck] {
+        side.ledger.reply(Reply::json(
+            StatusCode::OK,
+            &serde_json::json!({ "ok": true }),
+        ));
+        side.ledger.reject("access-1");
+        side.idp.answer(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &serde_json::json!({ "error": "server_error" }),
+        );
+    }
+    assert_eq!(
+        workbench.get("/api/crawls").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        deck.get("/api/crawls").await.status,
+        StatusCode::BAD_GATEWAY
+    );
+    for side in [workbench, deck] {
+        side.idp.answer(
+            StatusCode::OK,
+            &serde_json::json!({ "access_token": "access-2" }),
+        );
+    }
+    assert_eq!(
+        workbench.get("/api/crawls").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(deck.get("/api/crawls").await.status, StatusCode::OK);
 }

@@ -35,7 +35,7 @@ cargo test --locked
 ci/check-hygiene.sh                     # 入れてはいけない字（home の path・mail・鍵）と、秘密の走査
 ```
 
-比べの試験（`crates/server/tests/compare.rs`）は、capture-workbench の server と、この server に同じ要求を送って、答えを比べる。capture-workbench の checkout の場所を渡した時だけ流れる（`node` が要る）。
+比べの試験（`crates/server/tests/compare.rs`）は、capture-workbench の server と、この server に同じ要求を送って、答えを比べる。capture-workbench の checkout の場所を渡した時だけ流れる（`node` が要る。相対の path は、この repo の根から解く）。
 
 ```sh
 DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck --test compare
