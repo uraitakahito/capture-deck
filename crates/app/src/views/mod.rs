@@ -3,7 +3,10 @@ pub mod deck;
 pub mod space;
 pub mod table;
 
+use std::collections::VecDeque;
+
 use capture_deck_core::crawl::{Crawl, CrawlState, Page, PageState};
+use capture_deck_core::events::Event;
 use capture_deck_core::ring::{self, Spot};
 use egui::Color32;
 
@@ -24,6 +27,41 @@ pub struct Data {
     pub live: bool,
     /// `pages` が、どのクロールの物か（クロールの id の全体）。まだ読んでいなければ、無い。
     pub pages_of: Option<String>,
+    /// 人が選んだクロール（id の全体）。選んでいなければ無い。
+    chosen: Option<String>,
+}
+
+/// 出来事の流れに溜める数の上限（古い物から捨てる）。
+pub const FEED_MAX: usize = 200;
+
+/// 出来事の流れ（古い順）。出来事と、起きたと分かった時刻（画面が起きてからの秒）。
+#[derive(Default)]
+pub struct Feed(VecDeque<(f64, Event)>);
+
+impl Feed {
+    /// 出来事を足す。[`FEED_MAX`] を越えたら、古い物から捨てる。
+    pub fn push(&mut self, at: f64, events: impl IntoIterator<Item = Event>) {
+        for event in events {
+            if self.0.len() == FEED_MAX {
+                self.0.pop_front();
+            }
+            self.0.push_back((at, event));
+        }
+    }
+
+    /// 溜まっている数。
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// 新しい順に見る。
+    pub fn newest_first(&self) -> impl Iterator<Item = &(f64, Event)> {
+        self.0.iter().rev()
+    }
 }
 
 impl Data {
@@ -36,12 +74,35 @@ impl Data {
             parents: ring::parents(&pages),
             pages,
             live: false,
+            chosen: None,
         }
     }
 
-    /// 見ているクロール（卓と空間が、ページを描くクロール）。今は、一覧の頭（いちばん新しい物）。
+    /// 見ているクロールの、一覧の中の番号。人が選んだクロール（一覧に在る間）。選んでいなければ、一覧の頭
+    /// （いちばん新しい物。新しいクロールが始まれば、そちらへ移る）。
+    pub fn watched_index(&self) -> Option<usize> {
+        let chosen = self
+            .chosen
+            .as_deref()
+            .and_then(|chosen| self.crawls.iter().position(|crawl| crawl.key == chosen));
+        chosen.or(if self.crawls.is_empty() {
+            None
+        } else {
+            Some(0)
+        })
+    }
+
+    /// 見ているクロール（表の右の枠・卓の計器と輪・空間が描くクロール）。
     pub fn watched(&self) -> Option<&Crawl> {
-        self.crawls.first()
+        self.crawls.get(self.watched_index()?)
+    }
+
+    /// 一覧の `index` 番目のクロールを選ぶ（見るクロールを替える）。
+    pub fn choose(&mut self, index: usize) {
+        if let Some(crawl) = self.crawls.get(index) {
+            self.chosen = Some(crawl.key.clone());
+            self.sync_pages();
+        }
     }
 
     /// クロールの一覧を、capture-ledger の本物に替える。見ているクロールが替わったら、前のクロールのページを捨てる
@@ -49,7 +110,21 @@ impl Data {
     pub fn set_crawls(&mut self, crawls: Vec<Crawl>) {
         self.live = true;
         self.crawls = crawls;
-        if self.watched().map(|crawl| crawl.key.as_str()) != self.pages_of.as_deref() {
+        self.sync_pages();
+    }
+
+    /// 見ているクロールが、`pages` のクロールと違えば、前のクロールのページを捨てる（本物のページは、画面が訊き直す。
+    /// 作り物のデータでは、一覧の頭に戻った時に、作り物のページを戻す）。
+    fn sync_pages(&mut self) {
+        let watched = self.watched_index();
+        let key = watched.map(|index| self.crawls[index].key.clone());
+        if key == self.pages_of {
+            return;
+        }
+        if !self.live && watched == Some(0) {
+            self.pages_of = key;
+            self.replace_pages(capture_deck_core::sample::pages());
+        } else {
             self.pages_of = None;
             self.replace_pages(Vec::new());
         }
@@ -74,7 +149,7 @@ impl Data {
     }
 
     /// 見ているクロールのページを、読めているか。
-    fn pages_loaded(&self) -> bool {
+    pub fn pages_loaded(&self) -> bool {
         self.pages_of.is_some()
             && self.watched().map(|crawl| crawl.key.as_str()) == self.pages_of.as_deref()
     }
@@ -158,8 +233,9 @@ mod tests {
         );
         let palette = theme::of(capture_deck_core::view::View::Deck);
         let mut command = String::new();
+        let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &mut command);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut command);
         });
         egui::__run_test_ui(|ui| {
             space::show(ui, Lang::Ja, palette, &data);
@@ -171,15 +247,15 @@ mod tests {
         let data = Data::new(capture_deck_core::sample::crawls(), Vec::new());
         let palette = theme::of(capture_deck_core::view::View::Space);
         let mut command = String::new();
-        let mut selected = 0;
+        let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &mut command);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut command);
         });
         egui::__run_test_ui(|ui| {
             space::show(ui, Lang::Ja, palette, &data);
         });
         egui::__run_test_ui(|ui| {
-            table::show(ui, Lang::Ja, palette, &data, &mut selected);
+            table::show(ui, Lang::Ja, palette, &data);
         });
     }
 }

@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use capture_deck_core::crawl::CrawlState;
+use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::view::View;
@@ -16,7 +17,7 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
-use crate::views::{self, Data};
+use crate::views::{self, Data, Feed};
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -152,8 +153,8 @@ pub struct App {
     /// サインインへ移る頼みを、もう積んだか。1 度のページの読み込みで、移るのは 1 度まで（何かの食い違いで、
     /// サインインと画面を回り続けない）。
     sent_to_sign_in: bool,
-    /// 表で選んだクロールの番号。
-    selected: usize,
+    /// 出来事の流れ（読み直しの前と後を比べて、溜める）。
+    feed: Feed,
     /// 卓のコマンドの行に打った字。
     command: String,
     /// 今の時刻（秒。[`App::tick`] が受けた、いちばん新しい値）。
@@ -179,7 +180,7 @@ impl App {
             session: Session::Checking,
             troubles: Troubles::default(),
             sent_to_sign_in: false,
-            selected: 0,
+            feed: Feed::default(),
             command: String::new(),
             now: 0.0,
             crawls_asked: None,
@@ -197,8 +198,10 @@ impl App {
     ///
     /// - `/healthz`: サインインの設定が無ければ、作り物のデータのまま。サインインしていれば、名を出し、クロールの一覧を
     ///   訊く。設定は在るのにサインインしていなければ（セッションが切れた）、サインインへ移る。
-    /// - クロールの一覧: 読めたら、描くデータを本物に替える（表で選んでいたクロールは、id で追う）。
-    /// - リンクの構成: 見ているクロールの物なら、ページを替える。もう見ていないクロールの答えは、捨てる。
+    /// - クロールの一覧: 読めたら、描くデータを本物に替える（選んでいたクロールは、id で追う）。前に読んだ本物の一覧と
+    ///   比べて、変わった事を、出来事の流れに足す。
+    /// - リンクの構成: 見ているクロールの物なら、ページを替える。もう見ていないクロールの答えは、捨てる。同じクロールの
+    ///   ページを前に読んでいれば、比べて、変わった事を、出来事の流れに足す。
     /// - 断りの答え: **本文が、サインインへ移れと言っている時だけ**（`login` の欄。server が、セッションが無い・取り直せない
     ///   時に付ける）、サインインへ移る。ほかの断り（capture-ledger 自身の 401 も）は、訳を上の帯に出して、前のデータを残す。
     pub fn tell(&mut self, answer: Answer) {
@@ -221,12 +224,17 @@ impl App {
                 self.crawls_waiting = false;
                 match result.map(|body| ledger::crawls(&body)) {
                     Ok(Ok(crawls)) => {
-                        let chosen = self.data.crawls.get(self.selected).map(|crawl| &crawl.key);
-                        let selected = chosen
-                            .and_then(|key| crawls.iter().position(|crawl| crawl.key == *key))
-                            .unwrap_or(0);
+                        // 初めて本物を読んだ時は、比べる前の形が無い（作り物と比べない）。
+                        if self.data.live {
+                            let watched = self
+                                .data
+                                .watched()
+                                .filter(|_| self.data.pages_loaded())
+                                .map(|crawl| crawl.key.as_str());
+                            let events = events::crawls(&self.data.crawls, &crawls, watched);
+                            self.feed.push(self.now, events);
+                        }
                         self.data.set_crawls(crawls);
-                        self.selected = selected;
                         self.troubles.crawls = None;
                     }
                     Ok(Err(error)) => {
@@ -252,6 +260,11 @@ impl App {
                 }
                 match read {
                     Ok(Ok(pages)) => {
+                        // 同じクロールのページを、前に読んでいる時だけ比べる（初めて読んだ時は、みな「前から在った」）。
+                        if self.data.pages_of.as_deref() == Some(crawl.as_str()) {
+                            let events = events::pages(&self.data.pages, &pages);
+                            self.feed.push(self.now, events);
+                        }
                         self.data.set_pages(&crawl, pages);
                         self.troubles.links = None;
                     }
@@ -409,6 +422,14 @@ impl App {
             ),
             ("crawls", self.data.crawls.len().to_string()),
             ("pages", self.data.pages.len().to_string()),
+            (
+                "watched",
+                self.data
+                    .watched()
+                    .map(|crawl| crawl.id.clone())
+                    .unwrap_or_default(),
+            ),
+            ("events", self.feed.len().to_string()),
         ])
     }
 
@@ -469,13 +490,22 @@ impl App {
                 });
             });
         });
+        // 表の行・卓の列で押して選んだクロールの番号。
+        let mut pressed = None;
         CentralPanel::default().show(ui, |ui| match self.screen {
             Some(Screen::Crawls) => match self.view {
                 View::Table => {
-                    views::table::show(ui, self.lang, palette, &self.data, &mut self.selected);
+                    pressed = views::table::show(ui, self.lang, palette, &self.data);
                 }
                 View::Deck => {
-                    views::deck::show(ui, self.lang, palette, &self.data, &mut self.command);
+                    pressed = views::deck::show(
+                        ui,
+                        self.lang,
+                        palette,
+                        &self.data,
+                        &self.feed,
+                        &mut self.command,
+                    );
                 }
                 View::Space => views::space::show(ui, self.lang, palette, &self.data),
             },
@@ -483,6 +513,11 @@ impl App {
                 ui.label(text::lost(self.lang));
             }
         });
+        if let Some(index) = pressed {
+            // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。
+            self.data.choose(index);
+            ui.ctx().request_repaint();
+        }
         if chosen != self.view {
             self.view = chosen;
             self.effects

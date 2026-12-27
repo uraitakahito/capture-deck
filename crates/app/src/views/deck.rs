@@ -1,15 +1,16 @@
-//! 卓: 左にクロールの列、中央に深さの輪、右に計器、下にコマンドの行。
+//! 卓: 左にクロールの列、中央に深さの輪、右に計器と出来事の流れ、下にコマンドの行。
 //!
 //! 中央の輪は、egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use std::f32::consts::TAU;
 
-use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
+use capture_deck_core::crawl::{Crawl, CrawlState, PageState, Tally};
+use capture_deck_core::events::Event;
 use egui::{
     Align2, Color32, FontId, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
     pos2, vec2,
 };
 
-use super::{Data, page_color, state_color};
+use super::{Data, Feed, page_color, state_color};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -17,24 +18,42 @@ use crate::theme::Palette;
 /// 回る光の帯が 1 周する秒。
 const SWEEP_SECONDS: f64 = 12.0;
 
-/// 卓を描く。`command` は、コマンドの行に打った字（まだ、どこにも送らない）。
-pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, command: &mut String) {
+/// 出来事の流れに、1 度に描く数の上限（新しい方から）。
+const FEED_ROWS: usize = 60;
+
+/// 卓を描く。`command` は、コマンドの行に打った字（まだ、どこにも送らない）。`feed` は、出来事の流れ。
+///
+/// 答えは、クロールの列で押して選んだクロールの番号（押していなければ無い）。
+pub fn show(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    data: &Data,
+    feed: &Feed,
+    command: &mut String,
+) -> Option<usize> {
+    let watched = data.watched_index();
+    let mut pressed = None;
     Panel::left("deck-queue")
         .default_size(210.0)
         .show(ui, |ui| {
             ui.label(RichText::new("QUEUE").color(palette.accent).small());
             ScrollArea::vertical().show(ui, |ui| {
-                for crawl in &data.crawls {
-                    queue_tile(ui, lang, palette, crawl);
+                for (index, crawl) in data.crawls.iter().enumerate() {
+                    if queue_tile(ui, lang, palette, crawl, Some(index) == watched) {
+                        pressed = Some(index);
+                    }
                 }
             });
         });
     Panel::right("deck-gauges")
-        .default_size(210.0)
+        .default_size(230.0)
         .show(ui, |ui| {
             if let Some(crawl) = data.watched() {
-                gauges(ui, lang, palette, crawl);
+                gauges(ui, lang, palette, data, crawl);
+                ui.separator();
             }
+            feed_rows(ui, lang, palette, feed);
         });
     Panel::bottom("deck-command").show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -71,12 +90,16 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, command: &m
         });
     }
     ring(ui, palette, data);
+    pressed
 }
 
-/// クロールの列の 1 つ。
-fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
+/// クロールの列の 1 つ。`watched` なら、見ているクロールとして灯す。押されたら `true`。
+fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, watched: bool) -> bool {
     let host = crawl.origin.split('/').next().unwrap_or(&crawl.origin);
-    ui.label(RichText::new(host).color(palette.fg));
+    let color = if watched { palette.accent } else { palette.fg };
+    let pressed = ui
+        .selectable_label(watched, RichText::new(host).color(color))
+        .clicked();
     let pages = match crawl.state {
         CrawlState::Running => format!("{}/{}", crawl.captured + crawl.failed, crawl.total()),
         _ => crawl.captured.to_string(),
@@ -90,11 +113,17 @@ fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
         .small(),
     );
     ui.separator();
+    pressed
 }
 
-/// 計器: 走っているクロールの数。
-fn gauges(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
-    ui.label(RichText::new("GAUGES").color(palette.accent).small());
+/// 計器: 見ているクロールの数。取れた・取れず・待ち・リンクは、クロールの一覧の数（capture-ledger が数えた物）。
+/// 「取らない」は、ページを読めている時だけ、ページから数える（一覧には、その数が無い）。
+fn gauges(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, crawl: &Crawl) {
+    ui.label(
+        RichText::new(format!("GAUGES / {}", crawl.id))
+            .color(palette.accent)
+            .small(),
+    );
     let big = |value: u32, color: Color32| RichText::new(value.to_string()).color(color).size(34.0);
     for (name, value, color) in [
         (
@@ -109,6 +138,55 @@ fn gauges(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
         ui.label(RichText::new(name).color(palette.mute).small());
         ui.label(big(value, color));
     }
+    if data.pages_loaded() {
+        let skipped = Tally::of(&data.pages).skipped;
+        if skipped > 0 {
+            ui.label(
+                RichText::new(t(lang, "取らない", "Skipped"))
+                    .color(palette.mute)
+                    .small(),
+            );
+            ui.label(big(skipped, palette.mute));
+        }
+    }
+}
+
+/// 出来事の流れ。新しい物が上。
+fn feed_rows(ui: &mut Ui, lang: Lang, palette: &Palette, feed: &Feed) {
+    ui.label(RichText::new("FEED").color(palette.accent).small());
+    if feed.is_empty() {
+        ui.label(
+            RichText::new(t(lang, "出来事は、まだ無い", "Nothing has happened yet"))
+                .color(palette.mute)
+                .small(),
+        );
+        return;
+    }
+    ScrollArea::vertical()
+        .id_salt("deck-feed")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for (at, event) in feed.newest_first().take(FEED_ROWS) {
+                let color = match event {
+                    Event::CrawlStarted { .. } => palette.accent,
+                    Event::CrawlEnded { state, .. } => state_color(palette, *state),
+                    Event::Page { state, .. } => page_color(palette, *state),
+                    Event::Progress { failed, .. } if *failed > 0 => palette.warn,
+                    Event::Progress { .. } | Event::Found { .. } | Event::More { .. } => {
+                        palette.mute
+                    }
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(text::stamp(*at))
+                            .color(palette.mute)
+                            .monospace()
+                            .small(),
+                    );
+                    ui.label(RichText::new(text::event(lang, event)).color(color).small());
+                });
+            }
+        });
 }
 
 /// 中央の深さの輪。残りの広さの真ん中に描く。

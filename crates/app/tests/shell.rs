@@ -41,7 +41,9 @@ fn 入口は_卓で開き_名と切り替えを出す() {
 fn 卓は_列と計器とコマンドの行を出す() {
     let harness = opened("/crawls", "?view=deck");
     harness.get_by_label("QUEUE");
-    harness.get_by_label("GAUGES");
+    harness.get_by_label("GAUGES / 7c1e0a42");
+    harness.get_by_label("FEED");
+    harness.get_by_label("出来事は、まだ無い");
     harness.get_by_label("deck>");
     // 走っているクロールの様子（見出し）。
     harness.get_by_label("走行中");
@@ -80,10 +82,10 @@ fn 空間は_四隅の札を出す() {
 fn url_の引数の見せ方で開く() {
     for (search, view, mark) in [
         ("?view=table", View::Table, "DETAIL / 7c1e0a42"),
-        ("?view=deck", View::Deck, "GAUGES"),
+        ("?view=deck", View::Deck, "GAUGES / 7c1e0a42"),
         ("?view=space", View::Space, "CRAWL 7c1e0a42"),
         // 知らない名は、既定の見せ方で開く。
-        ("?view=4d", View::Deck, "GAUGES"),
+        ("?view=4d", View::Deck, "GAUGES / 7c1e0a42"),
     ] {
         let harness = opened("/crawls", search);
         assert_eq!(harness.state().view(), view, "{search}");
@@ -192,7 +194,7 @@ fn crawls_json(count: usize) -> String {
         .map(|at| {
             serde_json::json!({
                 "crawlId": format!("{at:08x}-6a1e-4000-8000-000000000003"),
-                "seeds": [format!("https://example.com/site-{at}/")],
+                "seeds": [format!("https://site-{at}.example.com/")],
                 "state": if at == 0 { "running" } else { "succeeded" },
                 "maxDepth": 2,
                 "pagesCaptured": 10 + at,
@@ -707,4 +709,121 @@ fn 訊けなかった訳は_訊いた物ごとに持ち_片方が通っても消
         result: Ok(links_json(2)),
     });
     assert!(harness(app).query_by_label(LINKS_TROUBLE).is_none());
+}
+
+#[test]
+fn 卓の列で押すと_見るクロールが替わり_そのクロールのページを訊く() {
+    let mut app = watching(3);
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(4)),
+    });
+    assert_eq!(app.status()["watched"], "00000000");
+    let mut harness = harness(app);
+    harness.get_by_label("GAUGES / 00000000");
+    harness.state_mut().take_effects();
+
+    harness.get_by_label("site-2.example.com").click();
+    harness.run_steps(3);
+    harness.get_by_label("GAUGES / 00000002");
+    assert_eq!(harness.state().status()["watched"], "00000002");
+    // 前のクロールのページは捨て、選んだクロールのページを訊く。
+    assert_eq!(harness.state().status()["pages"], "0");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Ask(Ask::Links(crawl_key(2)))]
+    );
+
+    // 一覧を読み直しても、選んだクロールを見続ける（新しいクロールが頭に来ても）。
+    let mut body: serde_json::Value = serde_json::from_str(&crawls_json(3)).unwrap();
+    let mut newer = body["crawls"][0].clone();
+    newer["crawlId"] = serde_json::json!("aaaaaaaa-6a1e-4000-8000-000000000003");
+    body["crawls"].as_array_mut().unwrap().insert(0, newer);
+    let app = harness.state_mut();
+    app.tell(Answer::Crawls(Ok(body.to_string())));
+    assert_eq!(app.status()["crawls"], "4");
+    assert_eq!(app.status()["watched"], "00000002");
+    app.tell(Answer::Links {
+        crawl: crawl_key(2),
+        result: Ok(links_json(7)),
+    });
+    assert_eq!(app.status()["pages"], "8");
+}
+
+#[test]
+fn 表の行で選んだクロールは_卓でも見ているクロールになる() {
+    let mut harness = harness({
+        let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(crawls_json(3))));
+        app
+    });
+    harness.get_by_label("DETAIL / 00000000");
+    harness.get_by_label("00000001").click();
+    harness.run_steps(3);
+    harness.get_by_label("DETAIL / 00000001");
+    harness.get_by_label("卓").click();
+    harness.run_steps(3);
+    harness.get_by_label("GAUGES / 00000001");
+}
+
+#[test]
+fn 読み直しで変わった事が_出来事の流れに出る() {
+    let mut app = watching(2);
+    app.tick(1.0);
+    // 初めて読んだ一覧とページは、出来事にしない（みな、前から在った物）。
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(4)),
+    });
+    assert_eq!(app.status()["events"], "0");
+
+    // ページが増えた: 新しい待ち 1 枚と、取れた 1 枚。
+    app.tick(63.0);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(6)),
+    });
+    assert_eq!(app.status()["events"], "2");
+    // クロールが終わった。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    assert_eq!(app.status()["events"], "3");
+    // 変わっていなければ、増えない。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(6)),
+    });
+    assert_eq!(app.status()["events"], "3");
+
+    let harness = harness(app);
+    harness.get_by_label("ページを見つけた +1");
+    harness.get_by_label("取れた example.com/page-4");
+    harness.get_by_label("00000000 完走");
+    // 時刻は、画面が起きてからの分と秒。
+    assert_eq!(harness.query_all_by_label("+01:03").count(), 3);
+    assert!(harness.query_by_label("出来事は、まだ無い").is_none());
+}
+
+#[test]
+fn 出来事の流れは_上限までを溜める() {
+    let mut app = watching(1);
+    app.tick(1.0);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(0)),
+    });
+    // 毎回、取れたページと新しい待ちが 1 枚ずつ増える（出来事が 2 つずつ）。
+    for round in 1..=250u32 {
+        let now = 1.0 + LINKS_PACE * f64::from(round);
+        app.tick(now);
+        app.tell(Answer::Links {
+            crawl: crawl_key(0),
+            result: Ok(links_json(round as usize * 2)),
+        });
+    }
+    assert_eq!(app.status()["events"], "200");
+    harness(app);
 }
