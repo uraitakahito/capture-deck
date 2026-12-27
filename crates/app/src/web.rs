@@ -9,7 +9,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::{Answer, App, Ask, Effect, Lang, Trouble};
+use crate::{Answer, App, Ask, Effect, Lang, Refusal};
 
 /// JavaScript から起こす取っ手。
 #[wasm_bindgen]
@@ -75,7 +75,7 @@ impl Shell {
     }
 
     /// `url` を訊き、答えを `wrap` に包んで、受け皿に置く。置いたら、描き直しを頼む。
-    fn ask(&self, url: &'static str, wrap: fn(Result<String, Trouble>) -> Answer) {
+    fn ask(&self, url: &'static str, wrap: fn(Result<String, Refusal>) -> Answer) {
         let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
         wasm_bindgen_futures::spawn_local(async move {
             let answer = wrap(get(url, lang).await);
@@ -175,10 +175,10 @@ fn lang() -> Lang {
 }
 
 /// 同じ origin の `url` を GET で訊き、本文の字を返す。画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの
-/// 文をその言語で返す）。
-async fn get(url: &str, lang: Lang) -> Result<String, Trouble> {
-    let unreachable = |_: JsValue| Trouble::Unreachable;
-    let window = web_sys::window().ok_or(Trouble::Unreachable)?;
+/// 文をその言語で返す）。通った答えでなければ、状態の番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
+async fn get(url: &str, lang: Lang) -> Result<String, Refusal> {
+    let unreachable = |_: JsValue| Refusal::Unreachable;
+    let window = web_sys::window().ok_or(Refusal::Unreachable)?;
     let headers = web_sys::Headers::new().map_err(unreachable)?;
     headers
         .set("Accept-Language", lang.id())
@@ -192,13 +192,15 @@ async fn get(url: &str, lang: Lang) -> Result<String, Trouble> {
         .map_err(unreachable)?
         .dyn_into()
         .map_err(unreachable)?;
-    match response.status() {
-        401 => return Err(Trouble::SignedOut),
-        status if !(200..300).contains(&status) => return Err(Trouble::Status(status)),
-        _ => {}
-    }
-    let text = JsFuture::from(response.text().map_err(unreachable)?)
+    let status = response.status();
+    let body = JsFuture::from(response.text().map_err(unreachable)?)
         .await
-        .map_err(unreachable)?;
-    text.as_string().ok_or(Trouble::Unreachable)
+        .map_err(unreachable)?
+        .as_string()
+        .ok_or(Refusal::Unreachable)?;
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(Refusal::Status { status, body })
+    }
 }

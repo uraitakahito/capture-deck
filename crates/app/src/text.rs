@@ -111,6 +111,14 @@ pub fn crawl_state(lang: Lang, state: capture_deck_core::crawl::CrawlState) -> &
         CrawlState::Completed => t(lang, "完走", "Completed"),
         CrawlState::CompletedWithFailures => t(lang, "完走・取れずあり", "Completed, some failed"),
         CrawlState::SinglePage => t(lang, "このページだけ", "This page only"),
+        CrawlState::NoLinks => t(lang, "リンクなし", "No links"),
+        CrawlState::MaxDepth => t(lang, "深さの上限で打ち切り", "Stopped at the depth limit"),
+        CrawlState::MaxPages => t(
+            lang,
+            "ページ数の上限で打ち切り",
+            "Stopped at the page limit",
+        ),
+        CrawlState::Stopped => t(lang, "止まった", "Stopped"),
         CrawlState::Failed => t(lang, "失敗", "Failed"),
     }
 }

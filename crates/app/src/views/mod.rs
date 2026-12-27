@@ -65,7 +65,13 @@ impl Data {
 /// クロールの様子の色。
 pub fn state_color(palette: &Palette, state: CrawlState) -> Color32 {
     match state {
-        CrawlState::Running | CrawlState::CompletedWithFailures => palette.warn,
+        // 緑は、頼んだ物がみな取れた時だけ。打ち切り・リンクなし・取れない物ありは、気を付ける色。
+        CrawlState::Running
+        | CrawlState::CompletedWithFailures
+        | CrawlState::NoLinks
+        | CrawlState::MaxDepth
+        | CrawlState::MaxPages
+        | CrawlState::Stopped => palette.warn,
         CrawlState::Completed | CrawlState::SinglePage => palette.ok,
         CrawlState::Failed => palette.bad,
     }

@@ -1,7 +1,7 @@
 //! 殻（上の帯と、見せ方の切り替え）と、3 つの見せ方の骨を、部品を名で引いて見る。
 #![cfg(not(target_arch = "wasm32"))]
 
-use capture_deck_app::{Answer, App, Ask, Effect, Lang, Trouble, theme};
+use capture_deck_app::{Answer, App, Ask, Effect, Lang, Refusal, theme};
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -274,6 +274,14 @@ fn サインアウトを押すと_logout_へ移る頼みを積む() {
     );
 }
 
+/// server が、セッションが無い・取り直せない時に返す断り（`login` の欄を持つ）。
+fn signed_out() -> Refusal {
+    Refusal::Status {
+        status: 401,
+        body: r#"{"error":"sign-in expired","login":"/login"}"#.to_owned(),
+    }
+}
+
 #[test]
 fn サインインが切れていれば_今の画面を戻り先にして_サインインへ移る() {
     // 設定は在るのに、誰でもない（セッションが切れた）。
@@ -286,18 +294,40 @@ fn サインインが切れていれば_今の画面を戻り先にして_サイ
     )];
     assert_eq!(app.take_effects(), go);
 
-    // 一覧を訊いたら 401。
+    // 一覧を訊いたら、server が「サインインへ」と言った。
     let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
     app.take_effects();
-    app.tell(Answer::Crawls(Err(Trouble::SignedOut)));
+    app.tell(Answer::Crawls(Err(signed_out())));
     assert_eq!(app.take_effects(), go);
+
+    // 1 度のページの読み込みで、移るのは 1 度まで。2 度目は、移らずに訳を出す。
+    app.tell(Answer::Crawls(Err(signed_out())));
+    assert_eq!(app.take_effects(), []);
+    harness(app).get_by_label("サインインが切れた");
+}
+
+#[test]
+fn capture_ledger_自身の_401_では_サインインへ移らず_訳を出す() {
+    // 取り直した token も断られた（capture-ledger が、この画面の client を受けない設定、など）。本文に login が無い。
+    // ここでサインインへ移ると、IdP はサインイン済みなので、人の手無しに回り続ける。
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.take_effects();
+    app.tell(Answer::Crawls(Err(Refusal::Status {
+        status: 401,
+        body: r#"{"error":"unauthenticated"}"#.to_owned(),
+    })));
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["session"], "in");
+    assert_eq!(app.status()["data"], "sample");
+    harness(app).get_by_label("server が 401 で答えた");
 }
 
 #[test]
 fn server_に訊けない時は_訳を出し_前のデータを残す() {
     let mut app = App::new(Lang::Ja, "/crawls", "");
-    app.tell(Answer::Health(Err(Trouble::Unreachable)));
+    app.tell(Answer::Health(Err(Refusal::Unreachable)));
     assert_eq!(app.take_effects(), []);
     assert_eq!(app.status()["session"], "unknown");
     harness(app).get_by_label("server に届かない");
@@ -305,7 +335,10 @@ fn server_に訊けない時は_訳を出し_前のデータを残す() {
     let mut app = App::new(Lang::Ja, "/crawls", "");
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
     app.tell(Answer::Crawls(Ok(crawls_json(2))));
-    app.tell(Answer::Crawls(Err(Trouble::Status(502))));
+    app.tell(Answer::Crawls(Err(Refusal::Status {
+        status: 502,
+        body: r#"{"error":"ledger unreachable"}"#.to_owned(),
+    })));
     assert_eq!(app.status()["data"], "live");
     assert_eq!(app.status()["crawls"], "2");
     harness(app).get_by_label("server が 502 で答えた");
@@ -318,4 +351,10 @@ fn server_に訊けない時は_訳を出し_前のデータを残す() {
     )));
     assert_eq!(app.status()["data"], "sample");
     harness(app).get_by_label("server の答えを読めない（crawls[0].crawlId）");
+
+    // /healthz を読めない時も、様子は「分からない」になる（確かめ中のまま残らない）。
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Ok("<html>".to_owned())));
+    assert_eq!(app.status()["session"], "unknown");
+    harness(app).get_by_label("server の答えを読めない（healthz）");
 }

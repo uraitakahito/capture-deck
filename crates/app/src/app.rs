@@ -40,15 +40,24 @@ pub enum Ask {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// `GET /healthz` の答え（外の層が、起きた時に 1 度訊く）。
-    Health(Result<String, Trouble>),
+    Health(Result<String, Refusal>),
     /// [`Ask::Crawls`] の答え。
-    Crawls(Result<String, Trouble>),
+    Crawls(Result<String, Refusal>),
 }
 
-/// server に訊けなかった訳。
+/// 外の層が、通った答えを受けられなかった形。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// 通った答えでない。本文は、読んだ字のまま（サインインへ移れと言っているかを、画面が読む）。
+    Status { status: u16, body: String },
+    /// 届かない。
+    Unreachable,
+}
+
+/// server に訊けなかった訳（上の帯に出す）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
-    /// サインインしていない（401）。
+    /// サインインしていない（サインインへ、もう 1 度移った後も）。
     SignedOut,
     /// 通った答えでない（状態の番号）。
     Status(u16),
@@ -87,6 +96,9 @@ pub struct App {
     session: Session,
     /// server に訊けなかった訳（上の帯に出す）。
     trouble: Option<Trouble>,
+    /// サインインへ移る頼みを、もう積んだか。1 度のページの読み込みで、移るのは 1 度まで（何かの食い違いで、
+    /// サインインと画面を回り続けない）。
+    sent_to_sign_in: bool,
     /// 表で選んだクロールの番号。
     selected: usize,
     /// 卓のコマンドの行に打った字。
@@ -106,6 +118,7 @@ impl App {
             data: Data::sample(),
             session: Session::Checking,
             trouble: None,
+            sent_to_sign_in: false,
             selected: 0,
             command: String::new(),
         }
@@ -120,7 +133,9 @@ impl App {
     ///
     /// - `/healthz`: サインインの設定が無ければ、作り物のデータのまま。サインインしていれば、名を出し、クロールの一覧を
     ///   訊く。設定は在るのにサインインしていなければ（セッションが切れた）、サインインへ移る。
-    /// - クロールの一覧: 読めたら、描くデータを本物に替える。401 なら、サインインへ移る。
+    /// - クロールの一覧: 読めたら、描くデータを本物に替える。
+    /// - 断りの答え: **本文が、サインインへ移れと言っている時だけ**（`login` の欄。server が、セッションが無い・取り直せない
+    ///   時に付ける）、サインインへ移る。ほかの断り（capture-ledger 自身の 401 も）は、訳を上の帯に出して、前のデータを残す。
     pub fn tell(&mut self, answer: Answer) {
         match answer {
             Answer::Health(Ok(body)) => match ledger::health(&body) {
@@ -132,7 +147,10 @@ impl App {
                     }
                     (true, None) => self.sign_in_again(),
                 },
-                Err(error) => self.failed(Trouble::Unreadable(error.0)),
+                Err(error) => {
+                    self.session = Session::Unknown;
+                    self.trouble = Some(Trouble::Unreadable(error.0));
+                }
             },
             Answer::Crawls(Ok(body)) => match ledger::crawls(&body) {
                 Ok(crawls) => {
@@ -140,28 +158,35 @@ impl App {
                     self.selected = 0;
                     self.trouble = None;
                 }
-                Err(error) => self.failed(Trouble::Unreadable(error.0)),
+                Err(error) => self.trouble = Some(Trouble::Unreadable(error.0)),
             },
-            Answer::Health(Err(Trouble::SignedOut)) | Answer::Crawls(Err(Trouble::SignedOut)) => {
-                self.sign_in_again();
-            }
-            Answer::Health(Err(trouble)) => {
+            Answer::Health(Err(refusal)) => {
                 self.session = Session::Unknown;
-                self.failed(trouble);
+                self.refused(refusal);
             }
-            Answer::Crawls(Err(trouble)) => self.failed(trouble),
+            Answer::Crawls(Err(refusal)) => self.refused(refusal),
         }
     }
 
-    /// サインインへ移る。済んだら、今の path と見せ方へ戻す。
+    /// 断りの答えを受ける。
+    fn refused(&mut self, refusal: Refusal) {
+        match refusal {
+            Refusal::Status { body, .. } if ledger::asks_login(&body) => self.sign_in_again(),
+            Refusal::Status { status, .. } => self.trouble = Some(Trouble::Status(status)),
+            Refusal::Unreachable => self.trouble = Some(Trouble::Unreachable),
+        }
+    }
+
+    /// サインインへ移る。済んだら、今の path と見せ方へ戻す。2 度目からは、移らずに、訳を出す。
     fn sign_in_again(&mut self) {
+        if self.sent_to_sign_in {
+            self.trouble = Some(Trouble::SignedOut);
+            return;
+        }
+        self.sent_to_sign_in = true;
         let here = format!("{}{}", self.path, self.view.search());
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
-    }
-
-    fn failed(&mut self, trouble: Trouble) {
-        self.trouble = Some(trouble);
     }
 
     /// 積んだ頼みを、取り出す。
