@@ -95,7 +95,7 @@ fn crawls(
                 Panel::left("table-detail-summary")
                     .resizable(false)
                     .exact_size(SUMMARY_WIDTH)
-                    .show_inside(ui, |ui| summary(ui, lang, palette, crawl));
+                    .show(ui, |ui| summary(ui, lang, palette, crawl));
                 detail(ui, lang, palette, data, pane, acts);
             }
         });
