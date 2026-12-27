@@ -33,14 +33,20 @@ web-sys = { version = "0.3", features = [
   "Document",
   "DomStringMap",
   "Element",
+  "Headers",
   "History",
   "HtmlCanvasElement",
   "HtmlElement",
   "Location",
+  "Request",
+  "RequestInit",
+  "Response",
   "Window",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# 試験で、server の答えの形の JSON を組む。
+serde_json = "1"
 # 画面の部品を、名で引いて見る（絵の比べはしないので、snapshot・wgpu は入れない）。
 egui_kittest = { version = "0.38.1", default-features = false }
 # 光の粒の shader（src/glow/glow.wgsl）を、試験で読んで検査する（描く時に使う wgpu の中の物と同じ版）。

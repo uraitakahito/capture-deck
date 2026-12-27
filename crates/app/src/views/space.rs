@@ -124,11 +124,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         rect,
         palette,
         |ui| {
-            ui.label(
-                RichText::new(text::sample_note(lang))
-                    .color(palette.mute)
-                    .small(),
-            );
+            ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
         },
     );
 }

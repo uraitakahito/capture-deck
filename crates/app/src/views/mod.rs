@@ -7,6 +7,7 @@ use capture_deck_core::crawl::{Crawl, CrawlState, Page, PageState};
 use capture_deck_core::ring::{self, Spot};
 use egui::Color32;
 
+use crate::text::{self, Lang};
 use crate::theme::Palette;
 
 /// 見せ方が描くデータ。
@@ -19,6 +20,8 @@ pub struct Data {
     pub spots: Vec<Spot>,
     /// 正した親の番号（`pages` と同じ並び。[`ring::parents`]）。親子の線は、`pages` の親でなく、これで引く。
     pub parents: Vec<Option<usize>>,
+    /// capture-ledger の本物のクロールか（違えば、作り物のデータ）。
+    pub live: bool,
 }
 
 impl Data {
@@ -29,6 +32,24 @@ impl Data {
             spots: ring::layout(&pages),
             parents: ring::parents(&pages),
             pages,
+            live: false,
+        }
+    }
+
+    /// capture-ledger のクロールの一覧から作る。ページ（リンクの構成）は、まだ読まないので、空。
+    pub fn live(crawls: Vec<Crawl>) -> Self {
+        Self {
+            live: true,
+            ..Self::new(crawls, Vec::new())
+        }
+    }
+
+    /// 見えている物の出どころの知らせ（作り物か、capture-ledger の本物か）。
+    pub fn note(&self, lang: Lang) -> String {
+        if self.live {
+            text::live_note(lang, self.crawls.len())
+        } else {
+            text::sample_note(lang).to_owned()
         }
     }
 
@@ -44,7 +65,13 @@ impl Data {
 /// クロールの様子の色。
 pub fn state_color(palette: &Palette, state: CrawlState) -> Color32 {
     match state {
-        CrawlState::Running | CrawlState::CompletedWithFailures => palette.warn,
+        // 緑は、頼んだ物がみな取れた時だけ。打ち切り・リンクなし・取れない物ありは、気を付ける色。
+        CrawlState::Running
+        | CrawlState::CompletedWithFailures
+        | CrawlState::NoLinks
+        | CrawlState::MaxDepth
+        | CrawlState::MaxPages
+        | CrawlState::Stopped => palette.warn,
         CrawlState::Completed | CrawlState::SinglePage => palette.ok,
         CrawlState::Failed => palette.bad,
     }
@@ -64,7 +91,6 @@ mod tests {
     use capture_deck_core::crawl::{Page, PageState};
 
     use super::*;
-    use crate::text::Lang;
     use crate::theme;
 
     /// 親の番号が決まりに合わない（範囲の外・自分自身・自分より後ろ・無い）ページの並び。

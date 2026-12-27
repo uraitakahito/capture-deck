@@ -15,11 +15,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, selected: &
                 detail(ui, lang, palette, data, crawl, *selected == 0);
             }
         });
-    ui.label(
-        RichText::new(text::sample_note(lang))
-            .color(palette.mute)
-            .small(),
-    );
+    ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
     ScrollArea::both().show(ui, |ui| {
         Grid::new("table-crawls")
             .striped(true)

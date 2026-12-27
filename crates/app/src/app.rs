@@ -1,9 +1,10 @@
 //! 画面の殻: 上の帯（名と、見せ方の切り替え）と、その下の中身。
 //!
-//! ブラウザに触れる事（URL を書き替える、など）は、ここではしない。頼み（[`Effect`]）にして積み、外の層
-//! （wasm の時は `web.rs`、試験では試験の code）が受け取って行う。
+//! ブラウザに触れる事（URL を書き替える・server に訊く、など）は、ここではしない。頼み（[`Effect`]）にして積み、外の層
+//! （wasm の時は `web.rs`、試験では試験の code）が受け取って行う。server の答えは、外の層が [`App::tell`] で渡す。
 use std::collections::BTreeMap;
 
+use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::view::View;
 use egui::{CentralPanel, Panel, RichText, Ui};
@@ -22,6 +23,61 @@ pub enum Effect {
     Url(String),
     /// この URL を、新しいタブで開く。
     Open(String),
+    /// この URL へ、今のタブで移る（サインイン・サインアウト）。
+    Go(String),
+    /// server に訊く。答えは [`App::tell`] で受ける。
+    Ask(Ask),
+}
+
+/// server に訊く事。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// クロールの一覧（`GET /api/crawls`）。
+    Crawls,
+}
+
+/// server の答え。本文は、読んだ字のまま渡す（読むのは画面）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// `GET /healthz` の答え（外の層が、起きた時に 1 度訊く）。
+    Health(Result<String, Refusal>),
+    /// [`Ask::Crawls`] の答え。
+    Crawls(Result<String, Refusal>),
+}
+
+/// 外の層が、通った答えを受けられなかった形。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// 通った答えでない。本文は、読んだ字のまま（サインインへ移れと言っているかを、画面が読む）。
+    Status { status: u16, body: String },
+    /// 届かない。
+    Unreachable,
+}
+
+/// server に訊けなかった訳（上の帯に出す）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// サインインしていない（サインインへ、もう 1 度移った後も）。
+    SignedOut,
+    /// 通った答えでない（状態の番号）。
+    Status(u16),
+    /// 届かない。
+    Unreachable,
+    /// 答えを読めない（どの欄か）。
+    Unreadable(String),
+}
+
+/// 誰として見ているか。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Session {
+    /// server に、まだ訊いている。
+    Checking,
+    /// server に、サインインの設定が無い（作り物のデータを出す）。
+    Off,
+    /// サインインしている。
+    In(Who),
+    /// server に訊けなかった。
+    Unknown,
 }
 
 /// 画面。
@@ -35,8 +91,14 @@ pub struct App {
     /// 見た目を当てた見せ方（替わったら、当て直す）。
     styled: Option<View>,
     effects: Vec<Effect>,
-    /// 描くデータ（段 0 は作り物）。
+    /// 描くデータ（server に訊くまでと、サインインの設定が無い時は、作り物）。
     data: Data,
+    session: Session,
+    /// server に訊けなかった訳（上の帯に出す）。
+    trouble: Option<Trouble>,
+    /// サインインへ移る頼みを、もう積んだか。1 度のページの読み込みで、移るのは 1 度まで（何かの食い違いで、
+    /// サインインと画面を回り続けない）。
+    sent_to_sign_in: bool,
     /// 表で選んだクロールの番号。
     selected: usize,
     /// 卓のコマンドの行に打った字。
@@ -54,6 +116,9 @@ impl App {
             styled: None,
             effects: Vec::new(),
             data: Data::sample(),
+            session: Session::Checking,
+            trouble: None,
+            sent_to_sign_in: false,
             selected: 0,
             command: String::new(),
         }
@@ -62,6 +127,66 @@ impl App {
     /// 今の見せ方。
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// server の答えを受ける。
+    ///
+    /// - `/healthz`: サインインの設定が無ければ、作り物のデータのまま。サインインしていれば、名を出し、クロールの一覧を
+    ///   訊く。設定は在るのにサインインしていなければ（セッションが切れた）、サインインへ移る。
+    /// - クロールの一覧: 読めたら、描くデータを本物に替える。
+    /// - 断りの答え: **本文が、サインインへ移れと言っている時だけ**（`login` の欄。server が、セッションが無い・取り直せない
+    ///   時に付ける）、サインインへ移る。ほかの断り（capture-ledger 自身の 401 も）は、訳を上の帯に出して、前のデータを残す。
+    pub fn tell(&mut self, answer: Answer) {
+        match answer {
+            Answer::Health(Ok(body)) => match ledger::health(&body) {
+                Ok(health) => match (health.sign_in, health.signed_in) {
+                    (false, _) => self.session = Session::Off,
+                    (true, Some(who)) => {
+                        self.session = Session::In(who);
+                        self.effects.push(Effect::Ask(Ask::Crawls));
+                    }
+                    (true, None) => self.sign_in_again(),
+                },
+                Err(error) => {
+                    self.session = Session::Unknown;
+                    self.trouble = Some(Trouble::Unreadable(error.0));
+                }
+            },
+            Answer::Crawls(Ok(body)) => match ledger::crawls(&body) {
+                Ok(crawls) => {
+                    self.data = Data::live(crawls);
+                    self.selected = 0;
+                    self.trouble = None;
+                }
+                Err(error) => self.trouble = Some(Trouble::Unreadable(error.0)),
+            },
+            Answer::Health(Err(refusal)) => {
+                self.session = Session::Unknown;
+                self.refused(refusal);
+            }
+            Answer::Crawls(Err(refusal)) => self.refused(refusal),
+        }
+    }
+
+    /// 断りの答えを受ける。
+    fn refused(&mut self, refusal: Refusal) {
+        match refusal {
+            Refusal::Status { body, .. } if ledger::asks_login(&body) => self.sign_in_again(),
+            Refusal::Status { status, .. } => self.trouble = Some(Trouble::Status(status)),
+            Refusal::Unreachable => self.trouble = Some(Trouble::Unreachable),
+        }
+    }
+
+    /// サインインへ移る。済んだら、今の path と見せ方へ戻す。2 度目からは、移らずに、訳を出す。
+    fn sign_in_again(&mut self) {
+        if self.sent_to_sign_in {
+            self.trouble = Some(Trouble::SignedOut);
+            return;
+        }
+        self.sent_to_sign_in = true;
+        let here = format!("{}{}", self.path, self.view.search());
+        self.effects
+            .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }
 
     /// 積んだ頼みを、取り出す。
@@ -75,9 +200,21 @@ impl App {
             Some(Screen::Crawls) => "crawls",
             None => "lost",
         };
+        let session = match self.session {
+            Session::Checking => "checking",
+            Session::Off => "off",
+            Session::In(_) => "in",
+            Session::Unknown => "unknown",
+        };
         BTreeMap::from([
             ("screen", screen.to_owned()),
             ("view", self.view.name().to_owned()),
+            ("session", session.to_owned()),
+            (
+                "data",
+                if self.data.live { "live" } else { "sample" }.to_owned(),
+            ),
+            ("crawls", self.data.crawls.len().to_string()),
         ])
     }
 
@@ -113,6 +250,23 @@ impl App {
                     if ui.link(label).clicked() {
                         self.effects.push(Effect::Open(LICENSES.to_owned()));
                     }
+                    // サインインしている人の名と組織、サインアウトの link。
+                    if let Session::In(who) = &self.session {
+                        ui.separator();
+                        if ui.link(text::sign_out(self.lang)).clicked() {
+                            self.effects.push(Effect::Go("/logout".to_owned()));
+                        }
+                        let groups = who.groups.join(", ");
+                        ui.label(RichText::new(groups).color(palette.mute).small());
+                        ui.label(RichText::new(&who.user).color(palette.accent));
+                    }
+                    // server に訊けなかった訳。
+                    if let Some(trouble) = &self.trouble {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(text::trouble(self.lang, trouble)).color(palette.bad),
+                        );
+                    }
                 });
             });
         });
@@ -138,4 +292,17 @@ impl App {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// URL の値として運べる形にする（英数字と `-._~` のほかを `%XX` に）。
+fn percent(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }

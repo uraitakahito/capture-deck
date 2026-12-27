@@ -1,12 +1,15 @@
 //! ブラウザの入口（wasm の時だけ）。`boot.js` が [`WebHandle`] を作り、canvas を渡して起こす。
 //!
-//! ここは薄い層: 開いた URL と言語を画面に渡し、画面が頼む事（[`Effect`]）を行う。
+//! ここは薄い層: 開いた URL と言語を画面に渡し、画面が頼む事（[`Effect`]）を行い、server の答えを画面に渡す。
+//! server に訊くのは、同じ origin の道だけ（`/healthz` と、中継の `/api/…`）。セッションの cookie は、ブラウザが付ける。
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
-use crate::{App, Effect, Lang};
+use crate::{Answer, App, Ask, Effect, Lang, Refusal};
 
 /// JavaScript から起こす取っ手。
 #[wasm_bindgen]
@@ -37,7 +40,7 @@ impl WebHandle {
                     if let Some(state) = &cc.wgpu_render_state {
                         crate::glow::paint::install(state);
                     }
-                    Ok(Box::new(Shell::new()))
+                    Ok(Box::new(Shell::new(cc.egui_ctx.clone())))
                 }),
             )
             .await
@@ -49,15 +52,36 @@ struct Shell {
     app: App,
     /// `<body>` の `data-` に書いた様子。
     written: RefCell<BTreeMap<&'static str, String>>,
+    /// server の答えの受け皿（訊いた先が、答えを置く。次に描く時に、画面へ渡す）。
+    inbox: Rc<RefCell<Vec<Answer>>>,
+    ctx: egui::Context,
+    lang: Lang,
 }
 
 impl Shell {
-    fn new() -> Self {
+    fn new(ctx: egui::Context) -> Self {
         let (path, search) = here();
-        Self {
-            app: App::new(lang(), &path, &search),
+        let lang = lang();
+        let shell = Self {
+            app: App::new(lang, &path, &search),
             written: RefCell::default(),
-        }
+            inbox: Rc::default(),
+            ctx,
+            lang,
+        };
+        // 起きた時に 1 度、誰として見ているかを訊く。
+        shell.ask("/healthz", Answer::Health);
+        shell
+    }
+
+    /// `url` を訊き、答えを `wrap` に包んで、受け皿に置く。置いたら、描き直しを頼む。
+    fn ask(&self, url: &'static str, wrap: fn(Result<String, Refusal>) -> Answer) {
+        let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = wrap(get(url, lang).await);
+            inbox.borrow_mut().push(answer);
+            ctx.request_repaint();
+        });
     }
 
     /// 画面の頼みを行う。
@@ -84,6 +108,13 @@ impl Shell {
                     log::error!("{url} を開けない: {error:?}");
                 }
             }
+            Effect::Go(url) => {
+                let moved = web_sys::window().map(|window| window.location().assign(&url));
+                if let Some(Err(error)) = moved {
+                    log::error!("{url} へ移れない: {error:?}");
+                }
+            }
+            Effect::Ask(Ask::Crawls) => self.ask("/api/crawls", Answer::Crawls),
         }
     }
 
@@ -107,6 +138,10 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let answers = std::mem::take(&mut *self.inbox.borrow_mut());
+        for answer in answers {
+            self.app.tell(answer);
+        }
         self.app.ui(ui);
         for effect in self.app.take_effects() {
             self.perform(effect);
@@ -137,4 +172,35 @@ fn lang() -> Lang {
         .and_then(|html| html.get_attribute("lang"))
         .and_then(|id| Lang::parse(&id))
         .unwrap_or_default()
+}
+
+/// 同じ origin の `url` を GET で訊き、本文の字を返す。画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの
+/// 文をその言語で返す）。通った答えでなければ、状態の番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
+async fn get(url: &str, lang: Lang) -> Result<String, Refusal> {
+    let unreachable = |_: JsValue| Refusal::Unreachable;
+    let window = web_sys::window().ok_or(Refusal::Unreachable)?;
+    let headers = web_sys::Headers::new().map_err(unreachable)?;
+    headers
+        .set("Accept-Language", lang.id())
+        .map_err(unreachable)?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("GET");
+    init.set_headers(&headers);
+    let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(unreachable)?;
+    let response: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(unreachable)?
+        .dyn_into()
+        .map_err(unreachable)?;
+    let status = response.status();
+    let body = JsFuture::from(response.text().map_err(unreachable)?)
+        .await
+        .map_err(unreachable)?
+        .as_string()
+        .ok_or(Refusal::Unreachable)?;
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(Refusal::Status { status, body })
+    }
 }
