@@ -855,4 +855,11 @@ async fn わざと違える所() {
     let (_, deck_headers) = deck.raw(Method::PUT, "/api/crawls", PAGE).await;
     assert_eq!(workbench_headers["allow"], "GET");
     assert_eq!(deck_headers["allow"], "GET, POST");
+
+    // 6. 字の答えの `Cache-Control`: workbench は付けず、この server は、いつも `no-store`（権限で閉じた中身を、
+    //    ブラウザの cache に残さない）。
+    let (_, workbench_headers) = workbench.raw(Method::GET, "/api/crawls", signed_in).await;
+    let (_, deck_headers) = deck.raw(Method::GET, "/api/crawls", signed_in).await;
+    assert!(workbench_headers.get("cache-control").is_none());
+    assert_eq!(deck_headers["cache-control"], "no-store");
 }
