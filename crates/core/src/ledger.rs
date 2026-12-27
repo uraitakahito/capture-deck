@@ -601,7 +601,7 @@ fn without_scheme(url: &str) -> &str {
 }
 
 /// 時刻（`2026-12-27T00:13:05.123Z`）を、一覧に出す形（`12-27 00:13Z`）にする。形が違えば、そのまま。
-fn clock(stamp: &str) -> String {
+pub(crate) fn clock(stamp: &str) -> String {
     let fits = stamp.len() >= 16
         && stamp.is_char_boundary(16)
         && stamp.as_bytes()[10] == b'T'

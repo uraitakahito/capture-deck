@@ -8,6 +8,7 @@
 //! 見ているクロールのリンクの構成は、走っている間だけ 5 秒（終わった後に、もう 1 度だけ訊いて、終わりの形を取る）。
 use std::collections::BTreeMap;
 
+use capture_deck_core::archives::{self, Archive, Conditions, Next};
 use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mistake, Start};
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
@@ -18,7 +19,9 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
-use crate::views::{self, Check, CrawlPane, Data, Feed, Prompt, StartPane, Tone};
+use crate::views::{
+    self, ArchivePane, ArchivesPane, Check, CrawlPane, Data, Feed, Panes, Prompt, StartPane, Tone,
+};
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -68,6 +71,65 @@ pub enum Ask {
     },
     /// 起点と規則の確かめ（`GET /api/crawl-rules/check?…`）。持つのは、行き先（path と `?…`）。
     Check(String),
+    /// アーカイブの一覧（`GET /api/archives?…`）。持つのは、行き先（path と `?…`）。
+    Archives(String),
+    /// アーカイブ 1 つ（`GET /api/archives/{id}`）。持つのは、アーカイブの id。
+    Archive(String),
+}
+
+/// 端末の暦（外の層が渡す。渡さなければ、UTC）。
+#[derive(Clone, Copy)]
+pub struct Calendar {
+    /// `day`（`YYYY-MM-DD`）の `after` 日後の、端末の暦の 0 時（ISO の字）。
+    pub midnight: fn(&str, i64) -> Option<String>,
+    /// その時刻（UNIX のミリ秒）の、端末の暦の UTC からのずれ（東が正。分）。
+    pub offset: fn(i64) -> i32,
+}
+
+impl Default for Calendar {
+    fn default() -> Self {
+        Self {
+            midnight: archives::utc_midnight,
+            offset: |_| 0,
+        }
+    }
+}
+
+/// アーカイブの一覧の様子。
+#[derive(Default)]
+struct Shelf {
+    /// 掛けている条件（URL の `?…` と同じ）。
+    conds: Conditions,
+    /// 絞りの欄に書いている字。
+    draft: Conditions,
+    /// 頭のページの行・続きで読んだ行と、その 2 つを継いだ、出す行。
+    head: Vec<Archive>,
+    later: Vec<Archive>,
+    rows: Vec<Archive>,
+    /// 続きの印。続きを読んだ後は、続きの答えの印を持ち続ける（頭を読み直しても、替えない）。
+    next: Option<Next>,
+    read_on: bool,
+    /// 答えを待っている行き先と、それが続きか。
+    waiting: Option<(String, bool)>,
+    /// 頭を読み直す（画面を開いた・条件を替えた・「読み直す」を押した・前に読んでから、間が過ぎた）。
+    stale: bool,
+    /// 頭を、最後に訊いた時刻。
+    asked_at: f64,
+    /// 「続きを読む」を押した（頭の答えを待っている間に押されたら、その後で訊く）。
+    want_more: bool,
+    /// 訳（欄を読めない・訊けなかった）。
+    said: Option<String>,
+}
+
+/// 開いているアーカイブ 1 つの様子。
+#[derive(Default)]
+struct Viewing {
+    id: String,
+    archive: Option<Archive>,
+    waiting: bool,
+    /// 読み直す（画面を開いた）。
+    stale: bool,
+    said: Option<String>,
 }
 
 /// 「新しいクロール」の欄を打ち終えてから、起点と規則を確かめるまでの間（秒）。打つたびには訊かない。
@@ -104,6 +166,16 @@ pub enum Answer {
     /// [`Ask::Check`] の答え。`target` は、訊いた行き先。
     Check {
         target: String,
+        result: Result<String, Refusal>,
+    },
+    /// [`Ask::Archives`] の答え。`target` は、訊いた行き先。
+    Archives {
+        target: String,
+        result: Result<String, Refusal>,
+    },
+    /// [`Ask::Archive`] の答え。`id` は、訊いたアーカイブの id。
+    Archive {
+        id: String,
         result: Result<String, Refusal>,
     },
 }
@@ -273,6 +345,11 @@ pub struct App {
     turns: u32,
     /// 今の時刻（UNIX のミリ秒。外の層が渡す。かかった時間の「今まで」に使う）。
     wall_ms: Option<i64>,
+    /// 端末の暦。
+    calendar: Calendar,
+    /// アーカイブの一覧と、開いているアーカイブ 1 つ。
+    shelf: Shelf,
+    viewing: Viewing,
 }
 
 impl App {
@@ -313,14 +390,37 @@ impl App {
             opened: Opened::default(),
             turns: 0,
             wall_ms: None,
+            calendar: Calendar::default(),
+            shelf: Shelf::default(),
+            viewing: Viewing::default(),
         }
-        .opened(path)
+        .opened(path, search)
     }
 
-    /// `path` の画面を開いた形にする（作った時）。
-    fn opened(mut self, path: &str) -> Self {
-        self.show(Screen::parse(path));
+    /// `path` と `search` の画面を開いた形にする（作った時）。
+    fn opened(mut self, path: &str, search: &str) -> Self {
+        let screen = Screen::parse(path);
+        self.read_conditions(screen.as_ref(), search);
+        self.show(screen);
         self
+    }
+
+    /// アーカイブの一覧の URL なら、`?…` から、絞りの条件を読む。条件が替わったら、読めた行を捨てる。
+    fn read_conditions(&mut self, screen: Option<&Screen>, search: &str) {
+        if screen != Some(&Screen::Archives) {
+            return;
+        }
+        let conds = Conditions::parse(search);
+        if conds != self.shelf.conds {
+            self.shelf = Shelf::default();
+        }
+        self.shelf.draft = conds.clone();
+        self.shelf.conds = conds;
+    }
+
+    /// 端末の暦を渡す（外の層が、起きた時に 1 度）。
+    pub fn set_calendar(&mut self, calendar: Calendar) {
+        self.calendar = calendar;
     }
 
     /// ブラウザの URL が替わった（「戻る」「進む」）。`path` と `search`（`?…`）の画面と見せ方を開く。頼みは積まない
@@ -330,18 +430,36 @@ impl App {
         if let Some(view) = View::from_search(search) {
             self.view = view;
         }
-        self.show(Screen::parse(path));
+        let screen = Screen::parse(path);
+        self.read_conditions(screen.as_ref(), search);
+        self.show(screen);
     }
 
     /// 画面を替える（URL は触らない）。URL と、画面の様子を合わせる:
     /// - クロール 1 つの画面なら、そのクロールを、見るクロールにする。クロールの一覧なら、選びを解く。
     /// - 表だけが持つ画面なら、見せ方を表にする（そこから別の画面へ移っても、表のまま）。
+    /// - アーカイブの一覧・アーカイブ 1 つなら、開くたびに、読み直す。
     fn show(&mut self, screen: Option<Screen>) {
         match &screen {
             Some(Screen::Crawl(id)) => self.data.follow(id.clone()),
             Some(Screen::Crawls) => self.data.unfollow(),
-            Some(screen) if screen.table_only() => self.view = View::Table,
+            Some(Screen::Archives) => self.shelf.stale = true,
+            Some(Screen::Archive(id)) => {
+                if self.viewing.id != *id {
+                    // 一覧で読めている行が在れば、訊いた答えが届くまで、それを出す。
+                    let known = self.shelf.rows.iter().find(|row| row.id == *id).cloned();
+                    self.viewing = Viewing {
+                        id: id.clone(),
+                        archive: known,
+                        ..Viewing::default()
+                    };
+                }
+                self.viewing.stale = true;
+            }
             _ => {}
+        }
+        if screen.as_ref().is_some_and(Screen::table_only) {
+            self.view = View::Table;
         }
         self.screen = screen;
     }
@@ -360,11 +478,107 @@ impl App {
             .push(Effect::Visit(format!("{}{}", self.path, self.query())));
     }
 
-    /// 今の URL の `?…`（見せ方と、残す対）。
+    /// 今の URL の `?…`（見せ方と、アーカイブの一覧なら絞りの条件と、残す対）。
     fn query(&self) -> String {
-        match self.keep.as_str() {
-            "" => self.view.search(),
-            keep => format!("{}&{keep}", self.view.search()),
+        let mut query = self.view.search();
+        if self.screen == Some(Screen::Archives) && self.shelf.conds.any() {
+            query.push('&');
+            query.push_str(&self.shelf.conds.query());
+        }
+        if !self.keep.is_empty() {
+            query.push('&');
+            query.push_str(&self.keep);
+        }
+        query
+    }
+
+    /// 訊けなかった訳を、字にする（サインインが切れていれば、サインインへ移る）。
+    fn refusal_text(&mut self, refusal: Refusal) -> String {
+        let trouble = self.refused(refusal).unwrap_or(Trouble::SignedOut);
+        text::trouble(self.lang, &trouble)
+    }
+
+    /// アーカイブの一覧の絞りの欄を読んで、条件を掛ける。読めない欄が在れば、掛けずに、訳を出す。
+    fn apply_filter(&mut self) {
+        let draft = &self.shelf.draft;
+        let (since, until) = (draft.since.trim(), draft.until.trim());
+        let url = draft.url.trim();
+        if let Some(day) = [since, until]
+            .into_iter()
+            .find(|day| !day.is_empty() && !archives::is_day(day))
+        {
+            self.shelf.said = Some(text::filter_bad_day(self.lang, day));
+            return;
+        }
+        if url.encode_utf16().count() > archives::URL_FILTER_MAX {
+            self.shelf.said = Some(text::filter_long_url(self.lang).to_owned());
+            return;
+        }
+        let conds = Conditions {
+            url: url.to_owned(),
+            since: since.to_owned(),
+            until: until.to_owned(),
+            complete: draft.complete,
+        };
+        if conds != self.shelf.conds {
+            self.shelf = Shelf {
+                conds: conds.clone(),
+                ..Shelf::default()
+            };
+            self.path = Screen::Archives.path();
+            self.effects
+                .push(Effect::Visit(format!("{}{}", self.path, self.query())));
+        }
+        self.shelf.draft = conds;
+        self.shelf.said = None;
+        self.shelf.stale = true;
+    }
+
+    /// クロールを始められない人か（分かっている時だけ）。capture-ledger は、始められない人が絞ると、空の一覧で答える
+    /// ので、その人には、条件も、続きも送らない（capture-workbench と同じ）。
+    fn viewer(&self) -> bool {
+        self.can_submit == Some(false)
+    }
+
+    /// capture-ledger へ送る条件（始められない人なら、無し）。
+    fn sent_conditions(&self) -> Conditions {
+        if self.viewer() {
+            Conditions::default()
+        } else {
+            self.shelf.conds.clone()
+        }
+    }
+
+    /// アーカイブの画面が、読み直しを待っていれば、訊く。頭が先で、押してあった「続き」は、その後。
+    fn ask_archives(&mut self) {
+        match &self.screen {
+            Some(Screen::Archives) if self.shelf.stale && self.shelf.waiting.is_none() => {
+                let target = self
+                    .sent_conditions()
+                    .ledger_path(None, self.calendar.midnight);
+                self.shelf.stale = false;
+                self.shelf.asked_at = self.now;
+                self.shelf.waiting = Some((target.clone(), false));
+                self.effects.push(Effect::Ask(Ask::Archives(target)));
+            }
+            Some(Screen::Archives) if self.shelf.want_more && self.shelf.waiting.is_none() => {
+                self.shelf.want_more = false;
+                // 続きが在り、始められる人の時だけ。
+                if let Some(next) = self.shelf.next.as_ref().filter(|_| !self.viewer()) {
+                    let target = self
+                        .shelf
+                        .conds
+                        .ledger_path(Some(next), self.calendar.midnight);
+                    self.shelf.waiting = Some((target.clone(), true));
+                    self.effects.push(Effect::Ask(Ask::Archives(target)));
+                }
+            }
+            Some(Screen::Archive(id)) if self.viewing.stale && !self.viewing.waiting => {
+                self.viewing.stale = false;
+                self.viewing.waiting = true;
+                self.effects.push(Effect::Ask(Ask::Archive(id.clone())));
+            }
+            _ => {}
         }
     }
 
@@ -483,6 +697,16 @@ impl App {
             // 始めてよいかを訊けなかった時は、分からないまま（始める時に、capture-ledger が断れば、その訳を出す）。
             Answer::Me(result) => {
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
+                // 始められない人と分かった: 絞りの条件を付けて訊いていたら、条件を外して、読み直す（付けた答えは、空）。
+                if self.viewer() && self.shelf.conds.any() {
+                    let conds = self.shelf.conds.clone();
+                    self.shelf = Shelf {
+                        draft: conds.clone(),
+                        conds,
+                        stale: true,
+                        ..Shelf::default()
+                    };
+                }
             }
             Answer::Started(result) => self.started(result),
             Answer::Check { target, result } => {
@@ -501,6 +725,60 @@ impl App {
                         Check::Failed(text::trouble(self.lang, &trouble))
                     }
                 };
+            }
+            Answer::Archives { target, result } => {
+                // 条件を替えた後に届いた、前の答えは捨てる。
+                let more = match &self.shelf.waiting {
+                    Some((waiting, more)) if *waiting == target => *more,
+                    _ => return,
+                };
+                self.shelf.waiting = None;
+                match result.map(|body| archives::list(&body)) {
+                    Ok(Ok(read)) => {
+                        let shelf = &mut self.shelf;
+                        if more {
+                            // 続き: 後ろに継ぐ（頭と重なる行は、落とす）。
+                            let later = std::mem::take(&mut shelf.later);
+                            shelf.later = archives::carry_rows(later, &shelf.head, read.rows);
+                            shelf.next = read.next;
+                            shelf.read_on = true;
+                        } else {
+                            // 頭: 続きを読んだ後なら、前の頭から押し出された行を、続きへ移して残す（印は、続きの物の
+                            // まま）。続きを読んでいなければ、印は、頭の答えの物。
+                            let previous = std::mem::replace(&mut shelf.head, read.rows);
+                            if shelf.read_on {
+                                let later = std::mem::take(&mut shelf.later);
+                                shelf.later = archives::carry_rows(previous, &shelf.head, later);
+                            } else {
+                                shelf.next = read.next;
+                            }
+                        }
+                        shelf.rows = archives::join_rows(shelf.head.clone(), shelf.later.clone());
+                        shelf.said = None;
+                    }
+                    Ok(Err(error)) => {
+                        let trouble = Trouble::Unreadable(error.0);
+                        self.shelf.said = Some(text::trouble(self.lang, &trouble));
+                    }
+                    Err(refusal) => self.shelf.said = Some(self.refusal_text(refusal)),
+                }
+            }
+            Answer::Archive { id, result } => {
+                if self.viewing.id != id || !self.viewing.waiting {
+                    return;
+                }
+                self.viewing.waiting = false;
+                match result.map(|body| archives::one(&body)) {
+                    Ok(Ok(archive)) => {
+                        self.viewing.archive = Some(archive);
+                        self.viewing.said = None;
+                    }
+                    Ok(Err(error)) => {
+                        let trouble = Trouble::Unreadable(error.0);
+                        self.viewing.said = Some(text::trouble(self.lang, &trouble));
+                    }
+                    Err(refusal) => self.viewing.said = Some(self.refusal_text(refusal)),
+                }
             }
             Answer::Crawl {
                 crawl,
@@ -715,6 +993,12 @@ impl App {
         self.sync_check();
     }
 
+    /// アーカイブの一覧の絞りの欄に `draft` を書いて、「絞る」を押したのと同じ事をする。
+    pub fn filter(&mut self, draft: Conditions) {
+        self.shelf.draft = draft;
+        self.apply_filter();
+    }
+
     /// 「新しいクロール」の「クロールを始める」を押したのと同じ事をする。
     pub fn press_start(&mut self) {
         self.submit_form();
@@ -897,9 +1181,21 @@ impl App {
         } else {
             CRAWLS_PACE_IDLE
         };
+        // アーカイブの一覧の頭は、クロールの一覧と同じ間で読み直す（答えを待つ間・読み直すと決まっている間は、数えない）。
+        let shelf_due = (self.screen == Some(Screen::Archives)
+            && self.shelf.waiting.is_none()
+            && !self.shelf.stale)
+            .then_some(self.shelf.asked_at + crawls_pace);
+        if shelf_due.is_some_and(|due| due <= now) {
+            self.shelf.stale = true;
+        }
+        self.ask_archives();
         let mut next: Option<f64> = None;
         let mut wait_until =
             |due: f64| next = Some(next.map_or(due - now, |next| next.min(due - now)));
+        if let Some(due) = shelf_due.filter(|due| *due > now) {
+            wait_until(due);
+        }
         if !self.crawls_waiting {
             match self.crawls_asked.map(|at| at + crawls_pace) {
                 Some(due) if due > now => wait_until(due),
@@ -1062,6 +1358,7 @@ impl App {
                 "start",
                 if self.prompt.busy { "sending" } else { "idle" }.to_owned(),
             ),
+            ("archives", self.shelf.rows.len().to_string()),
             (
                 "check",
                 match &self.check {
@@ -1141,6 +1438,9 @@ impl App {
         let mut wanted = None;
         let mut more = false;
         let mut start = false;
+        // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
+        let mut shelved = (false, false, false, false);
+        let mut shot = None;
         CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
@@ -1168,13 +1468,47 @@ impl App {
                         allowed: self.can_submit,
                         said: self.prompt.said.as_ref(),
                     };
-                    let acts = views::table::show(
-                        ui, self.lang, palette, &self.data, screen, pane, starting,
-                    );
+                    // アーカイブを読むのは、サインインしている時だけ（作り物のデータに、アーカイブは無い）。
+                    let live = matches!(self.session, Session::In(_));
+                    let sample = (!live).then(|| text::archives_sample(self.lang));
+                    let viewer = self.can_submit == Some(false);
+                    let shelf = &mut self.shelf;
+                    let asking = shelf.stale || shelf.waiting.is_some();
+                    let listing = ArchivesPane {
+                        // 始められない人には、条件を掛けていない（URL に在っても、送っていない）。
+                        filtered: shelf.conds.any() && !viewer,
+                        ignored: shelf.conds.any() && viewer,
+                        draft: &mut shelf.draft,
+                        rows: &shelf.rows,
+                        more: shelf.next.is_some(),
+                        // 「読んでいる」と出すのは、初めて読む時だけ（間を置いた読み直しのたびには、出さない）。
+                        loading: live && asking && shelf.rows.is_empty(),
+                        more_busy: shelf.want_more || matches!(shelf.waiting, Some((_, true))),
+                        said: shelf.said.as_deref().or(sample),
+                        viewer,
+                        offset: self.calendar.offset,
+                    };
+                    let viewing = &self.viewing;
+                    let one = ArchivePane {
+                        archive: viewing.archive.as_ref(),
+                        loading: live && (viewing.stale || viewing.waiting),
+                        said: viewing.said.as_deref().or(sample),
+                        offset: self.calendar.offset,
+                    };
+                    let panes = Panes {
+                        crawl: pane,
+                        start: starting,
+                        archives: listing,
+                        archive: one,
+                    };
+                    let acts =
+                        views::table::show(ui, self.lang, palette, &self.data, screen, panes);
                     pressed = acts.chosen;
                     wanted = acts.go;
                     more = acts.more;
                     start = acts.start;
+                    shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
+                    shot = acts.shot;
                 }
                 View::Deck => {
                     let acts = views::deck::show(
@@ -1222,6 +1556,27 @@ impl App {
         if start {
             self.submit_form();
             ui.ctx().request_repaint();
+        }
+        let (filter, clear, reload, more_archives) = shelved;
+        if clear {
+            self.shelf.draft = Conditions::default();
+        }
+        if filter || clear {
+            self.apply_filter();
+        }
+        if reload {
+            self.shelf.stale = true;
+        }
+        if more_archives {
+            self.shelf.want_more = true;
+        }
+        if filter || clear || reload || more_archives {
+            ui.ctx().request_repaint();
+        }
+        if let Some(id) = shot {
+            self.effects.push(Effect::Open(format!(
+                "/api/archives/{id}/screenshots/after-load"
+            )));
         }
         if self.screen == Some(Screen::Start) {
             // 欄が替わっていたら、確かめを頼む時を決める（次の回の時計が、その時に訊く）。

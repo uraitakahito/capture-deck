@@ -77,6 +77,11 @@ impl Shell {
         {
             app.set_key_seed(seed);
         }
+        // 日の境と、表の時刻は、この端末の暦。
+        app.set_calendar(crate::Calendar {
+            midnight: local_midnight,
+            offset: local_offset,
+        });
         let shell = Self {
             app,
             written: RefCell::default(),
@@ -155,6 +160,14 @@ impl Shell {
             }
             Effect::Ask(Ask::Crawls) => self.ask("/api/crawls".to_owned(), Answer::Crawls),
             Effect::Ask(Ask::Me) => self.ask("/api/me".to_owned(), Answer::Me),
+            Effect::Ask(Ask::Archives(target)) => {
+                let url = target.clone();
+                self.ask(url, move |result| Answer::Archives { target, result });
+            }
+            Effect::Ask(Ask::Archive(id)) => {
+                let url = format!("/api/archives/{id}");
+                self.ask(url, move |result| Answer::Archive { id, result });
+            }
             Effect::Ask(Ask::Check(target)) => {
                 let url = target.clone();
                 self.ask(url, move |result| Answer::Check { target, result });
@@ -321,4 +334,23 @@ async fn send(url: &str, lang: Lang, post: Option<(&str, &str)>) -> Result<Strin
     } else {
         Err(Refusal::Status { status, body })
     }
+}
+
+/// `day`（`YYYY-MM-DD`）の `after` 日後の、端末の暦の 0 時（ISO の字）。ブラウザの `Date` に任せる（夏時間の境も、
+/// ブラウザが決める）。
+fn local_midnight(day: &str, after: i64) -> Option<String> {
+    let mut parts = day.split('-').map(|part| part.parse::<i32>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    let date = js_sys::Date::new_with_year_month_day(
+        u32::try_from(year).ok()?,
+        month - 1,
+        day + i32::try_from(after).ok()?,
+    );
+    Some(String::from(date.to_iso_string()))
+}
+
+/// その時刻（UNIX のミリ秒）の、端末の暦の UTC からのずれ（東が正。分）。
+fn local_offset(at_ms: i64) -> i32 {
+    let date = js_sys::Date::new(&JsValue::from_f64(at_ms as f64));
+    -(date.get_timezone_offset() as i32)
 }

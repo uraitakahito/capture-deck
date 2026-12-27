@@ -295,7 +295,7 @@ pub const MAX_CHECK_TARGET: usize = 8 * 1024;
 
 /// query の値として運べる形にする（`application/x-www-form-urlencoded`。ブラウザの `URLSearchParams` と同じ決め:
 /// 英数字と `*-._` はそのまま、空白は `+`、ほかは UTF-8 の byte を `%XX`）。
-fn form_encode(text: &str) -> String {
+pub(crate) fn form_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {

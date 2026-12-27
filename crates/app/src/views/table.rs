@@ -7,7 +7,7 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
-use super::{CrawlPane, Data, StartPane, TableActs, page_color, start, state_color};
+use super::{CrawlPane, Data, Panes, TableActs, archives, page_color, start, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -18,8 +18,7 @@ pub fn show(
     palette: &Palette,
     data: &Data,
     screen: &Screen,
-    pane: CrawlPane<'_>,
-    starting: StartPane<'_>,
+    panes: Panes<'_>,
 ) -> TableActs {
     let mut acts = TableActs::default();
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
@@ -52,9 +51,13 @@ pub fn show(
         });
     });
     match screen {
-        Screen::Crawls | Screen::Crawl(_) => crawls(ui, lang, palette, data, pane, &mut acts),
-        Screen::Start => start::show(ui, lang, palette, starting, &mut acts),
-        Screen::Archives | Screen::Archive(_) | Screen::Check { .. } => {
+        Screen::Crawls | Screen::Crawl(_) => {
+            crawls(ui, lang, palette, data, panes.crawl, &mut acts);
+        }
+        Screen::Start => start::show(ui, lang, palette, panes.start, &mut acts),
+        Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
+        Screen::Archive(id) => archives::one(ui, lang, palette, id, panes.archive, &mut acts),
+        Screen::Check { .. } => {
             ui.label(RichText::new(text::coming(lang)).color(palette.mute));
         }
     }
