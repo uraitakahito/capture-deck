@@ -95,12 +95,16 @@ pub struct ArchivesPane<'a> {
     pub draft: &'a mut capture_deck_core::archives::Conditions,
     /// 条件を掛けている。
     pub filtered: bool,
+    /// URL に条件が在るのに、掛けていない（クロールを始められない人）。
+    pub ignored: bool,
     /// 読めた行。
     pub rows: &'a [capture_deck_core::archives::Archive],
     /// 続きが在る。
     pub more: bool,
-    /// 読んでいる途中。
+    /// 初めて読んでいる途中（行が、まだ無い）。
     pub loading: bool,
+    /// 続きを読んでいる途中。
+    pub more_busy: bool,
     /// 訳（欄を読めない・訊けなかった）。
     pub said: Option<&'a str>,
     /// クロールを始められない人（絞りと続きを使えない）。
@@ -540,9 +544,11 @@ mod tests {
                     archives: ArchivesPane {
                         draft: &mut capture_deck_core::archives::Conditions::default(),
                         filtered: false,
+                        ignored: false,
                         rows: &[],
                         more: false,
                         loading: false,
+                        more_busy: false,
                         said: None,
                         viewer: false,
                         offset: |_| 0,

@@ -2182,15 +2182,16 @@ fn archive_item(at: usize) -> serde_json::Value {
         "waczComplete": if at == 1 { serde_json::Value::Null } else { serde_json::json!(at != 2) },
         "capturedAt": "2026-12-27T00:13:05.123Z",
         "objectKey": format!("archives/{at}.wacz"),
-        "screenshot": if at == 0 { serde_json::json!({ "at": "after-load" }) } else { serde_json::Value::Null },
+        "screenshot": if at == 0 { serde_json::json!({ "stage": "after-load", "bytes": 4096 }) } else { serde_json::Value::Null },
     })
 }
 
-/// 表の「アーカイブ」を開いた画面（サインインして、始めてよいと分かっている）。
+/// 表の「アーカイブ」を開いた画面（サインインして、始めてよいと分かっている）。走っているクロールは無い（読み直しの
+/// 間は、30 秒）。
 fn archives_open(search: &str) -> App {
     let mut app = App::new(Lang::Ja, "/archives", search);
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
-    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
     app.tell(Answer::Me(Ok(
         r#"{"subject":"alice","canSubmit":true}"#.to_owned()
     )));
@@ -2246,7 +2247,7 @@ fn アーカイブを開くと_一覧を訊いて出し_続きを読める() {
     // 続きが無くなったら、ボタンを出さない。
     assert!(harness.query_by_label("続きを読む").is_none());
 
-    // 読み直す: 頭から読み直す（続きで読んだ行は、捨てる）。
+    // 読み直す: 頭を読み直す。続きで読んだ行と、頭から押し出された行は、残す（新しい頭が 3 行でも、70 行のまま）。
     harness.get_by_label("読み直す").click();
     harness.run_steps(3);
     assert_eq!(
@@ -2255,9 +2256,38 @@ fn アーカイブを開くと_一覧を訊いて出し_続きを読める() {
     );
     harness.state_mut().tell(Answer::Archives {
         target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 3, Some(&archive_key(2)))),
+    });
+    assert_eq!(harness.state().status()["archives"], "70");
+    harness.run_steps(3);
+    // 続きの印は、続きの答えの物のまま（頭の答えの印に、戻さない）。
+    assert!(harness.query_by_label("続きを読む").is_none());
+}
+
+#[test]
+fn アーカイブの頭は_間を置いて読み直し_新しい行を頭に足す() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(1, 3, None)),
+    });
+    // 間（走っているクロールが無ければ 30 秒）が過ぎるまでは、訊かない。
+    app.tick(1.0 + CRAWLS_PACE_IDLE - 0.1);
+    assert_eq!(archive_asks(&mut app), []);
+    app.tick(1.0 + CRAWLS_PACE_IDLE);
+    assert_eq!(archive_asks(&mut app), [asks_archives("/api/archives")]);
+    // 新しいアーカイブ（0 番）が、頭に入った。
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
         result: Ok(archives_json(0, 3, None)),
     });
-    assert_eq!(harness.state().status()["archives"], "3");
+    assert_eq!(app.status()["archives"], "3");
+    // ほかの画面に居る間は、読み直さない。
+    app.open("/crawls", "?view=table");
+    app.tick(500.0);
+    assert_eq!(archive_asks(&mut app), []);
 }
 
 #[test]
@@ -2434,20 +2464,74 @@ fn 一覧から開いたアーカイブは_答えの前に_読めている行を
 }
 
 #[test]
-fn クロールを始められない人には_絞りと続きを出さない() {
-    let mut app = archives_open("?view=table");
+fn クロールを始められない人には_絞りと続きを出さず_url_の条件も送らない() {
+    // 絞りの付いた URL（人から送られた link）を開いた。始められるかは、まだ分かっていない。
+    let mut app = App::new(Lang::Ja, "/archives", "?view=table&complete=no");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.take_effects();
+    app.tick(1.0);
+    assert_eq!(
+        archive_asks(&mut app),
+        [asks_archives("/api/archives?complete=no")]
+    );
+    // 始められない人と分かった: capture-ledger は、その人が絞ると、空で答える。条件を外して、読み直す。
     app.tell(Answer::Me(Ok(
         r#"{"subject":"alice","canSubmit":false}"#.to_owned()
     )));
-    app.tick(1.0);
+    app.tick(2.0);
+    assert_eq!(archive_asks(&mut app), [asks_archives("/api/archives")]);
+    // 条件を付けた方の答え（空）が、後から届いても、受けない。
+    app.tell(Answer::Archives {
+        target: "/api/archives?complete=no".to_owned(),
+        result: Ok(archives_json(0, 0, None)),
+    });
     app.tell(Answer::Archives {
         target: "/api/archives".to_owned(),
         result: Ok(archives_json(0, 50, Some(&archive_key(49)))),
     });
-    let harness = harness(app);
+    assert_eq!(app.status()["archives"], "50");
+    let mut harness = harness(app);
     assert!(harness.query_by_label("絞る").is_none());
     assert!(harness.query_by_label("続きを読む").is_none());
-    harness.get_by_label("読み直す");
+    harness.get_by_label("この URL の絞りの条件は、使っていない");
+    // 読み直しも、条件を付けない。
+    harness.state_mut().take_effects();
+    harness.get_by_label("読み直す").click();
+    harness.run_steps(3);
+    assert_eq!(
+        archive_asks(harness.state_mut()),
+        [asks_archives("/api/archives")]
+    );
+}
+
+#[test]
+fn 撮らなかった絵と_傷の在る絵には_開くボタンを出さず_訳を出す() {
+    let id = archive_key(0);
+    for (shot, said) in [
+        (
+            serde_json::json!({ "stage": "after-load", "skipped": "too-large", "bytes": 9 }),
+            "絵は、撮らなかった（too-large）",
+        ),
+        (
+            serde_json::json!({ "stage": "after-load", "problem": "digest mismatch" }),
+            "絵に、傷が在る（digest mismatch）",
+        ),
+    ] {
+        let mut app = App::new(Lang::Ja, &format!("/archives/{id}"), "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(crawls_json(1))));
+        app.tick(1.0);
+        let mut item = archive_item(0);
+        item["screenshot"] = shot;
+        app.tell(Answer::Archive {
+            id: id.clone(),
+            result: Ok(serde_json::json!({ "archive": item }).to_string()),
+        });
+        let harness = harness(app);
+        harness.get_by_label(said);
+        assert!(harness.query_by_label("絵を新しいタブで開く").is_none());
+    }
 }
 
 #[test]

@@ -102,13 +102,21 @@ struct Shelf {
     conds: Conditions,
     /// 絞りの欄に書いている字。
     draft: Conditions,
-    /// 読めた行と、続きの印。
+    /// 頭のページの行・続きで読んだ行と、その 2 つを継いだ、出す行。
+    head: Vec<Archive>,
+    later: Vec<Archive>,
     rows: Vec<Archive>,
+    /// 続きの印。続きを読んだ後は、続きの答えの印を持ち続ける（頭を読み直しても、替えない）。
     next: Option<Next>,
+    read_on: bool,
     /// 答えを待っている行き先と、それが続きか。
     waiting: Option<(String, bool)>,
-    /// 頭から読み直す（画面を開いた・条件を替えた・「読み直す」を押した）。
+    /// 頭を読み直す（画面を開いた・条件を替えた・「読み直す」を押した・前に読んでから、間が過ぎた）。
     stale: bool,
+    /// 頭を、最後に訊いた時刻。
+    asked_at: f64,
+    /// 「続きを読む」を押した（頭の答えを待っている間に押されたら、その後で訊く）。
+    want_more: bool,
     /// 訳（欄を読めない・訊けなかった）。
     said: Option<String>,
 }
@@ -526,27 +534,44 @@ impl App {
         self.shelf.stale = true;
     }
 
-    /// アーカイブの一覧の続きを訊く（続きが在り、答えを待っていない時だけ）。
-    fn more_archives(&mut self) {
-        let (Some(next), None) = (&self.shelf.next, &self.shelf.waiting) else {
-            return;
-        };
-        let target = self
-            .shelf
-            .conds
-            .ledger_path(Some(next), self.calendar.midnight);
-        self.shelf.waiting = Some((target.clone(), true));
-        self.effects.push(Effect::Ask(Ask::Archives(target)));
+    /// クロールを始められない人か（分かっている時だけ）。capture-ledger は、始められない人が絞ると、空の一覧で答える
+    /// ので、その人には、条件も、続きも送らない（capture-workbench と同じ）。
+    fn viewer(&self) -> bool {
+        self.can_submit == Some(false)
     }
 
-    /// アーカイブの画面が、読み直しを待っていれば、訊く。
+    /// capture-ledger へ送る条件（始められない人なら、無し）。
+    fn sent_conditions(&self) -> Conditions {
+        if self.viewer() {
+            Conditions::default()
+        } else {
+            self.shelf.conds.clone()
+        }
+    }
+
+    /// アーカイブの画面が、読み直しを待っていれば、訊く。頭が先で、押してあった「続き」は、その後。
     fn ask_archives(&mut self) {
         match &self.screen {
             Some(Screen::Archives) if self.shelf.stale && self.shelf.waiting.is_none() => {
-                let target = self.shelf.conds.ledger_path(None, self.calendar.midnight);
+                let target = self
+                    .sent_conditions()
+                    .ledger_path(None, self.calendar.midnight);
                 self.shelf.stale = false;
+                self.shelf.asked_at = self.now;
                 self.shelf.waiting = Some((target.clone(), false));
                 self.effects.push(Effect::Ask(Ask::Archives(target)));
+            }
+            Some(Screen::Archives) if self.shelf.want_more && self.shelf.waiting.is_none() => {
+                self.shelf.want_more = false;
+                // 続きが在り、始められる人の時だけ。
+                if let Some(next) = self.shelf.next.as_ref().filter(|_| !self.viewer()) {
+                    let target = self
+                        .shelf
+                        .conds
+                        .ledger_path(Some(next), self.calendar.midnight);
+                    self.shelf.waiting = Some((target.clone(), true));
+                    self.effects.push(Effect::Ask(Ask::Archives(target)));
+                }
             }
             Some(Screen::Archive(id)) if self.viewing.stale && !self.viewing.waiting => {
                 self.viewing.stale = false;
@@ -672,6 +697,16 @@ impl App {
             // 始めてよいかを訊けなかった時は、分からないまま（始める時に、capture-ledger が断れば、その訳を出す）。
             Answer::Me(result) => {
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
+                // 始められない人と分かった: 絞りの条件を付けて訊いていたら、条件を外して、読み直す（付けた答えは、空）。
+                if self.viewer() && self.shelf.conds.any() {
+                    let conds = self.shelf.conds.clone();
+                    self.shelf = Shelf {
+                        draft: conds.clone(),
+                        conds,
+                        stale: true,
+                        ..Shelf::default()
+                    };
+                }
             }
             Answer::Started(result) => self.started(result),
             Answer::Check { target, result } => {
@@ -701,12 +736,24 @@ impl App {
                 match result.map(|body| archives::list(&body)) {
                     Ok(Ok(read)) => {
                         let shelf = &mut self.shelf;
-                        shelf.rows = if more {
-                            archives::join_rows(std::mem::take(&mut shelf.rows), read.rows)
+                        if more {
+                            // 続き: 後ろに継ぐ（頭と重なる行は、落とす）。
+                            let later = std::mem::take(&mut shelf.later);
+                            shelf.later = archives::carry_rows(later, &shelf.head, read.rows);
+                            shelf.next = read.next;
+                            shelf.read_on = true;
                         } else {
-                            read.rows
-                        };
-                        shelf.next = read.next;
+                            // 頭: 続きを読んだ後なら、前の頭から押し出された行を、続きへ移して残す（印は、続きの物の
+                            // まま）。続きを読んでいなければ、印は、頭の答えの物。
+                            let previous = std::mem::replace(&mut shelf.head, read.rows);
+                            if shelf.read_on {
+                                let later = std::mem::take(&mut shelf.later);
+                                shelf.later = archives::carry_rows(previous, &shelf.head, later);
+                            } else {
+                                shelf.next = read.next;
+                            }
+                        }
+                        shelf.rows = archives::join_rows(shelf.head.clone(), shelf.later.clone());
                         shelf.said = None;
                     }
                     Ok(Err(error)) => {
@@ -1134,10 +1181,21 @@ impl App {
         } else {
             CRAWLS_PACE_IDLE
         };
+        // アーカイブの一覧の頭は、クロールの一覧と同じ間で読み直す（答えを待つ間・読み直すと決まっている間は、数えない）。
+        let shelf_due = (self.screen == Some(Screen::Archives)
+            && self.shelf.waiting.is_none()
+            && !self.shelf.stale)
+            .then_some(self.shelf.asked_at + crawls_pace);
+        if shelf_due.is_some_and(|due| due <= now) {
+            self.shelf.stale = true;
+        }
         self.ask_archives();
         let mut next: Option<f64> = None;
         let mut wait_until =
             |due: f64| next = Some(next.map_or(due - now, |next| next.min(due - now)));
+        if let Some(due) = shelf_due.filter(|due| *due > now) {
+            wait_until(due);
+        }
         if !self.crawls_waiting {
             match self.crawls_asked.map(|at| at + crawls_pace) {
                 Some(due) if due > now => wait_until(due),
@@ -1413,15 +1471,21 @@ impl App {
                     // アーカイブを読むのは、サインインしている時だけ（作り物のデータに、アーカイブは無い）。
                     let live = matches!(self.session, Session::In(_));
                     let sample = (!live).then(|| text::archives_sample(self.lang));
+                    let viewer = self.can_submit == Some(false);
                     let shelf = &mut self.shelf;
+                    let asking = shelf.stale || shelf.waiting.is_some();
                     let listing = ArchivesPane {
-                        filtered: shelf.conds.any(),
+                        // 始められない人には、条件を掛けていない（URL に在っても、送っていない）。
+                        filtered: shelf.conds.any() && !viewer,
+                        ignored: shelf.conds.any() && viewer,
                         draft: &mut shelf.draft,
                         rows: &shelf.rows,
                         more: shelf.next.is_some(),
-                        loading: live && (shelf.stale || shelf.waiting.is_some()),
+                        // 「読んでいる」と出すのは、初めて読む時だけ（間を置いた読み直しのたびには、出さない）。
+                        loading: live && asking && shelf.rows.is_empty(),
+                        more_busy: shelf.want_more || matches!(shelf.waiting, Some((_, true))),
                         said: shelf.said.as_deref().or(sample),
-                        viewer: self.can_submit == Some(false),
+                        viewer,
                         offset: self.calendar.offset,
                     };
                     let viewing = &self.viewing;
@@ -1504,7 +1568,7 @@ impl App {
             self.shelf.stale = true;
         }
         if more_archives {
-            self.more_archives();
+            self.shelf.want_more = true;
         }
         if filter || clear || reload || more_archives {
             ui.ctx().request_repaint();

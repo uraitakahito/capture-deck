@@ -2,7 +2,7 @@
 //!
 //! 絞りの条件と、capture-ledger への問い合わせは、[`capture_deck_core::archives`] が決める（capture-workbench の
 //! 「アーカイブ」と同じ決め）。一覧の中に、絵は出さない（1 つの画面から、新しいタブで開く）。
-use capture_deck_core::archives::{Archive, Complete, local_clock};
+use capture_deck_core::archives::{Archive, Complete, Shot, local_clock};
 use capture_deck_core::screen::{Profile, Screen, is_id};
 use egui::{RichText, ScrollArea, TextEdit, Ui};
 
@@ -46,6 +46,13 @@ pub fn list(
             "絞りと続きは、クロールを始められる人だけが使える（新しい 50 件を出している）",
             "Filters and paging need permission to start crawls (showing the newest 50)",
         )));
+        if pane.ignored {
+            ui.label(mute(t(
+                lang,
+                "この URL の絞りの条件は、使っていない",
+                "The filters in this URL are not applied",
+            )));
+        }
     } else {
         let draft = pane.draft;
         ui.horizontal(|ui| {
@@ -106,20 +113,21 @@ pub fn list(
         // タブの名（アーカイブ）と、同じ字にしない。
         ui.label(RichText::new(t(lang, "読めた件数", "Loaded")).color(palette.mute));
         ui.label(RichText::new(pane.rows.len().to_string()).color(palette.fg));
-        if pane.loading {
+        if pane.loading || pane.more_busy {
             ui.label(mute(t(lang, "読んでいる…", "Loading…")));
-        } else {
-            if pane.more
-                && !pane.viewer
-                && ui
-                    .small_button(t(lang, "続きを読む", "Load more"))
-                    .clicked()
-            {
-                acts.more_archives = true;
-            }
-            if ui.small_button(t(lang, "読み直す", "Reload")).clicked() {
-                acts.reload = true;
-            }
+        }
+        // 続きを読んでいる間は、もう 1 度押せない。
+        if pane.more
+            && !pane.viewer
+            && !pane.more_busy
+            && ui
+                .small_button(t(lang, "続きを読む", "Load more"))
+                .clicked()
+        {
+            acts.more_archives = true;
+        }
+        if ui.small_button(t(lang, "読み直す", "Reload")).clicked() {
+            acts.reload = true;
         }
     });
     if pane.rows.is_empty() && !pane.loading && pane.said.is_none() {
@@ -242,17 +250,31 @@ pub fn one(
                 profile: Profile::Spec,
             });
         }
-        // 絵は、この画面に出さず、新しいタブで開く。
-        if archive.screenshot
-            && ui
-                .button(t(
+        // 絵は、この画面に出さず、新しいタブで開く。開けるのは、絵が在る時だけ（撮らなかった・傷が在る時は、訳を出す）。
+        match &archive.screenshot {
+            Shot::Taken => {
+                let open = t(
                     lang,
                     "絵を新しいタブで開く",
                     "Open the screenshot in a new tab",
-                ))
-                .clicked()
-        {
-            acts.shot = Some(id.to_owned());
+                );
+                if ui.button(open).clicked() {
+                    acts.shot = Some(id.to_owned());
+                }
+            }
+            Shot::Skipped(why) => {
+                ui.label(mute(&match lang {
+                    Lang::Ja => format!("絵は、撮らなかった（{why}）"),
+                    Lang::En => format!("No screenshot was taken ({why})"),
+                }));
+            }
+            Shot::Problem(problem) => {
+                ui.label(mute(&match lang {
+                    Lang::Ja => format!("絵に、傷が在る（{problem}）"),
+                    Lang::En => format!("The screenshot is damaged ({problem})"),
+                }));
+            }
+            Shot::None => {}
         }
     });
 }

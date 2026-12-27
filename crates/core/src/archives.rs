@@ -290,8 +290,41 @@ pub struct Archive {
     /// 取り込みの id・保管庫の鍵（答えに在る時だけ）。
     pub task: Option<String>,
     pub object_key: Option<String>,
-    /// 読み込みの後の絵が在るか。
-    pub screenshot: bool,
+    /// 読み込みの後の絵。
+    pub screenshot: Shot,
+}
+
+/// 読み込みの後の絵の様子（capture-workbench の `lookOf` と同じ読み方）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Shot {
+    /// 絵は無い（欄が無い・`null`・形の違う値）。
+    #[default]
+    None,
+    /// 絵が在る（開ける）。
+    Taken,
+    /// 撮らなかった（訳の字）。**訳が在れば、大きさの欄が在っても、絵にしない**。
+    Skipped(String),
+    /// 傷が在る（訳の字）。
+    Problem(String),
+}
+
+impl Shot {
+    fn read(value: Option<&Value>) -> Self {
+        let Some(shot) = value.filter(|shot| shot.get("stage").is_some_and(Value::is_string))
+        else {
+            return Self::None;
+        };
+        let text = |name: &str| shot.get(name).and_then(Value::as_str);
+        if let Some(why) = text("skipped") {
+            Self::Skipped(why.chars().take(80).collect())
+        } else if let Some(problem) = text("problem") {
+            Self::Problem(problem.chars().take(80).collect())
+        } else if shot.get("bytes").is_some_and(Value::is_number) {
+            Self::Taken
+        } else {
+            Self::None
+        }
+    }
 }
 
 /// 一覧の答えの、読めた物。
@@ -363,8 +396,23 @@ fn archive(place: &str, item: &Value) -> Result<Archive, Unreadable> {
         captured_ms: epoch_ms(captured),
         task: text("taskId").map(str::to_owned),
         object_key: text("objectKey").map(str::to_owned),
-        screenshot: item.get("screenshot").is_some_and(|shot| !shot.is_null()),
+        screenshot: Shot::read(item.get("screenshot")),
     })
+}
+
+/// 頭のページを読み直した時の、「続きで読んだ行」。続きを読んだ後に、新しいアーカイブが入ると、前の頭の終わりの行が、
+/// 新しい頭から押し出される。続きは、前の頭の印の後ろから読んであるので、押し出された行は、どちらにも無くなる。
+/// 前の頭に在って、新しい頭に無い行を、続きの頭へ移して残す（新しい頭と重なる行は、落とす）。
+pub fn carry_rows(
+    previous_head: Vec<Archive>,
+    head: &[Archive],
+    later: Vec<Archive>,
+) -> Vec<Archive> {
+    let outside = |row: &Archive| !head.iter().any(|known| known.id == row.id);
+    join_rows(
+        previous_head.into_iter().filter(outside).collect(),
+        later.into_iter().filter(outside).collect(),
+    )
 }
 
 /// 読んだ行を継ぐ。重なった行（同じ id）は、前の方（`head`）を残す。並びは `head` → `later`。
@@ -537,8 +585,43 @@ mod tests {
             "waczComplete": true,
             "capturedAt": "2026-12-27T00:13:05.123Z",
             "objectKey": format!("archives/{at}.wacz"),
-            "screenshot": { "at": "after-load" },
+            "screenshot": { "stage": "after-load", "bytes": 4096 },
         })
+    }
+
+    #[test]
+    fn 絵の欄は_大きさが在る時だけ_絵と読む() {
+        let shot = |value: Value| {
+            let mut item = item(0);
+            item["screenshot"] = value;
+            archive("x", &item).unwrap().screenshot
+        };
+        assert_eq!(
+            shot(serde_json::json!({ "stage": "after-load", "bytes": 1 })),
+            Shot::Taken
+        );
+        // 撮らなかった・傷が在る時は、絵にしない（大きさの欄が在っても）。
+        assert_eq!(
+            shot(serde_json::json!({ "stage": "after-load", "skipped": "too-large", "bytes": 9 })),
+            Shot::Skipped("too-large".to_owned())
+        );
+        assert_eq!(
+            shot(serde_json::json!({ "stage": "after-load", "problem": "digest mismatch" })),
+            Shot::Problem("digest mismatch".to_owned())
+        );
+        // 欄が無い・null・形の違う値は、絵が無い。
+        for value in [
+            Value::Null,
+            serde_json::json!("after-load"),
+            serde_json::json!({ "bytes": 1 }),
+            serde_json::json!({ "stage": "after-load" }),
+            serde_json::json!({ "stage": "after-load", "bytes": "1" }),
+        ] {
+            assert_eq!(shot(value.clone()), Shot::None, "{value}");
+        }
+        let mut gone = item(0);
+        gone.as_object_mut().unwrap().remove("screenshot");
+        assert_eq!(archive("x", &gone).unwrap().screenshot, Shot::None);
     }
 
     #[test]
@@ -565,12 +648,12 @@ mod tests {
                 captured_ms: Some(1_798_330_385_123),
                 task: Some("task-0".to_owned()),
                 object_key: Some("archives/0.wacz".to_owned()),
-                screenshot: true,
+                screenshot: Shot::Taken,
             }
         );
         // 完全かが分からない（null）は、無い。不完全（false）とは別。
         assert_eq!(read.rows[1].complete, None);
-        assert!(!read.rows[1].screenshot);
+        assert_eq!(read.rows[1].screenshot, Shot::None);
         assert_eq!(
             (read.rows[1].task.as_ref(), read.rows[1].labels.len()),
             (None, 0)
@@ -625,6 +708,29 @@ mod tests {
             one(&answer.to_string()).unwrap().url,
             "https://example.com/page-2"
         );
+    }
+
+    #[test]
+    fn 頭を読み直した時は_押し出された行を_続きへ移して残す() {
+        let row = |at: usize| archive("x", &item(at)).unwrap();
+        let ids = |rows: &[Archive]| -> Vec<String> {
+            rows.iter().map(|row| row.id[..8].to_owned()).collect()
+        };
+        // 前の頭は 1・2・3、続きは 4・5。新しいアーカイブ 0 が入って、新しい頭は 0・1・2（3 が押し出された）。
+        let later = carry_rows(
+            vec![row(1), row(2), row(3)],
+            &[row(0), row(1), row(2)],
+            vec![row(4), row(5)],
+        );
+        assert_eq!(ids(&later), ["00000003", "00000004", "00000005"]);
+        // 新しい頭と重なる行は、続きから落とす。変わっていなければ、続きは、そのまま。
+        let later = carry_rows(
+            vec![row(1), row(2)],
+            &[row(1), row(2), row(4)],
+            vec![row(4), row(5)],
+        );
+        assert_eq!(ids(&later), ["00000005"]);
+        assert_eq!(carry_rows(vec![row(1)], &[row(1)], vec![]), []);
     }
 
     #[test]
