@@ -242,6 +242,20 @@ pub fn crawls() -> Vec<Crawl> {
     ]
 }
 
+/// 作り物の、木に無い辺（もう在るページへのリンク）。決まった順で、ページの数のおよそ 1/9。親子の対は、入れない。
+pub fn cross(pages: &[Page]) -> Vec<(usize, usize)> {
+    let count = pages.len();
+    (5..count)
+        .step_by(9)
+        .filter_map(|from| {
+            let to = (from * 7 + 3) % count;
+            let tree = pages[from].parent == Some(to) || pages[to].parent == Some(from);
+            (from != to && !tree).then_some((from, to))
+        })
+        .take(400)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

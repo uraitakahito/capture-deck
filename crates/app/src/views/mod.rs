@@ -26,6 +26,9 @@ pub struct Data {
     pub spots: Vec<Spot>,
     /// 正した親の番号（`pages` と同じ並び。[`ring::parents`]）。親子の線は、`pages` の親でなく、これで引く。
     pub parents: Vec<Option<usize>>,
+    /// 木に無い辺（もう在るページへのリンク。リンクの在ったページの番号と、行き先のページの番号）と、上限で切られたか。
+    pub cross: Vec<(usize, usize)>,
+    pub cross_truncated: bool,
     /// capture-ledger の本物のクロールか（違えば、作り物のデータ）。
     pub live: bool,
     /// `pages` が、どのクロールの物か（クロールの id の全体）。まだ読んでいなければ、無い。
@@ -260,6 +263,9 @@ impl Data {
             crawls,
             spots: ring::layout(&pages),
             parents: ring::parents(&pages),
+            // 作り物のデータの、木に無い辺。
+            cross: capture_deck_core::sample::cross(&pages),
+            cross_truncated: false,
             pages,
             live: false,
             chosen: None,
@@ -359,7 +365,29 @@ impl Data {
     fn replace_pages(&mut self, pages: Vec<Page>) {
         self.spots = ring::layout(&pages);
         self.parents = ring::parents(&pages);
+        // 木に無い辺は、ページの番号で言うので、ページを替えたら、捨てる（作り物のデータは、作り直す。本物は、
+        // [`Data::set_cross`] が、続けて入れる）。
+        self.cross = if self.live {
+            Vec::new()
+        } else {
+            capture_deck_core::sample::cross(&pages)
+        };
+        self.cross_truncated = false;
         self.pages = pages;
+    }
+
+    /// クロール `crawl`（id の全体）の、木に無い辺を替える。見ているクロールの物でなければ、何もしない。番号が、
+    /// ページの数の外の辺は、落とす。
+    pub fn set_cross(&mut self, crawl: &str, cross: Vec<(usize, usize)>, truncated: bool) {
+        if self.pages_of.as_deref() != Some(crawl) || !self.pages_loaded() {
+            return;
+        }
+        let count = self.pages.len();
+        self.cross = cross
+            .into_iter()
+            .filter(|(from, to)| *from < count && *to < count)
+            .collect();
+        self.cross_truncated = truncated;
     }
 
     /// 見ているクロールのページを、読めているか。

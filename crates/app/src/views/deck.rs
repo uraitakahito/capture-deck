@@ -20,6 +20,8 @@ const SWEEP_SECONDS: f64 = 12.0;
 
 /// 出来事の流れに、1 度に描く数の上限（新しい方から）。
 const FEED_ROWS: usize = 60;
+/// 木に無い辺を描く数の上限。
+const CROSS_DRAWN: usize = 400;
 
 /// 卓を描く。`feed` は、出来事の流れ。`prompt` は、コマンドの行（打った字は、ここで書き替える）。
 ///
@@ -281,6 +283,16 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
                 Stroke::new(1.0, palette.line.gamma_multiply(dim * dense)),
             );
         }
+    }
+    // 木に無い辺（もう在るページへのリンク）: 薄い破線。数が多い時は、頭から、決めた数まで。
+    for (from, to) in data.cross.iter().take(CROSS_DRAWN) {
+        let stroke = Stroke::new(1.0, palette.warn.gamma_multiply(0.25 * dense));
+        painter.extend(egui::Shape::dashed_line(
+            &[at(*from), at(*to)],
+            stroke,
+            5.0,
+            4.0,
+        ));
     }
     // にじむ光（済んだページの点の下に敷く。待ち・取らないの点は光らせない）。
     let mut sparks = Sparks::new(rect);

@@ -21,6 +21,8 @@ const IDLE_SECONDS: f64 = 4.0;
 const MARGIN: f32 = 0.82;
 /// 指から、点に届く半径（画面の点）。
 const PICK_REACH: f32 = 14.0;
+/// 木に無い辺を描く数の上限。
+const CROSS_DRAWN: usize = 600;
 /// いつもラベルを出す起点の数の上限（起点が多いクロールで、字で埋めない）。
 const ROOT_TAGS: usize = 6;
 
@@ -239,6 +241,19 @@ pub fn show(
         };
         painter.line_segment([from, at], stroke);
     }
+    // 木に無い辺（もう在るページへのリンク）: 薄い破線。選んだページに掛かる辺は、明るく、ほかは、もっと薄く。
+    // 数が多い時は、頭から、決めた数まで。
+    for (from, to) in data.cross.iter().take(CROSS_DRAWN) {
+        let (Some((a, _)), Some((b, _))) = (seen[*from], seen[*to]) else {
+            continue;
+        };
+        let stroke = match picked {
+            Some(index) if index == *from || index == *to => Stroke::new(1.4, palette.warn),
+            Some(_) => Stroke::new(1.0, palette.warn.gamma_multiply(0.10)),
+            None => Stroke::new(1.0, palette.warn.gamma_multiply(0.28)),
+        };
+        painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 5.0, 4.0));
+    }
     // 奥から順に描く。
     let mut order: Vec<usize> = (0..points.len())
         .filter(|index| seen[*index].is_some())
@@ -344,6 +359,17 @@ pub fn show(
     if let (Some(crawl), Some(index)) = (data.watched(), data.watched_index()) {
         card(ui, "space-crawl", Align2::LEFT_TOP, rect, palette, |ui| {
             crawl_card(ui, lang, palette, crawl);
+            if !data.cross.is_empty() {
+                ui.label(
+                    RichText::new(text::cross_count(
+                        lang,
+                        data.cross.len(),
+                        data.cross_truncated,
+                    ))
+                    .color(palette.mute)
+                    .small(),
+                );
+            }
             ui.horizontal(|ui| {
                 // 一覧は、新しい順。前（新しい方）と、次（古い方）。
                 let newer = ui.add_enabled(

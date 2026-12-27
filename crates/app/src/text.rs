@@ -506,6 +506,16 @@ pub fn filter_long_url(lang: Lang) -> &'static str {
     )
 }
 
+/// 木に無い辺（もう在るページへのリンク）の数。
+pub fn cross_count(lang: Lang, count: usize, truncated: bool) -> String {
+    match (lang, truncated) {
+        (Lang::Ja, false) => format!("木に無い辺 {count}（破線）"),
+        (Lang::Ja, true) => format!("木に無い辺 {count} より多い（破線。上限で切れている）"),
+        (Lang::En, false) => format!("{count} cross links (dashed)"),
+        (Lang::En, true) => format!("more than {count} cross links (dashed, truncated)"),
+    }
+}
+
 /// 空間で選んだページの、置かれた所（深さ・起点からの歩数・子の数）。
 pub fn page_place(lang: Lang, depth: u8, steps: usize, children: usize) -> String {
     match lang {

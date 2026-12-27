@@ -2966,3 +2966,38 @@ fn 空間で_クロールを前後へ替え_表で開ける() {
         )]
     );
 }
+
+#[test]
+fn 木に無い辺を読んで_数を出し_クロールを替えたら捨てる() {
+    // 作り物のデータにも、木に無い辺が在る。
+    let sample = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
+    assert_ne!(sample.status()["cross"], "0");
+
+    // 本物: リンクの構成の答えの cross を読む（並べ替えた後の番号にする）。
+    let mut app = watching(2);
+    app.tick(1.0);
+    assert_eq!(app.status()["cross"], "0");
+    let mut body: serde_json::Value = serde_json::from_str(&links_json(4)).unwrap();
+    let ids: Vec<serde_json::Value> = body["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| page["id"].clone())
+        .collect();
+    // 子どうしの辺 2 本（向き違い）と、親子の辺（木の辺なので、落ちる）。
+    body["cross"] = serde_json::json!([[ids[1], ids[2]], [ids[2], ids[1]], [ids[1], ids[0]],]);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(body.to_string()),
+    });
+    assert_eq!(app.status()["pages"], "5");
+    assert_eq!(app.status()["cross"], "2");
+    // 空間のカードに、数を出す。
+    app.open("/crawls", "?view=space&motion=off");
+    let mut harness = harness(app);
+    harness.get_by_label("木に無い辺 2（破線）");
+    // 見るクロールを替えたら、前のクロールの辺は、捨てる。
+    harness.get_by_label("古い方 ▶").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["cross"], "0");
+}

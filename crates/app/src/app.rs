@@ -752,7 +752,7 @@ impl App {
             }
             Answer::Links { crawl, result } => {
                 // いちばん新しく訊いた物の答えだけを受ける（見るクロールを替えた後に届いた、前の答えは捨てる）。
-                let read = result.map(|body| ledger::links(&body));
+                let read = result.map(|body| ledger::graph(&body));
                 match &mut self.links_asked {
                     Some(asked) if asked.crawl == crawl && asked.waiting => {
                         asked.waiting = false;
@@ -770,13 +770,16 @@ impl App {
                     _ => return,
                 }
                 match read {
-                    Ok(Ok(pages)) => {
+                    Ok(Ok(graph)) => {
+                        let pages = graph.pages;
                         // 同じクロールのページを、前に読んでいる時だけ比べる（初めて読んだ時は、みな「前から在った」）。
                         if self.data.pages_of.as_deref() == Some(crawl.as_str()) {
                             let events = events::pages(&self.data.pages, &pages);
                             self.feed.push(self.now, events);
                         }
                         self.data.set_pages(&crawl, pages);
+                        self.data
+                            .set_cross(&crawl, graph.cross, graph.cross_truncated);
                         self.troubles.links = None;
                     }
                     Ok(Err(error)) => {
@@ -1481,6 +1484,7 @@ impl App {
             ),
             ("crawls", self.data.crawls.len().to_string()),
             ("pages", self.data.pages.len().to_string()),
+            ("cross", self.data.cross.len().to_string()),
             (
                 "watched",
                 self.data
