@@ -7,6 +7,7 @@ use capture_deck_app::{
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
+use capture_deck_core::screen::Profile;
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -1280,8 +1281,9 @@ fn url_の_path_で_画面を開く_表だけの画面は_表で開く() {
             "archive" => {
                 harness.get_by_label("← アーカイブの一覧へ");
             }
+            // 検証は、profile の切り替えと、検証し直すボタンを出す。
             "check" => {
-                harness.get_by_label("この画面は、まだ作っている途中");
+                harness.get_by_label("検証し直す");
             }
             _ => {}
         }
@@ -2549,4 +2551,239 @@ fn サインインの戻り先に_絞りの条件を残す() {
             "/login?back=%2Farchives%3Fview%3Dtable%26complete%3Dunknown".to_owned()
         )]
     );
+}
+
+/// 検証の報告（作り物）。`rules` は、rule の名と結果。落ちた rule には、指摘を 1 件付ける。
+fn report_json(profile: &str, rules: &[(&str, &str)]) -> String {
+    let rules: Vec<_> = rules
+        .iter()
+        .map(|(name, outcome)| {
+            serde_json::json!({
+                "rule": name,
+                "outcome": outcome,
+                "counts": { "error": u8::from(*outcome == "failed"), "warning": u8::from(*outcome == "warned"), "info": 0 },
+                "conformance": "MUST",
+                "description": format!("{name} の説明"),
+                "docs": [{ "label": "WACZ 1.1.1", "url": "https://example.com/wacz" }],
+                "reason": if *outcome == "skipped" { serde_json::json!("profile-version") } else { serde_json::Value::Null },
+                "range": if *outcome == "skipped" { serde_json::json!(">=1.11.0") } else { serde_json::Value::Null },
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "validatorVersion": "0.63.0",
+        "profile": { "name": profile },
+        "summary": { "passed": 0, "failed": 0, "warnings": 0, "info": 0, "durationMs": 41.6 },
+        "issues": [{
+            "rule": "cdxj/offsets", "severity": "error", "message": "位置が合わない",
+            "location": { "entry": "indexes/index.cdx", "line": 3, "offset": 120 },
+            "specUrl": "https://example.com/spec#cdxj",
+        }],
+        "entries": [
+            { "path": "datapackage.json", "present": true, "uncompressedSize": 812, "issues": [] },
+            { "path": "pages/pages.jsonl", "present": false, "issues": [] },
+        ],
+        "rules": rules,
+        "stats": { "warcRecordCount": 12, "warcArchiveBytes": 3456, "hosts": ["example.com", "example.org"] },
+    })
+    .to_string()
+}
+
+/// 表の「検証」を開いた画面（サインインしている）。`tail` は、path の終わり（profile。既定なら空）。
+fn check_open(tail: &str) -> App {
+    let mut app = App::new(
+        Lang::Ja,
+        &format!("/check/{}{tail}", archive_key(0)),
+        "?view=table",
+    );
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.take_effects();
+    app
+}
+
+/// 積んだ頼みのうち、検証の頼み（profile）。
+fn validates(app: &mut App) -> Vec<Profile> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Validate { archive, profile } => {
+                assert_eq!(archive, archive_key(0));
+                Some(profile)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn validated(profile: Profile, result: Result<String, Refusal>) -> Answer {
+    Answer::Validated {
+        archive: archive_key(0),
+        profile,
+        result,
+    }
+}
+
+#[test]
+fn 検証の画面を開くと_検証を頼み_結論と_rule_を出す() {
+    let mut app = check_open("");
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Spec]);
+    assert_eq!(app.status()["validation"], "asking");
+    // 答えを待つ間は、もう 1 度頼まない。
+    app.tick(2.0);
+    assert_eq!(validates(&mut app), []);
+    let rules = [
+        ("package/files", "passed"),
+        ("cdxj/offsets", "failed"),
+        ("package/datapackage", "warned"),
+        ("browserhive/profile", "skipped"),
+    ];
+    app.tell(validated(Profile::Spec, Ok(report_json("spec", &rules))));
+    assert_eq!(app.status()["validation"], "report");
+
+    let mut harness = harness(app);
+    harness.get_by_label("CHECK / 00000000");
+    // 結論は、rule で数える（落ちた rule が 1 本）。
+    harness.get_by_label("落ちた rule 1");
+    harness.get_by_label("wacz-validator 0.63.0 · profile spec · 42 ms · レコード 12 · host 2");
+    for part in [
+        "✕ 落ちた 1",
+        "! 警告 1",
+        "✓ 通った 1",
+        "– 見なかった 1",
+        "rule 4 本",
+    ] {
+        harness.get_by_label(part);
+    }
+    // 落ちた rule は、最初から開いていて、指摘と、その場所を出す。
+    harness.get_by_label("位置が合わない");
+    harness.get_by_label("indexes/index.cdx:3 @120");
+    harness.get_by_label("cdxj/offsets の説明");
+    // 通った rule は、閉じている。
+    assert!(harness.query_by_label("package/files の説明").is_none());
+    // 仕様の節は、新しいタブで開く。
+    harness.state_mut().take_effects();
+    harness.get_by_label("仕様 ↗").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Open("https://example.com/spec#cdxj".to_owned()))
+    );
+}
+
+#[test]
+fn profile_を切り替えると_その_profile_で頼み_戻ると_覚えた答えを出す() {
+    let mut app = check_open("");
+    app.tick(1.0);
+    app.tell(validated(
+        Profile::Spec,
+        Ok(report_json("spec", &[("package/files", "passed")])),
+    ));
+    let mut harness = harness(app);
+    harness.get_by_label("問題なし");
+    harness.state_mut().take_effects();
+
+    harness.get_by_label("browserhive").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert!(effects.contains(&Effect::Visit(format!(
+        "/check/{}/browserhive?view=table",
+        archive_key(0)
+    ))));
+    assert!(effects.contains(&Effect::Validate {
+        archive: archive_key(0),
+        profile: Profile::Browserhive
+    }));
+    // 前の profile の答えが、後から届いても、受けない。
+    harness.state_mut().tell(validated(
+        Profile::Spec,
+        Ok(report_json("spec", &[("package/files", "failed")])),
+    ));
+    assert_eq!(harness.state().status()["validation"], "asking");
+    harness.state_mut().tell(validated(
+        Profile::Browserhive,
+        Ok(report_json(
+            "browserhive",
+            &[("browserhive/profile", "warned")],
+        )),
+    ));
+    harness.run_steps(3);
+    harness.get_by_label("警告の rule 1");
+
+    // 元の profile へ戻ると、覚えた答えを出す（頼み直さない）。
+    harness.get_by_label("spec").click();
+    harness.run_steps(3);
+    assert_eq!(validates(harness.state_mut()), []);
+    harness.get_by_label("問題なし");
+    // 「検証し直す」で、頼み直す。
+    harness.get_by_label("検証し直す").click();
+    harness.run_steps(3);
+    assert_eq!(validates(harness.state_mut()), [Profile::Spec]);
+}
+
+#[test]
+fn url_の_profile_で検証を頼む() {
+    let mut app = check_open("/browserhive");
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Browserhive]);
+}
+
+#[test]
+fn 検証できない時は_訳を出し_検証し直せる() {
+    let mut app = check_open("");
+    app.tick(1.0);
+    app.take_effects();
+    // 検証器の言った訳を、添える。
+    app.tell(validated(
+        Profile::Spec,
+        Err(Refusal::Status {
+            status: 400,
+            body: r#"{"code":"openFailed","message":"cannot open the source"}"#.to_owned(),
+        }),
+    ));
+    assert_eq!(app.status()["validation"], "failed");
+    let mut harness = harness(app);
+    harness.get_by_label("検証できなかった（400）: cannot open the source");
+    harness.get_by_label("検証し直す").click();
+    harness.run_steps(3);
+    assert_eq!(validates(harness.state_mut()), [Profile::Spec]);
+    harness
+        .state_mut()
+        .tell(validated(Profile::Spec, Err(Refusal::Unreachable)));
+    harness.run_steps(3);
+    harness.get_by_label("server に届かない");
+    // サインインが切れた、と server が言えば、サインインへ移る。
+    let mut app = check_open("");
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(validated(Profile::Spec, Err(signed_out())));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(format!(
+            "/login?back=%2Fcheck%2F{}%3Fview%3Dtable",
+            archive_key(0)
+        ))]
+    );
+}
+
+#[test]
+fn 古い検証器の報告と_知らない結果の_rule_を_問題なしと言わない() {
+    let mut stale: serde_json::Value =
+        serde_json::from_str(&report_json("spec", &[("package/files", "passed")])).unwrap();
+    stale.as_object_mut().unwrap().remove("rules");
+    let mut app = check_open("");
+    app.tick(1.0);
+    app.tell(validated(Profile::Spec, Ok(stale.to_string())));
+    harness(app).get_by_label("検証器が古い");
+
+    let mut app = check_open("");
+    app.tick(1.0);
+    let rules = [("package/files", "passed"), ("package/new", "brand-new")];
+    app.tell(validated(Profile::Spec, Ok(report_json("spec", &rules))));
+    let harness = harness(app);
+    harness.get_by_label("警告の rule 1");
+    harness.get_by_label("? 知らない結果 1");
 }

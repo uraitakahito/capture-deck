@@ -9,18 +9,20 @@
 use std::collections::BTreeMap;
 
 use capture_deck_core::archives::{self, Archive, Conditions, Next};
+use capture_deck_core::check;
 use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mistake, Start};
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
-use capture_deck_core::screen::{Screen, is_id};
+use capture_deck_core::screen::{Profile, Screen, is_id};
 use capture_deck_core::view::View;
 use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{
-    self, ArchivePane, ArchivesPane, Check, CrawlPane, Data, Feed, Panes, Prompt, StartPane, Tone,
+    self, ArchivePane, ArchivesPane, Check, CheckPane, CrawlPane, Data, Feed, Panes, Prompt,
+    StartPane, Tone,
 };
 
 /// 許しの文の一覧の URL（server が配る）。
@@ -42,6 +44,8 @@ pub enum Effect {
     /// クロールを始める（`POST /api/crawls`）。`body` は本文（JSON）、`key` は鍵（`Idempotency-Key`）。答えは
     /// [`Answer::Started`] で受ける。
     Start { body: String, key: String },
+    /// アーカイブ 1 つを、検証器に検証させる（`POST /wacz/{id}/validate`）。答えは [`Answer::Validated`] で受ける。
+    Validate { archive: String, profile: Profile },
 }
 
 /// クロールの一覧を訊き直す間（秒）。走っているクロールが在る時と、無い時。
@@ -121,6 +125,24 @@ struct Shelf {
     said: Option<String>,
 }
 
+/// 検証の画面の様子。
+#[derive(Default)]
+struct Checking {
+    /// 検証するアーカイブの id と、profile。
+    archive: String,
+    profile: Profile,
+    /// 読めた報告。
+    report: Option<check::Report>,
+    /// 検証を頼んで、答えを待っている。
+    waiting: bool,
+    /// 検証を頼む（まだ答えを持たない・「検証し直す」を押した）。
+    stale: bool,
+    said: Option<String>,
+}
+
+/// 覚えておく検証の答えの数（profile を切り替えて戻った時に、頼み直さない）。
+const CHECKS_KEPT: usize = 8;
+
 /// 開いているアーカイブ 1 つの様子。
 #[derive(Default)]
 struct Viewing {
@@ -176,6 +198,12 @@ pub enum Answer {
     /// [`Ask::Archive`] の答え。`id` は、訊いたアーカイブの id。
     Archive {
         id: String,
+        result: Result<String, Refusal>,
+    },
+    /// [`Effect::Validate`] の答え。
+    Validated {
+        archive: String,
+        profile: Profile,
         result: Result<String, Refusal>,
     },
 }
@@ -350,6 +378,9 @@ pub struct App {
     /// アーカイブの一覧と、開いているアーカイブ 1 つ。
     shelf: Shelf,
     viewing: Viewing,
+    /// 検証の画面と、覚えた答え（アーカイブの id と profile ごと。新しい物が後ろ）。
+    checking: Checking,
+    checked: Vec<(String, Profile, check::Report)>,
 }
 
 impl App {
@@ -393,6 +424,8 @@ impl App {
             calendar: Calendar::default(),
             shelf: Shelf::default(),
             viewing: Viewing::default(),
+            checking: Checking::default(),
+            checked: Vec::new(),
         }
         .opened(path, search)
     }
@@ -455,6 +488,24 @@ impl App {
                     };
                 }
                 self.viewing.stale = true;
+            }
+            Some(Screen::Check { archive, profile }) => {
+                let checking = &self.checking;
+                if checking.archive != *archive || checking.profile != *profile {
+                    // 覚えた答えが在れば、頼まずに出す（profile を切り替えて戻った時）。
+                    let known = self
+                        .checked
+                        .iter()
+                        .find(|(id, of, _)| id == archive && of == profile)
+                        .map(|(_, _, report)| report.clone());
+                    self.checking = Checking {
+                        archive: archive.clone(),
+                        profile: *profile,
+                        stale: known.is_none(),
+                        report: known,
+                        ..Checking::default()
+                    };
+                }
             }
             _ => {}
         }
@@ -577,6 +628,16 @@ impl App {
                 self.viewing.stale = false;
                 self.viewing.waiting = true;
                 self.effects.push(Effect::Ask(Ask::Archive(id.clone())));
+            }
+            Some(Screen::Check { archive, profile })
+                if self.checking.stale && !self.checking.waiting =>
+            {
+                self.checking.stale = false;
+                self.checking.waiting = true;
+                self.effects.push(Effect::Validate {
+                    archive: archive.clone(),
+                    profile: *profile,
+                });
             }
             _ => {}
         }
@@ -725,6 +786,42 @@ impl App {
                         Check::Failed(text::trouble(self.lang, &trouble))
                     }
                 };
+            }
+            Answer::Validated {
+                archive,
+                profile,
+                result,
+            } => {
+                // 今の画面が頼んだ検証の答えだけを受ける。
+                let checking = &self.checking;
+                if checking.archive != archive || checking.profile != profile || !checking.waiting {
+                    return;
+                }
+                self.checking.waiting = false;
+                let lang = self.lang;
+                match result.map(|body| check::report(&body)) {
+                    Ok(Ok(report)) => {
+                        self.checked
+                            .retain(|(id, of, _)| !(*id == archive && *of == profile));
+                        self.checked.push((archive, profile, report.clone()));
+                        if self.checked.len() > CHECKS_KEPT {
+                            self.checked.remove(0);
+                        }
+                        self.checking.report = Some(report);
+                        self.checking.said = None;
+                    }
+                    Ok(Err(error)) => {
+                        let trouble = Trouble::Unreadable(error.0);
+                        self.checking.said = Some(text::trouble(lang, &trouble));
+                    }
+                    Err(Refusal::Status { status, body }) if !ledger::asks_login(&body) => {
+                        // 検証できなかった訳（server か、検証器が言った事）を、そのまま添える。
+                        let said = ledger::error_text(&body);
+                        self.checking.said =
+                            Some(text::check_refused(lang, status, said.as_deref()));
+                    }
+                    Err(refusal) => self.checking.said = Some(self.refusal_text(refusal)),
+                }
             }
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1360,6 +1457,16 @@ impl App {
             ),
             ("archives", self.shelf.rows.len().to_string()),
             (
+                "validation",
+                match &self.checking {
+                    checking if checking.waiting || checking.stale => "asking",
+                    checking if checking.said.is_some() => "failed",
+                    checking if checking.report.is_some() => "report",
+                    _ => "none",
+                }
+                .to_owned(),
+            ),
+            (
                 "check",
                 match &self.check {
                     Check::None => "none",
@@ -1441,6 +1548,9 @@ impl App {
         // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
         let mut shelved = (false, false, false, false);
         let mut shot = None;
+        // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
+        let mut recheck = false;
+        let mut link = None;
         CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
@@ -1495,11 +1605,18 @@ impl App {
                         said: viewing.said.as_deref().or(sample),
                         offset: self.calendar.offset,
                     };
+                    let checking = &self.checking;
+                    let validation = CheckPane {
+                        report: checking.report.as_ref(),
+                        asking: live && (checking.stale || checking.waiting),
+                        said: checking.said.as_deref().or(sample),
+                    };
                     let panes = Panes {
                         crawl: pane,
                         start: starting,
                         archives: listing,
                         archive: one,
+                        check: validation,
                     };
                     let acts =
                         views::table::show(ui, self.lang, palette, &self.data, screen, panes);
@@ -1509,6 +1626,8 @@ impl App {
                     start = acts.start;
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
                     shot = acts.shot;
+                    recheck = acts.recheck;
+                    link = acts.open;
                 }
                 View::Deck => {
                     let acts = views::deck::show(
@@ -1577,6 +1696,14 @@ impl App {
             self.effects.push(Effect::Open(format!(
                 "/api/archives/{id}/screenshots/after-load"
             )));
+        }
+        if recheck && !self.checking.waiting {
+            self.checking.stale = true;
+            ui.ctx().request_repaint();
+        }
+        // 報告の中の URL は、http・https の物だけを開く（読む所でも絞っている）。
+        if let Some(url) = link.filter(|url| check::is_web(url)) {
+            self.effects.push(Effect::Open(url));
         }
         if self.screen == Some(Screen::Start) {
             // 欄が替わっていたら、確かめを頼む時を決める（次の回の時計が、その時に訊く）。

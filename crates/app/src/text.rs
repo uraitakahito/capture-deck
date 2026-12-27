@@ -396,12 +396,95 @@ pub fn check_bad(lang: Lang) -> &'static str {
     )
 }
 
+/// 検証の結論: 検証器が古い。
+pub fn verdict_stale(lang: Lang) -> &'static str {
+    t(lang, "検証器が古い", "The validator is too old")
+}
+
+/// 検証器が古い時の、訳。
+pub fn verdict_stale_how(lang: Lang, version: &str) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "この検証器（wacz-validator {version}）の報告には、rule ごとの結果が無い（v0.52.0 から載る）"
+        ),
+        Lang::En => format!(
+            "This validator (wacz-validator {version}) reports no per-rule results (available from v0.52.0)"
+        ),
+    }
+}
+
+/// 検証の結論: 落ちた rule が在る。
+pub fn verdict_failed(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("落ちた rule {count}"),
+        Lang::En => format!("{count} failed rules"),
+    }
+}
+
+/// 検証の結論: 警告の rule が在る。
+pub fn verdict_warned(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("警告の rule {count}"),
+        Lang::En => format!("{count} rules with warnings"),
+    }
+}
+
+/// 検証の帯: rule の全部の数。
+pub fn rules_total(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!("rule {count} 本"),
+        Lang::En => format!("{count} rules"),
+    }
+}
+
+/// 検証: 走らせなかった rule の束の題。
+pub fn not_run_title(lang: Lang, count: usize, profile: &str) -> String {
+    match lang {
+        Lang::Ja => format!("見なかった rule（{count} 本・profile {profile}）"),
+        Lang::En => format!("Rules not run ({count}, profile {profile})"),
+    }
+}
+
+/// 検証: この profile では見ない rule。
+pub fn not_run_excluded(lang: Lang, profile: &str) -> String {
+    match lang {
+        Lang::Ja => format!("profile {profile} では見ない"),
+        Lang::En => format!("Not part of profile {profile}"),
+    }
+}
+
+/// 検証: 版の条件の外なので見なかった rule。
+pub fn not_run_version(lang: Lang, range: &str) -> String {
+    match lang {
+        Lang::Ja => format!("版の条件 {range} の外なので、見なかった"),
+        Lang::En => format!("Not run: outside the version range {range}"),
+    }
+}
+
+/// 検証: 中のファイルの束の題。
+pub fn entries_title(lang: Lang, count: usize, flagged: usize) -> String {
+    match lang {
+        Lang::Ja => format!("中のファイル（{count} 本・うち印 {flagged}）"),
+        Lang::En => format!("Files inside ({count}, {flagged} flagged)"),
+    }
+}
+
+/// 検証を頼めなかった訳（server の言った事を添える）。
+pub fn check_refused(lang: Lang, status: u16, said: Option<&str>) -> String {
+    match (lang, said) {
+        (Lang::Ja, Some(said)) => format!("検証できなかった（{status}）: {said}"),
+        (Lang::Ja, None) => format!("検証できなかった（server が {status} で答えた）"),
+        (Lang::En, Some(said)) => format!("Could not validate ({status}): {said}"),
+        (Lang::En, None) => format!("Could not validate (the server answered {status})"),
+    }
+}
+
 /// アーカイブの画面: サインインしていない（作り物のデータ）。
 pub fn archives_sample(lang: Lang) -> &'static str {
     t(
         lang,
-        "アーカイブは、サインインして、capture-ledger から読む（作り物のデータには無い）",
-        "Archives are read from capture-ledger after signing in (the sample data has none)",
+        "アーカイブと検証は、サインインして、capture-ledger から読む（作り物のデータには無い）",
+        "Archives and validation need signing in (the sample data has none)",
     )
 }
 
@@ -420,15 +503,6 @@ pub fn filter_long_url(lang: Lang) -> &'static str {
         lang,
         "URL に含む字は、2048 字まで",
         "The URL filter can be up to 2048 characters",
-    )
-}
-
-/// まだ作っていない画面の知らせ。
-pub fn coming(lang: Lang) -> &'static str {
-    t(
-        lang,
-        "この画面は、まだ作っている途中",
-        "This screen is still being built",
     )
 }
 
