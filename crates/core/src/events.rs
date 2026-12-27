@@ -160,6 +160,7 @@ mod tests {
             pending: 0,
             links: 0,
             started: String::new(),
+            listing: Default::default(),
         }
     }
 

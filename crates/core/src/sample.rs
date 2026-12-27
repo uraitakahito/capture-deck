@@ -152,6 +152,7 @@ pub fn crawls() -> Vec<Crawl> {
             pending: 0,
             links,
             started: started.to_owned(),
+            listing: Default::default(),
         }
     };
     vec![
@@ -167,6 +168,7 @@ pub fn crawls() -> Vec<Crawl> {
             pending: tally.pending,
             links: 1204,
             started: "05:41:07".to_owned(),
+            listing: Default::default(),
         },
         done(
             "7c1e09f1",
