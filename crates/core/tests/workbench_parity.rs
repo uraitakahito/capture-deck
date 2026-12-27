@@ -4,12 +4,16 @@
 //! JavaScript（`public/format.js`）が決めている。同じ入力（capture-ledger の一覧の答えの形）を、その関数と、この crate の
 //! 関数の両方に渡して、答えが同じかを見る（写し損ねと、後からのずれを見つける）。
 //!
+//! 「新しいクロール」の欄から作る本文と、規則の確かめの問い合わせも、capture-workbench の関数（`public/start.js` の
+//! `startBody`・`checkQuery`・`PRESETS`）と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::ledger;
 use serde_json::{Value, json};
@@ -164,4 +168,97 @@ fn クロールの様子の分け_リンクの数_かかった時間は_capture_
     for kind in ["run", "ok", "warn", "bad"] {
         assert!(workbench.iter().any(|said| said["kind"] == kind), "{kind}");
     }
+}
+
+/// capture-workbench の `public/start.js` に、欄の中身（`forms`）を渡して、本文と、確かめの問い合わせを取る。
+fn workbench_starts(dir: &Path, forms: &[Value]) -> Vec<Value> {
+    let script = r#"
+        const [file, forms] = process.argv.slice(1);
+        const { startBody, checkQuery, PRESETS } = await import(file);
+        const said = JSON.parse(forms).map((form) => {
+          const rows = PRESETS[form.preset];
+          const follow = form.follow ? { maxDepth: form.maxDepth, maxPages: form.maxPages, rows } : null;
+          return {
+            body: startBody(form.seeds, follow),
+            // 確かめるのは、辿る時だけ。
+            check: form.follow ? checkQuery(form.seeds, rows) : null,
+          };
+        });
+        console.log(JSON.stringify(said));
+    "#;
+    let file = format!("file://{}", dir.join("public/start.js").display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(Value::from(forms.to_vec()).to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("node の答えを読める")
+}
+
+#[test]
+fn 新しいクロールの本文と_確かめの問い合わせは_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let presets = [
+        ("site", Preset::Site),
+        ("siteAndOneHop", Preset::SiteAndOneHop),
+        ("host", Preset::Host),
+        ("any", Preset::Any),
+    ];
+    let seeds = [
+        "https://example.com/",
+        "  https://example.com/a b?q=1&r=日本  \n\nhttp://example.org/x*y-z_.~!'()\n",
+    ];
+    let limits = [("", ""), ("3", ""), ("", "50"), ("10", "10000")];
+    let mut inputs = Vec::new();
+    for (name, preset) in presets {
+        for seed in seeds {
+            for (depth, pages) in limits {
+                for follow in [false, true] {
+                    let form = Form {
+                        seeds: seed.to_owned(),
+                        follow,
+                        preset,
+                        max_depth: depth.to_owned(),
+                        max_pages: pages.to_owned(),
+                    };
+                    let asked = json!({
+                        "seeds": seed, "follow": follow, "preset": name, "maxDepth": depth, "maxPages": pages,
+                    });
+                    inputs.push((form, asked));
+                }
+            }
+        }
+    }
+    let asked: Vec<Value> = inputs.iter().map(|(_, asked)| asked.clone()).collect();
+    let workbench = workbench_starts(&dir, &asked);
+    assert_eq!(workbench.len(), inputs.len());
+    for ((form, asked), said) in inputs.iter().zip(&workbench) {
+        // 本文: JSON として同じ（欄の並びは見ない）。
+        let body: Value =
+            serde_json::from_str(&form.start().expect("欄を読める").body()).expect("JSON");
+        assert_eq!(body, said["body"], "本文: {asked}");
+        // 確かめの問い合わせ: 字として同じ。
+        let check = form.check_target().map(|target| {
+            target
+                .trim_start_matches("/api/crawl-rules/check?")
+                .to_owned()
+        });
+        assert_eq!(
+            check.as_deref(),
+            said["check"].as_str(),
+            "確かめの問い合わせ: {asked}"
+        );
+    }
+    // 辿る本文には、規則が在る（比べが、空どうしでない）。
+    assert!(
+        workbench
+            .iter()
+            .any(|said| said["body"]["rules"].is_array())
+    );
 }
