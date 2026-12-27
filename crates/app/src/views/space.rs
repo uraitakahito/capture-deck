@@ -268,13 +268,13 @@ pub fn show(
     let radius_of = |index: usize, depth: f32| -> f32 {
         let near = (camera.distance / depth).clamp(0.4, 1.8);
         let root = data.parents[index].is_none();
-        match (root, data.pages[index].state) {
+        let size = match (root, data.pages[index].state) {
             (true, _) => 8.0,
             (_, PageState::Failed) => 5.0,
             (_, PageState::Captured) => 4.0,
             (_, PageState::Pending | PageState::Skipped) => 2.6,
-        }
-        *near
+        };
+        size * near
     };
     let color_of = |index: usize| {
         let page = &data.pages[index];
