@@ -10,6 +10,9 @@ use super::{ArchivePane, ArchivesPane, TableActs};
 use crate::text::{Lang, t};
 use crate::theme::Palette;
 
+/// 日の欄の幅（手本の字 `YYYY-MM-DD` が、切れずに出る幅）。
+const DAY_WIDTH: f32 = 120.0;
+
 /// 表の 1 行の高さ。
 const ROW_HEIGHT: f32 = 20.0;
 
@@ -68,14 +71,14 @@ pub fn list(
             ui.add(
                 TextEdit::singleline(&mut draft.since)
                     .hint_text("YYYY-MM-DD")
-                    .desired_width(90.0),
+                    .desired_width(DAY_WIDTH),
             )
             .labelled_by(label.id);
             let label = ui.label(mute(t(lang, "この日まで", "Until")));
             ui.add(
                 TextEdit::singleline(&mut draft.until)
                     .hint_text("YYYY-MM-DD")
-                    .desired_width(90.0),
+                    .desired_width(DAY_WIDTH),
             )
             .labelled_by(label.id);
         });

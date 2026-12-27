@@ -85,11 +85,18 @@ fn crawls(
     acts: &mut TableActs,
 ) {
     let selected = data.watched_index();
-    Panel::right("table-detail")
-        .default_size(440.0)
+    // 上に一覧、下に、選んだクロールの様子（左）と、ページの表（右）。一覧も、ページの表の URL も、幅を広く使う
+    // （右に枠を置くと、幅 1280 の画面で、一覧の右端の列が隠れた）。下の枠は、境を引いて、高さを替えられる。
+    Panel::bottom("table-detail")
+        .default_size(DETAIL_HEIGHT)
+        .min_size(140.0)
         .show(ui, |ui| {
             if let Some(crawl) = data.watched() {
-                detail(ui, lang, palette, data, crawl, pane, acts);
+                Panel::left("table-detail-summary")
+                    .resizable(false)
+                    .exact_size(SUMMARY_WIDTH)
+                    .show(ui, |ui| summary(ui, lang, palette, crawl));
+                detail(ui, lang, palette, data, pane, acts);
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -177,17 +184,12 @@ fn pages_text(crawl: &Crawl) -> String {
 /// ページの表の 1 行の高さ（見えている行だけを描くために、決めておく）。
 const ROW_HEIGHT: f32 = 20.0;
 
-/// 選んだクロールの様子。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の
-/// データでは、作り物のページから、取れなかったページを出す。
-fn detail(
-    ui: &mut Ui,
-    lang: Lang,
-    palette: &Palette,
-    data: &Data,
-    crawl: &Crawl,
-    pane: CrawlPane<'_>,
-    acts: &mut TableActs,
-) {
+/// 下の枠の、初めの高さと、左の「様子」の幅。
+const DETAIL_HEIGHT: f32 = 300.0;
+const SUMMARY_WIDTH: f32 = 300.0;
+
+/// 選んだクロールの様子（名・状態・数・進み）。
+fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
     ui.label(
         RichText::new(format!("DETAIL / {}", crawl.id))
             .color(palette.accent)
@@ -240,6 +242,18 @@ fn detail(
                 crawl.total()
             )),
     );
+}
+
+/// 選んだクロールの詳細。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の
+/// データでは、作り物のページから、取れなかったページを出す。
+fn detail(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    data: &Data,
+    pane: CrawlPane<'_>,
+    acts: &mut TableActs,
+) {
     if data.live {
         live_detail(ui, lang, palette, pane, acts);
         return;
@@ -247,7 +261,6 @@ fn detail(
     if !data.pages_loaded() {
         return;
     }
-    ui.separator();
     ui.label(RichText::new(t(lang, "取れなかったページ", "Pages that failed")).color(palette.mute));
     for page in &data.pages {
         if page.state == PageState::Failed {
