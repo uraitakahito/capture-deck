@@ -13,7 +13,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::routing::{get, post};
-use capture_deck::auth::flow::Pkce;
+use capture_deck::auth::flow::{Pkce, Secret};
 use capture_deck::auth::idp::{Idp, IdpError, PATIENCE};
 use capture_deck::auth::{Auth, Renewal, SignInError};
 use capture_deck::outbound::{Failure, Http};
@@ -31,6 +31,8 @@ struct Script {
     token: Option<(StatusCode, String)>,
     /// discovery の答えの状態（無ければ 200）。
     discovery_status: Option<StatusCode>,
+    /// discovery の名乗る発行元（無ければ、偽の IdP の物）。
+    issuer: Option<String>,
     /// discovery の言う authorize の行き先（無ければ、偽の IdP の物）。
     authorize: Option<String>,
     /// discovery の言う token の行き先（無ければ、偽の IdP の物）。
@@ -124,7 +126,7 @@ async fn discovery(State(shared): State<Arc<Shared>>) -> (StatusCode, String) {
     let base = shared.base.lock().unwrap().clone();
     let script = shared.script.lock().unwrap();
     let body = serde_json::json!({
-        "issuer": format!("{base}/pool"),
+        "issuer": script.issuer.clone().unwrap_or_else(|| format!("{base}/pool")),
         "authorization_endpoint": script
             .authorize
             .clone()
@@ -194,6 +196,13 @@ async fn sign_in(auth: &Auth) -> String {
         .await
         .expect("サインインできる");
     done.session.expose().to_owned()
+}
+
+/// 今の access token が通らなかった、として取り直す。
+async fn refresh(auth: &Auth, session: &str) -> Renewal {
+    let stale = auth.tokens(session).map(|tokens| tokens.access);
+    auth.refresh(session, &stale.unwrap_or_else(|| Secret::new("none")))
+        .await
 }
 
 fn access(auth: &Auth, session: &str) -> Option<String> {
@@ -327,14 +336,11 @@ async fn refresh_token_で取り直す_断られたらセッションを消す()
         StatusCode::OK,
         &serde_json::json!({ "access_token": "access-2" }),
     );
-    assert_eq!(auth.refresh(&session).await, Renewal::Renewed);
+    assert_eq!(refresh(&auth, &session).await, Renewal::Renewed);
     assert_eq!(access(&auth, &session).as_deref(), Some("access-2"));
     // refresh token が来なければ、前の物を使い続ける。
-    let refresh = auth.tokens(&session).and_then(|tokens| tokens.refresh);
-    assert_eq!(
-        refresh.as_ref().map(|refresh| refresh.expose()),
-        Some("refresh-1")
-    );
+    let kept = auth.tokens(&session).and_then(|tokens| tokens.refresh);
+    assert_eq!(kept.as_ref().map(Secret::expose), Some("refresh-1"));
     let seen = fake.seen();
     let last = seen.last().expect("取り直しの頼み");
     assert_eq!(last["grant_type"], "refresh_token");
@@ -345,7 +351,7 @@ async fn refresh_token_で取り直す_断られたらセッションを消す()
         StatusCode::BAD_REQUEST,
         &serde_json::json!({ "error": "invalid_grant" }),
     );
-    assert_eq!(auth.refresh(&session).await, Renewal::SignedOut);
+    assert_eq!(refresh(&auth, &session).await, Renewal::SignedOut);
     assert_eq!(auth.tokens(&session), None);
 }
 
@@ -358,14 +364,14 @@ async fn 取り直しで_idp_の側が誤れば_セッションを残す() {
         StatusCode::INTERNAL_SERVER_ERROR,
         &serde_json::json!({ "error": "server_error" }),
     );
-    assert_eq!(auth.refresh(&session).await, Renewal::Unavailable);
+    assert_eq!(refresh(&auth, &session).await, Renewal::Unavailable);
     assert_eq!(access(&auth, &session).as_deref(), Some("access-1"));
     // IdP が戻れば、また取り直せる。
     fake.answer(
         StatusCode::OK,
         &serde_json::json!({ "access_token": "access-2" }),
     );
-    assert_eq!(auth.refresh(&session).await, Renewal::Renewed);
+    assert_eq!(refresh(&auth, &session).await, Renewal::Renewed);
 }
 
 #[tokio::test]
@@ -376,7 +382,7 @@ async fn 取り直しを待たせる答えでは_セッションを残す() {
     for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::REQUEST_TIMEOUT] {
         fake.answer(status, &serde_json::json!({ "error": "slow_down" }));
         assert_eq!(
-            auth.refresh(&session).await,
+            refresh(&auth, &session).await,
             Renewal::Unavailable,
             "{status}"
         );
@@ -385,39 +391,43 @@ async fn 取り直しを待たせる答えでは_セッションを残す() {
 }
 
 #[tokio::test]
-async fn 並んだ取り直しの片方が断られても_もう片方が置いたセッションは消さない() {
-    // IdP が refresh token を入れ替える形: 初めの取り直しは通り、同じ古い refresh token の 2 つ目は断られる。
+async fn 並んだ取り直しは_1_つずつ走り_2_つ目は_idp_に訊かない() {
+    // IdP が refresh token を入れ替える形: 同じ古い refresh token の 2 つ目の頼みは、断られる。
     let fake = Fake::start().await;
     let auth = Arc::new(fake.auth());
     let session = sign_in(&auth).await;
+    let stale = auth.tokens(&session).expect("サインイン済み").access;
 
     // 1 つ目を、IdP の答えの手前で待たせる。
     let hold = Arc::new(Notify::new());
     fake.script(|script| script.hold = Some(hold.clone()));
     fake.answer(
-        StatusCode::BAD_REQUEST,
-        &serde_json::json!({ "error": "invalid_grant" }),
-    );
-    let losing = tokio::spawn({
-        let (auth, session) = (auth.clone(), session.clone());
-        async move { auth.refresh(&session).await }
-    });
-    fake.seen_at_least(2).await;
-    // 待つ間に、別の取り直しが通って、新しい refresh token を置いた、という形を作る。
-    fake.script(|script| script.hold = None);
-    fake.answer(
         StatusCode::OK,
         &serde_json::json!({ "access_token": "access-2", "refresh_token": "refresh-2" }),
     );
-    assert_eq!(auth.refresh(&session).await, Renewal::Renewed);
-    // 待たせていた 1 つ目に、断りを返す。
+    let spawn = || {
+        let (auth, session, stale) = (auth.clone(), session.clone(), stale.clone());
+        tokio::spawn(async move { auth.refresh(&session, &stale).await })
+    };
+    let first = spawn();
+    fake.seen_at_least(2).await;
+    // 2 つ目は、1 つ目が終わるのを待つ（IdP には、まだ届かない）。
+    let second = spawn();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.seen().len(), 2);
+
+    // 2 つ目が IdP に届いたら断られる、という形にしてから、1 つ目の答えを放す。
+    fake.script(|script| script.hold = None);
+    hold.notify_one();
+    assert_eq!(first.await.expect("1 つ目が終わる"), Renewal::Renewed);
     fake.answer(
         StatusCode::BAD_REQUEST,
         &serde_json::json!({ "error": "invalid_grant" }),
     );
-    hold.notify_one();
 
-    assert_eq!(losing.await.expect("取り直しが終わる"), Renewal::Renewed);
+    // 2 つ目は、新しい token が置かれているのを見て、IdP に訊かずに済ませる。セッションは残る。
+    assert_eq!(second.await.expect("2 つ目が終わる"), Renewal::Renewed);
+    assert_eq!(fake.seen().len(), 2);
     assert_eq!(access(&auth, &session).as_deref(), Some("access-2"));
 }
 
@@ -425,7 +435,7 @@ async fn 並んだ取り直しの片方が断られても_もう片方が置い�
 async fn セッションの無い取り直しは_idp_に訊かない() {
     let fake = Fake::start().await;
     let auth = fake.auth();
-    assert_eq!(auth.refresh("nobody").await, Renewal::SignedOut);
+    assert_eq!(refresh(&auth, "nobody").await, Renewal::SignedOut);
     assert!(fake.seen().is_empty());
 }
 
@@ -438,7 +448,7 @@ async fn refresh_token_の無いセッションの取り直しは_idp_に訊か�
     );
     let auth = fake.auth();
     let session = sign_in(&auth).await;
-    assert_eq!(auth.refresh(&session).await, Renewal::SignedOut);
+    assert_eq!(refresh(&auth, &session).await, Renewal::SignedOut);
     assert_eq!(auth.tokens(&session), None);
     assert_eq!(fake.seen().len(), 1);
 }
@@ -466,7 +476,7 @@ async fn 取り直しの答えを待つ間にサインアウトしたら_セッ�
     );
     let waiting = tokio::spawn({
         let (auth, session) = (auth.clone(), session.clone());
-        async move { auth.refresh(&session).await }
+        async move { refresh(&auth, &session).await }
     });
     fake.seen_at_least(2).await;
     auth.logout(&session);
@@ -514,6 +524,18 @@ async fn discovery_を読めなかった時は覚えず_次にまた読む() {
     fake.script(|script| script.discovery_status = None);
     assert!(auth.begin_login(None).await.is_ok());
     assert_eq!(fake.reads(), 2);
+}
+
+#[tokio::test]
+async fn discovery_の言う発行元が_設定と違えば断る() {
+    let fake = Fake::start().await;
+    // IdP が、別のプール（作り直した後の物）を名乗る。設定の発行元は、前のまま。
+    fake.script(|script| script.issuer = Some(format!("{}/another-pool", fake.base)));
+    let auth = fake.auth();
+    assert_eq!(auth.begin_login(None).await, Err(IdpError::IssuerMismatch));
+    // 末尾の `/` の有る無しは、同じ発行元。
+    fake.script(|script| script.issuer = Some(format!("{}/", fake.issuer)));
+    assert!(auth.begin_login(None).await.is_ok());
 }
 
 #[tokio::test]

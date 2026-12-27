@@ -13,12 +13,13 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 
-/// loopback の host の書き方。
-const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+/// loopback の host の書き方。**address の字だけ**を受ける: `localhost` は、OS の名前引きを通るので、hosts や resolver の
+/// 設定次第で、機械の外へつながりうる。
+const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "[::1]"];
 
 /// `url` が、この機械の中の http の URL なら、読んだ形を返す。
 ///
-/// 通すのは、scheme が `http`、host が `127.0.0.1`・`localhost`・`[::1]` の物だけ。host の後ろは、無いか、`:` と数字の
+/// 通すのは、scheme が `http`、host が `127.0.0.1`・`[::1]` の物だけ（名前は受けない。`localhost` も）。host の後ろは、無いか、`:` と数字の
 /// port だけ（`user@host`・`[::1]x`・`:abc` の形は断る。読み手ごとに host の見え方が違う形を、初めから受けない）。
 pub fn loopback(url: &str) -> Option<Uri> {
     let uri: Uri = url.parse().ok()?;
@@ -30,9 +31,7 @@ fn is_loopback(uri: &Uri) -> bool {
         return false;
     };
     let host = authority.host();
-    let known = LOOPBACK_HOSTS
-        .iter()
-        .any(|name| host.eq_ignore_ascii_case(name));
+    let known = LOOPBACK_HOSTS.contains(&host);
     // host の後ろに残る字（`@` が在れば、host は頭に無いので、ここで外れる）。
     let Some(tail) = authority.as_str().strip_prefix(host) else {
         return false;
@@ -150,8 +149,7 @@ mod tests {
     fn この機械の中の_http_を見分ける() {
         for url in [
             "http://127.0.0.1:4566/pool",
-            "http://localhost:4566/p",
-            "http://LOCALHOST:4566/p",
+            "HTTP://127.0.0.1:4566/pool",
             "http://[::1]:4566/p",
             "http://127.0.0.1/",
         ] {
@@ -165,6 +163,8 @@ mod tests {
             "http://127.0.0.2:4566/p",
             "http://user@127.0.0.1:4566/p",
             "http://127.0.0.1@example.com/p",
+            "http://localhost:4566/p",
+            "http://LOCALHOST:4566/p",
             "http://localhost.:4566/p",
             "http://[::1]x/p",
             "http://[::1]x:4566/p",

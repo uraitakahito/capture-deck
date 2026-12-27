@@ -57,6 +57,8 @@ pub struct Auth {
     idp: Idp,
     pending: Mutex<Pending>,
     sessions: Mutex<Sessions>,
+    /// 取り直しを 1 つずつにする錠（[`Auth::refresh`]）。IdP の答えを待つ間も持つので、tokio の錠。
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 impl Auth {
@@ -65,6 +67,7 @@ impl Auth {
             idp,
             pending: Mutex::default(),
             sessions: Mutex::default(),
+            refreshing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -116,11 +119,20 @@ impl Auth {
         lock(&self.sessions).tokens(session, now()).cloned()
     }
 
-    /// refresh token で取り直す。
-    pub async fn refresh(&self, session: &str) -> Renewal {
+    /// refresh token で取り直す。`stale` は、通らなかった（上流が 401 で断った）access token。
+    ///
+    /// **取り直しは、1 つずつ走らせる。** 並んだ要求がそろって 401 を受けると、取り直しも並ぶ。IdP が refresh token を
+    /// 入れ替える時、同じ古い refresh token の 2 つ目は断られるので、並べたままだと、通った方が置いたセッションを、
+    /// 断られた方が消しうる。順に走らせ、前の取り直しが置いた token が `stale` と違えば、IdP に訊かずに済ませる。
+    pub async fn refresh(&self, session: &str, stale: &Secret) -> Renewal {
+        let _one_at_a_time = self.refreshing.lock().await;
         let Some(tokens) = self.tokens(session) else {
             return Renewal::SignedOut;
         };
+        if tokens.access != *stale {
+            // 待つ間に、前の取り直しが新しい token を置いた。
+            return Renewal::Renewed;
+        }
         let Some(refresh) = tokens.refresh else {
             self.logout(session);
             return Renewal::SignedOut;
@@ -135,19 +147,8 @@ impl Auth {
                 }
             }
             Err(error) if error.is_refusal() => {
-                // 並んで走った別の取り直しが、先に新しい refresh token を置いていたら（IdP が入れ替える時）、断られたのは
-                // 古い方。その時は、セッションを消さない。
-                let mut sessions = lock(&self.sessions);
-                let current = sessions
-                    .tokens(session, now())
-                    .map(|tokens| tokens.refresh.clone());
-                match current {
-                    Some(held) if held.as_ref() != Some(&refresh) => Renewal::Renewed,
-                    _ => {
-                        sessions.remove(session);
-                        Renewal::SignedOut
-                    }
-                }
+                self.logout(session);
+                Renewal::SignedOut
             }
             Err(_) => Renewal::Unavailable,
         }

@@ -27,8 +27,10 @@ pub enum IdpError {
     Unavailable(Failure),
     /// discovery が、通った答えでない。
     Discovery(StatusCode),
-    /// discovery か token の答えを読めない（JSON でない・要る欄が無い）。中身は、どれか。
+    /// discovery か token の答えを読めない（JSON でない・要る欄が無い）・要求を組めない。中身は、どれか。
     Shape(&'static str),
+    /// discovery の言う発行元が、設定の発行元と違う（IdP のプールを作り直した後に、設定が古いまま、など）。
+    IssuerMismatch,
     /// token の行き先が断った。`code` は、答えの `error` の欄（OAuth の誤りの名の形の時だけ）。
     Refused {
         status: StatusCode,
@@ -56,6 +58,9 @@ impl std::fmt::Display for IdpError {
             Self::Unavailable(failure) => write!(f, "cannot talk to the IdP: {failure}"),
             Self::Discovery(status) => write!(f, "the IdP's discovery answered {status}"),
             Self::Shape(what) => write!(f, "cannot read the IdP's {what}"),
+            Self::IssuerMismatch => f.write_str(
+                "the IdP's discovery names another issuer than the configured one (was the pool recreated?)",
+            ),
             Self::Refused { status, code } => {
                 let code = code.as_deref().unwrap_or("no error name");
                 write!(f, "the IdP's token endpoint answered {status} ({code})")
@@ -136,7 +141,7 @@ impl Idp {
             .uri(url)
             .header(header::ACCEPT, "application/json")
             .body(Full::new(Bytes::new()))
-            .map_err(|_| IdpError::NotLoopback("issuer"))?;
+            .map_err(|_| IdpError::Shape("discovery request"))?;
         let answer = self
             .http
             .send(request, ANSWER_LIMIT)
@@ -153,6 +158,11 @@ impl Idp {
         else {
             return Err(IdpError::Shape("discovery"));
         };
+        // discovery は、自分の発行元を名乗る（OpenID Connect Discovery の 4.3）。設定と違えば、別のプールの行き先を黙って
+        // 使わずに、ここで断る。
+        if text("issuer").is_some_and(|issuer| issuer.trim_end_matches('/') != self.issuer) {
+            return Err(IdpError::IssuerMismatch);
+        }
         // authorize の行き先には、この server が `?…` を付ける。query や fragment を持つ形は、付けた物が壊れるので受けない。
         if authorize.contains(['?', '#']) {
             return Err(IdpError::Shape("discovery"));
@@ -205,7 +215,7 @@ impl Idp {
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::ACCEPT, "application/json")
             .body(Full::new(Bytes::from(form)))
-            .map_err(|_| IdpError::NotLoopback("token_endpoint"))?;
+            .map_err(|_| IdpError::Shape("token request"))?;
         let answer = self
             .http
             .send(request, ANSWER_LIMIT)
@@ -279,6 +289,7 @@ mod tests {
         for issuer in [
             "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_example",
             "http://192.168.1.10:4566/p",
+            "http://localhost:4566/p",
             "",
         ] {
             let made = Idp::new(issuer, "c", "http://127.0.0.1:7090/callback", http());
