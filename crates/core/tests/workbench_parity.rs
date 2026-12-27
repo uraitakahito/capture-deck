@@ -469,7 +469,7 @@ fn check_report(seed: u64, rules: usize) -> Value {
             { "path": "datapackage.json", "present": true, "issues": [] },
             { "path": "pages/pages.jsonl", "present": false, "issues": [] },
             { "path": "indexes/index.cdx", "present": true, "issues": [{ "rule": "cdxj/rule-0", "severity": "error" }] },
-            { "path": "archive/data.warc.gz", "present": seed % 2 == 0, "issues": [] },
+            { "path": "archive/data.warc.gz", "present": seed.is_multiple_of(2), "issues": [] },
         ],
     })
 }
