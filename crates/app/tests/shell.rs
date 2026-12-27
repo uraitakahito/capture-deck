@@ -1356,3 +1356,40 @@ fn クロール_1_つの_url_で開くと_そのクロールを見る() {
     app.tell(Answer::Crawls(Ok(crawls_json(2))));
     assert_eq!(app.status()["watched"], "00000000");
 }
+
+#[test]
+fn クロール_1_つの_url_を開いて_見せ方を切り替えても_同じクロールを見る() {
+    let key = crawl_key(1);
+    let mut app = App::new(Lang::Ja, &format!("/crawls/{key}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(3))));
+    let mut harness = harness(app);
+    harness.get_by_label("DETAIL / 00000001");
+    harness.state_mut().take_effects();
+
+    // 卓へ: 同じクロールの計器。URL は、同じ path のまま、見せ方だけが替わる。
+    harness.get_by_label("卓").click();
+    harness.run_steps(3);
+    harness.get_by_label("GAUGES / 00000001");
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Url(format!("/crawls/{key}?view=deck")))
+    );
+    // 空間へ。
+    harness.get_by_label("空間").click();
+    harness.run_steps(3);
+    harness.get_by_label("CRAWL 00000001");
+    // 表へ戻っても、同じクロール。
+    harness.get_by_label("表").click();
+    harness.run_steps(3);
+    harness.get_by_label("DETAIL / 00000001");
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Url(format!("/crawls/{key}?view=table")))
+    );
+    assert_eq!(harness.state().status()["screen"], "crawl");
+}

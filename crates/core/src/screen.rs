@@ -38,7 +38,13 @@ impl Profile {
     }
 }
 
-/// 画面。URL の形は、capture-workbench の同じ画面と合わせてある（アーカイブ 1 つの画面だけ、こちらで決めた）。
+/// 画面。URL の形は、capture-workbench の同じ画面と合わせてある。
+///
+/// capture-workbench と、わざと違える所:
+/// - アーカイブ 1 つの画面（`/archives/<id>`）は、こちらで決めた（capture-workbench には、この画面が無い）。
+/// - id の形でない字の path（`/crawls/a.b` など）は、画面にしない（server は 404 を返す）。capture-workbench は、
+///   その path にも画面を返し、capture-ledger に訊かずに「見つからない」と出す。こちらは、画面の path と、server に
+///   訊く行き先を、同じ形の絞り（[`is_id`]）で決めるので、形の違う字を、どちらにも通さない。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
     /// クロールの一覧（`/crawls`。入口 `/` も）。
