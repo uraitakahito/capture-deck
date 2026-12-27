@@ -47,6 +47,8 @@ pub struct SpaceState {
     pub touched: Option<f64>,
     /// 選んだページの鍵（[`capture_deck_core::crawl::Page::key`]）。
     pub picked: Option<String>,
+    /// 最後の、1 度の押しの前の選びと、押した時刻（二度押しの 1 度目で替えた選びを、戻すため）。
+    undo: Option<(Option<String>, f64)>,
 }
 
 impl Default for SpaceState {
@@ -57,6 +59,7 @@ impl Default for SpaceState {
             zoom: 1.0,
             touched: None,
             picked: None,
+            undo: None,
         }
     }
 }
@@ -200,7 +203,19 @@ pub fn show(
         pick(&flat, [pointer.x, pointer.y], PICK_REACH)
     });
     // 押して選ぶ（点の無い所を押すと、選びを解く）。Esc でも、解く。引いて回した時は、選びを替えない。
-    if response.clicked() {
+    // 二度押し（カメラを戻す）は、選びを替えない: 1 度目の押しで替えた選びを、押す前の物に戻す（2 度の押しが、同じ
+    // 描きに届いた時は、何も替えていない）。
+    if response.double_clicked() {
+        let within = ui
+            .ctx()
+            .options(|options| options.input_options.max_double_click_delay);
+        if let Some((before, at)) = state.undo.take()
+            && time - at <= within
+        {
+            state.picked = before;
+        }
+    } else if response.clicked() {
+        state.undo = Some((state.picked.clone(), time));
         state.picked = hovered.map(|index| data.pages[index].key.clone());
     }
     if state.picked.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {

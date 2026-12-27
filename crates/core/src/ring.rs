@@ -16,7 +16,7 @@ pub struct Spot {
     /// 輪の番号（起点からの深さ。起点は 0）。
     pub ring: u8,
     /// 真ん中からの離れ（輪 1 つぶんの幅が 1）。輪の番号と同じ。起点だけは、1 つなら 0（真ん中）、2 つ以上なら
-    /// [`ROOTS_RADIUS`]。
+    /// [`ROOTS_RADIUS`]。深さ 0 なのに親を言うページは、[`STRAYS_RADIUS`]。
     pub radius: f32,
 }
 
@@ -32,6 +32,12 @@ impl Spot {
 
 /// 起点が 2 つ以上の時に、起点を並べる輪の、真ん中からの離れ（輪 1 つぶんの幅が 1）。
 pub const ROOTS_RADIUS: f32 = 0.4;
+
+/// 深さ 0 なのに、親を言うページを置く、真ん中からの離れ（輪 1 つぶんの幅が 1）。
+///
+/// capture-ledger の深さは、起点から数えるので、ふつうは無い。在っても、起点（真ん中か、[`ROOTS_RADIUS`] の輪）に
+/// 重ねない（重なると、見分けられず、選べない）。起点の輪と、深さ 1 の輪の間に置く。
+pub const STRAYS_RADIUS: f32 = 0.7;
 
 /// `pages` の親の番号を、決まりどおりに正す。答えは `pages` と同じ並び。
 ///
@@ -104,7 +110,7 @@ pub fn layout(pages: &[Page]) -> Vec<Spot> {
             ring: pages[index].depth,
             radius: match parent_of(index) {
                 None => hub,
-                Some(_) => f32::from(pages[index].depth),
+                Some(_) => f32::from(pages[index].depth).max(STRAYS_RADIUS),
             },
         });
     }
@@ -222,6 +228,27 @@ mod tests {
         for (i, spot) in spots[1..].iter().enumerate() {
             assert!((spot.angle - third * (i as f32 + 0.5)).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn 深さ_0_で親を言うページは_起点に重ねない() {
+        // 起点と、深さ 0 なのに起点の子だと言うページ 2 つと、ふつうの子。
+        let pages = vec![
+            page(None, 0),
+            page(Some(0), 0),
+            page(Some(0), 0),
+            page(Some(0), 1),
+        ];
+        let spots = layout(&pages);
+        assert_eq!(spots[0].flat(), [0.0, 0.0]);
+        // 起点の輪と、深さ 1 の輪の間に置く。起点とも、互いとも、重ならない。
+        for stray in [1, 2] {
+            assert_eq!(spots[stray].ring, 0);
+            assert_eq!(spots[stray].radius, STRAYS_RADIUS);
+            assert_ne!(spots[stray].flat(), spots[0].flat());
+        }
+        assert_ne!(spots[1].flat(), spots[2].flat());
+        assert_eq!(spots[3].radius, 1.0);
     }
 
     #[test]

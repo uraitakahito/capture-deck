@@ -2912,6 +2912,61 @@ fn 動きを切ると_空間は_描き直しを頼み続けない() {
     assert!(opened("/crawls", "?view=space").try_run().is_err());
 }
 
+/// `at` を 1 度押す（押して、離す）。
+fn press_at(harness: &Harness<'static, App>, at: egui::Pos2) {
+    harness.hover_at(at);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+}
+
+#[test]
+fn 空間で_二度押しでカメラを戻しても_選びは残る() {
+    let camera = |harness: &Harness<'static, App>| harness.state().status()["camera"].clone();
+    let picked = |harness: &Harness<'static, App>| harness.state().status()["picked"].clone();
+    let mut harness = opened("/crawls", "?view=space&motion=off&pick=3");
+    let chosen = picked(&harness);
+    assert!(!chosen.is_empty());
+    // 点の無い所（上の真ん中。起点より上には、点が無い）。
+    let empty = egui::pos2(640.0, 150.0);
+
+    // 回してから、二度押す（1 度目と 2 度目が、別の描きに届く）: 1 度目で解けた選びが、2 度目で戻り、カメラも戻る。
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(picked(&harness), "");
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(camera(&harness), "0.60 0.42 1.00");
+    assert_eq!(picked(&harness), chosen);
+
+    // 2 度の押しが、同じ描きに届いても、選びは替わらない（間を空けてから）。
+    harness.run_steps(4);
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    press_at(&harness, empty);
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(camera(&harness), "0.60 0.42 1.00");
+    assert_eq!(picked(&harness), chosen);
+
+    // 1 度だけ押せば、選びは解ける（カメラは、替わらない）。
+    harness.run_steps(4);
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    press_at(&harness, empty);
+    harness.run_steps(4);
+    assert_eq!(camera(&harness), "0.72 0.42 1.00");
+    assert_eq!(picked(&harness), "");
+}
+
 #[test]
 fn 空間で_ページを選ぶと_カードに出し_解ける() {
     let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
