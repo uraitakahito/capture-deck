@@ -219,6 +219,16 @@ async fn どの道も_daemon_の同じ名の道へ渡す() {
             serde_json::json!({ "path": "a", "offset": 10, "length": 20 }),
         ),
     ] {
+        // 本文の道は、絵の型の答えだけを通すので、偽の daemon に絵を返させる。ほかの道は JSON。
+        desk.validator.reply(if path == "/record/body" {
+            Reply {
+                status: StatusCode::OK,
+                headers: vec![("content-type", "image/png".to_owned())],
+                body: vec![0x89, 0x50, 0x4e, 0x47],
+            }
+        } else {
+            Reply::json(StatusCode::OK, &serde_json::json!({ "ok": true }))
+        });
         assert_eq!(desk.get(&target).await.status(), StatusCode::OK, "{target}");
         let called = desk
             .validator
