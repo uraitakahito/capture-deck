@@ -604,3 +604,107 @@ fn 本物のページは_卓と空間に描ける_千を超えても() {
         assert_eq!(harness.state().status()["pages"], "1501", "{search}");
     }
 }
+
+#[test]
+fn 終わった後の形を読めるまでは_リンクの構成を訊き直す() {
+    let mut app = watching(1);
+    let links = Effect::Ask(Ask::Links(crawl_key(0)));
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(4)),
+    });
+    // クロールが終わった。終わった後の形を訊いたが、届かなかった。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(10.0);
+    assert!(app.take_effects().contains(&links));
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Err(Refusal::Unreachable),
+    });
+    // 走っていた時のページは残る。間を置いて、また訊く。
+    assert_eq!(app.status()["pages"], "5");
+    app.tick(10.0 + LINKS_PACE - 0.1);
+    assert!(!app.take_effects().contains(&links));
+    app.tick(10.0 + LINKS_PACE);
+    assert!(app.take_effects().contains(&links));
+    // 次は、読めない答え。また訊く。
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok("<html>".to_owned()),
+    });
+    app.tick(10.0 + LINKS_PACE * 2.0);
+    assert!(app.take_effects().contains(&links));
+    // 読めた: もう訊かない。
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(8)),
+    });
+    assert_eq!(app.status()["pages"], "9");
+    for now in [100.0, 200.0] {
+        app.tick(now);
+        assert!(!app.take_effects().contains(&links), "{now}");
+    }
+
+    // 初めから終わっているクロールも、読めるまで訊き直し、読めたら止める。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.take_effects();
+    app.tick(1.0);
+    assert!(app.take_effects().contains(&links));
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Err(Refusal::Unreachable),
+    });
+    app.tick(1.0 + LINKS_PACE);
+    assert!(app.take_effects().contains(&links));
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(2)),
+    });
+    app.tick(50.0);
+    assert!(!app.take_effects().contains(&links));
+}
+
+#[test]
+fn 訊けなかった訳は_訊いた物ごとに持ち_片方が通っても消さない() {
+    const LINKS_TROUBLE: &str = "server が 502 で答えた";
+    let refused = || Refusal::Status {
+        status: 502,
+        body: r#"{"error":"ledger unreachable"}"#.to_owned(),
+    };
+    let told = |answers: Vec<Answer>| {
+        let mut app = watching(1);
+        app.tick(1.0);
+        app.tell(Answer::Links {
+            crawl: crawl_key(0),
+            result: Err(refused()),
+        });
+        for answer in answers {
+            app.tell(answer);
+        }
+        harness(app)
+    };
+    // リンクの構成を訊けなかった訳は、一覧の読みが通っても、残る。
+    told(vec![Answer::Crawls(Ok(crawls_json(1)))]).get_by_label(LINKS_TROUBLE);
+    // 一覧も訊けなければ、一覧の訳を先に出す。一覧が通れば、リンクの構成の訳に戻る。
+    let unreachable = Answer::Crawls(Err(Refusal::Unreachable));
+    told(vec![unreachable.clone()]).get_by_label("server に届かない");
+    told(vec![unreachable, Answer::Crawls(Ok(crawls_json(1)))]).get_by_label(LINKS_TROUBLE);
+
+    // リンクの構成が読めたら、消える。
+    let mut app = watching(1);
+    app.tick(1.0);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Err(refused()),
+    });
+    app.tick(1.0 + LINKS_PACE);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(2)),
+    });
+    assert!(harness(app).query_by_label(LINKS_TROUBLE).is_none());
+}

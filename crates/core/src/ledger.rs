@@ -193,6 +193,10 @@ fn ended(max_depth: u8, failed: u32, stop_reason: Option<&str>) -> CrawlState {
 /// 答えに無い・自分より前に無いページは、親なしで返す（置き方 [`crate::ring`] が、起点の子として置く）。
 ///
 /// 読むのは、ページの木だけ。木に無い辺（`cross`）と、数のまとめ（`summary`）は、まだ読まない。
+///
+/// 起点が 2 つ以上のクロール（`seeds` が複数）では、深さ 0 のページが、頭にいくつも並ぶ（どれも親なし）。今の置き方
+/// （[`crate::ring`]）は、頭の 1 枚だけを起点と見て、ほかの親なしを、その子として置くので、2 つ目からの起点は、真ん中に
+/// 重なる。起点ごとに持ち場を分ける置き方は、卓の中央の図を作る時に決める。
 pub fn links(json: &str) -> Result<Vec<Page>, Unreadable> {
     let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("links".to_owned()))?;
     let list = body

@@ -104,10 +104,33 @@ struct LinksAsked {
     /// 訊いたクロールの id の全体。
     crawl: String,
     at: f64,
-    /// 訊いた時、そのクロールは走っていたか（走っていたなら、終わった後に、もう 1 度訊く）。
+    /// 訊いた時、そのクロールは走っていたか。
     running: bool,
     /// 答えを、まだ待っている。
     waiting: bool,
+    /// 終わった後の形を、読めたか（終わってから訊いた答えを、読めた）。読めるまでは、訊き直す。
+    settled: bool,
+}
+
+/// server に訊けなかった訳。訊いた物ごとに持つ（片方が通っても、もう片方の訳を消さない）。
+#[derive(Default)]
+struct Troubles {
+    /// 誰として見ているかを訊けなかった・サインインが切れた。
+    session: Option<Trouble>,
+    /// クロールの一覧を訊けなかった。
+    crawls: Option<Trouble>,
+    /// 見ているクロールのリンクの構成を訊けなかった。
+    links: Option<Trouble>,
+}
+
+impl Troubles {
+    /// 上の帯に出す訳（1 つ。サインインの事・一覧・リンクの構成の順）。
+    fn first(&self) -> Option<&Trouble> {
+        self.session
+            .as_ref()
+            .or(self.crawls.as_ref())
+            .or(self.links.as_ref())
+    }
 }
 
 /// 画面。
@@ -125,7 +148,7 @@ pub struct App {
     data: Data,
     session: Session,
     /// server に訊けなかった訳（上の帯に出す）。
-    trouble: Option<Trouble>,
+    troubles: Troubles,
     /// サインインへ移る頼みを、もう積んだか。1 度のページの読み込みで、移るのは 1 度まで（何かの食い違いで、
     /// サインインと画面を回り続けない）。
     sent_to_sign_in: bool,
@@ -154,7 +177,7 @@ impl App {
             effects: Vec::new(),
             data: Data::sample(),
             session: Session::Checking,
-            trouble: None,
+            troubles: Troubles::default(),
             sent_to_sign_in: false,
             selected: 0,
             command: String::new(),
@@ -191,7 +214,7 @@ impl App {
                 },
                 Err(error) => {
                     self.session = Session::Unknown;
-                    self.trouble = Some(Trouble::Unreadable(error.0));
+                    self.troubles.session = Some(Trouble::Unreadable(error.0));
                 }
             },
             Answer::Crawls(result) => {
@@ -204,30 +227,49 @@ impl App {
                             .unwrap_or(0);
                         self.data.set_crawls(crawls);
                         self.selected = selected;
-                        self.trouble = None;
+                        self.troubles.crawls = None;
                     }
-                    Ok(Err(error)) => self.trouble = Some(Trouble::Unreadable(error.0)),
-                    Err(refusal) => self.refused(refusal),
+                    Ok(Err(error)) => {
+                        self.troubles.crawls = Some(Trouble::Unreadable(error.0));
+                    }
+                    Err(refusal) => {
+                        if let Some(trouble) = self.refused(refusal) {
+                            self.troubles.crawls = Some(trouble);
+                        }
+                    }
                 }
             }
             Answer::Links { crawl, result } => {
                 // いちばん新しく訊いた物の答えだけを受ける（見るクロールを替えた後に届いた、前の答えは捨てる）。
+                let read = result.map(|body| ledger::links(&body));
                 match &mut self.links_asked {
-                    Some(asked) if asked.crawl == crawl && asked.waiting => asked.waiting = false,
+                    Some(asked) if asked.crawl == crawl && asked.waiting => {
+                        asked.waiting = false;
+                        // 終わってから訊いた答えを読めたら、終わった後の形が取れた。
+                        asked.settled = !asked.running && matches!(read, Ok(Ok(_)));
+                    }
                     _ => return,
                 }
-                match result.map(|body| ledger::links(&body)) {
+                match read {
                     Ok(Ok(pages)) => {
                         self.data.set_pages(&crawl, pages);
-                        self.trouble = None;
+                        self.troubles.links = None;
                     }
-                    Ok(Err(error)) => self.trouble = Some(Trouble::Unreadable(error.0)),
-                    Err(refusal) => self.refused(refusal),
+                    Ok(Err(error)) => {
+                        self.troubles.links = Some(Trouble::Unreadable(error.0));
+                    }
+                    Err(refusal) => {
+                        if let Some(trouble) = self.refused(refusal) {
+                            self.troubles.links = Some(trouble);
+                        }
+                    }
                 }
             }
             Answer::Health(Err(refusal)) => {
                 self.session = Session::Unknown;
-                self.refused(refusal);
+                if let Some(trouble) = self.refused(refusal) {
+                    self.troubles.session = Some(trouble);
+                }
             }
         }
     }
@@ -279,7 +321,8 @@ impl App {
     ///
     /// - 本物のクロールを見ていて、その id が、server に訊ける形（英数字と `-`）の時だけ訊く。
     /// - まだ訊いていない・見るクロールが替わった: すぐ。
-    /// - 走っている・前に訊いた時は走っていた（終わりの形を取る）・まだ読めていない: 前に訊いてから [`LINKS_PACE`] 秒の後。
+    /// - 走っている・終わった後の形を、まだ読めていない（走っていた時の答えしか無い・訊けなかった・読めなかった）:
+    ///   前に訊いてから [`LINKS_PACE`] 秒の後。
     /// - 終わっていて、終わった後の形を読めている: 訊かない。
     fn links_due(&self) -> Option<f64> {
         let crawl = self.data.watched().filter(|_| self.data.live)?;
@@ -289,9 +332,7 @@ impl App {
         match &self.links_asked {
             Some(asked) if asked.crawl == crawl.key => {
                 let running = crawl.state == CrawlState::Running;
-                let loaded = self.data.pages_of.as_deref() == Some(crawl.key.as_str());
-                (!asked.waiting && (running || asked.running || !loaded))
-                    .then_some(asked.at + LINKS_PACE)
+                (!asked.waiting && (running || !asked.settled)).then_some(asked.at + LINKS_PACE)
             }
             _ => Some(self.now),
         }
@@ -302,29 +343,37 @@ impl App {
         let Some(crawl) = self.data.watched() else {
             return;
         };
+        // 見るクロールが替わったら、前のクロールの訳は消す。
+        if self.links_asked.as_ref().map(|asked| asked.crawl.as_str()) != Some(crawl.key.as_str()) {
+            self.troubles.links = None;
+        }
         self.links_asked = Some(LinksAsked {
             crawl: crawl.key.clone(),
             at: self.now,
             running: crawl.state == CrawlState::Running,
             waiting: true,
+            settled: false,
         });
         self.effects
             .push(Effect::Ask(Ask::Links(crawl.key.clone())));
     }
 
-    /// 断りの答えを受ける。
-    fn refused(&mut self, refusal: Refusal) {
+    /// 断りの答えを受ける。サインインへ移れと言っていれば、移る。ほかは、訳を返す（訊いた物の訳として、持つ）。
+    fn refused(&mut self, refusal: Refusal) -> Option<Trouble> {
         match refusal {
-            Refusal::Status { body, .. } if ledger::asks_login(&body) => self.sign_in_again(),
-            Refusal::Status { status, .. } => self.trouble = Some(Trouble::Status(status)),
-            Refusal::Unreachable => self.trouble = Some(Trouble::Unreachable),
+            Refusal::Status { body, .. } if ledger::asks_login(&body) => {
+                self.sign_in_again();
+                None
+            }
+            Refusal::Status { status, .. } => Some(Trouble::Status(status)),
+            Refusal::Unreachable => Some(Trouble::Unreachable),
         }
     }
 
     /// サインインへ移る。済んだら、今の path と見せ方へ戻す。2 度目からは、移らずに、訳を出す。
     fn sign_in_again(&mut self) {
         if self.sent_to_sign_in {
-            self.trouble = Some(Trouble::SignedOut);
+            self.troubles.session = Some(Trouble::SignedOut);
             return;
         }
         self.sent_to_sign_in = true;
@@ -411,7 +460,7 @@ impl App {
                         ui.label(RichText::new(&who.user).color(palette.accent));
                     }
                     // server に訊けなかった訳。
-                    if let Some(trouble) = &self.trouble {
+                    if let Some(trouble) = self.troubles.first() {
                         ui.separator();
                         ui.label(
                             RichText::new(text::trouble(self.lang, trouble)).color(palette.bad),
