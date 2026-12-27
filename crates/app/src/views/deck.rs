@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{Data, Feed, page_color, state_color};
+use super::{Data, Feed, density, page_color, state_color};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -89,7 +89,7 @@ pub fn show(
             );
         });
     }
-    ring(ui, palette, data);
+    ring(ui, lang, palette, data);
     pressed
 }
 
@@ -189,21 +189,28 @@ fn feed_rows(ui: &mut Ui, lang: Lang, palette: &Palette, feed: &Feed) {
         });
 }
 
+/// 点に寄せた時に、札を出す近さ（画面の点の数）。
+const HOVER_REACH: f32 = 14.0;
+
 /// 中央の深さの輪。残りの広さの真ん中に描く。
-fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
+///
+/// ページが多い時は、点・線・光を、数に合わせて細く薄くする（[`density`]）。点に寄せると、そのページの札（結末と URL）を
+/// 出す。寄せていない時は、取れなかったページの初めの 1 つの札を出す。
+fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let rect = response.rect;
     let rings = data.spots.iter().map(|spot| spot.ring).max().unwrap_or(0);
-    if rings == 0 || rect.width() < 40.0 || rect.height() < 40.0 {
+    if data.pages.is_empty() || rect.width() < 40.0 || rect.height() < 40.0 {
         return;
     }
     let center = rect.center();
-    // 輪 1 つぶんの幅。いちばん外の輪が、枠の内に収まる。
-    let unit = rect.width().min(rect.height()) / 2.0 / (f32::from(rings) + 0.35);
+    // 輪 1 つぶんの幅。いちばん外の輪が、枠の内に収まる（起点だけのクロールも、輪 1 つぶんの広さで描く）。
+    let unit = rect.width().min(rect.height()) / 2.0 / (f32::from(rings.max(1)) + 0.35);
     let at = |index: usize| -> Pos2 {
         let [x, y] = data.spots[index].flat();
         center + vec2(x, y) * unit
     };
+    let dense = density(data.pages.len());
     let faint = Stroke::new(1.0, palette.line.gamma_multiply(0.6));
     for ring in 1..=rings {
         painter.circle_stroke(center, unit * f32::from(ring), faint);
@@ -219,7 +226,7 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
     let running = data
         .watched()
         .is_some_and(|crawl| crawl.state == CrawlState::Running);
-    if running {
+    if running && rings > 0 {
         let time = ui.input(|input| input.time);
         let sweep = (time / SWEEP_SECONDS).fract() as f32 * TAU;
         let reach = unit * f32::from(rings);
@@ -234,6 +241,8 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
         }
         ui.ctx().request_repaint();
     }
+    // 起点か（起点が 2 つ以上のクロールでは、深さ 0 のページが、いくつも在る）。
+    let is_root = |index: usize| data.parents[index].is_none();
     // 親子の線（親は、正した番号で引く）。
     for (index, page) in data.pages.iter().enumerate() {
         if let Some(parent) = data.parents[index] {
@@ -243,61 +252,99 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
             };
             painter.line_segment(
                 [at(parent), at(index)],
-                Stroke::new(1.0, palette.line.gamma_multiply(dim)),
+                Stroke::new(1.0, palette.line.gamma_multiply(dim * dense)),
             );
         }
     }
-    // にじむ光（済んだページの点の下に敷く。待ちの点は光らせない）。
+    // にじむ光（済んだページの点の下に敷く。待ち・取らないの点は光らせない）。
     let mut sparks = Sparks::new(rect);
     for (index, page) in data.pages.iter().enumerate() {
-        let (reach, color, strength) = match (page.depth, page.state) {
-            (0, _) => (46.0, palette.accent, 0.75),
-            (_, PageState::Failed) => (30.0, palette.bad, 0.8),
-            (_, PageState::Captured) => (20.0, palette.ok, 0.5),
+        let (reach, color, strength) = match (is_root(index), page.state) {
+            (true, _) => (46.0, palette.accent, 0.75),
+            // 取れなかったページは、数が多くても、目立つままにする。
+            (_, PageState::Failed) => (30.0 * dense.max(0.7), palette.bad, 0.8),
+            (_, PageState::Captured) => (20.0 * dense, palette.ok, 0.5 * dense),
             (_, PageState::Pending | PageState::Skipped) => continue,
         };
         sparks.add(at(index), reach, color, strength);
     }
     sparks.paint(&painter);
     // ページの点。
+    let radius_of = |index: usize| match (is_root(index), data.pages[index].state) {
+        (true, _) => 7.0,
+        (_, PageState::Failed) => 4.5 * dense.max(0.7),
+        (_, PageState::Captured) => 3.5 * dense,
+        (_, PageState::Pending | PageState::Skipped) => 2.2 * dense,
+    };
     for (index, page) in data.pages.iter().enumerate() {
-        let radius = match (page.depth, page.state) {
-            (0, _) => 7.0,
-            (_, PageState::Failed) => 4.5,
-            (_, PageState::Captured) => 3.5,
-            (_, PageState::Pending | PageState::Skipped) => 2.2,
+        let color = if is_root(index) {
+            palette.fg
+        } else {
+            page_color(palette, page.state)
         };
-        let color = match page.depth {
-            0 => palette.fg,
-            _ => page_color(palette, page.state),
-        };
-        painter.circle_filled(at(index), radius, color);
+        painter.circle_filled(at(index), radius_of(index), color);
     }
-    // 取れなかったページの札（初めの 1 つ）。
-    if let Some((index, page)) = data
-        .pages
-        .iter()
-        .enumerate()
-        .find(|(_, page)| page.state == PageState::Failed)
-    {
-        let anchor = at(index) + vec2(12.0, -12.0);
-        let label = match &page.reason {
-            Some(reason) => format!("{reason} {}", page.path),
-            None => page.path.clone(),
+    // 札: 点に寄せていれば、いちばん近いページ。寄せていなければ、取れなかったページの初めの 1 つ。
+    let hovered = response.hover_pos().and_then(|pointer| {
+        let near = (0..data.pages.len())
+            .map(|index| (index, at(index).distance_sq(pointer)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        (near.1 <= HOVER_REACH * HOVER_REACH).then_some(near.0)
+    });
+    let tagged = hovered.or_else(|| {
+        data.pages
+            .iter()
+            .position(|page| page.state == PageState::Failed)
+    });
+    if let Some(index) = tagged {
+        let page = &data.pages[index];
+        let color = if is_root(index) {
+            palette.fg
+        } else {
+            match page.state {
+                // 待ちの色（枠の線の色）は、字には暗い。
+                PageState::Pending => palette.mute,
+                state => page_color(palette, state),
+            }
         };
-        let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), palette.bad);
+        if hovered.is_some() {
+            painter.circle_stroke(at(index), radius_of(index) + 3.0, Stroke::new(1.0, color));
+        }
+        let label = tag_text(lang, page);
+        let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), color);
+        // 札は、点の右上に出す。枠からはみ出す時は、内へ寄せる。
+        let mut anchor = at(index) + vec2(12.0, -12.0 - galley.size().y);
+        anchor.x = anchor
+            .x
+            .min(rect.right() - galley.size().x - 6.0)
+            .max(rect.left() + 6.0);
+        anchor.y = anchor.y.max(rect.top() + 6.0);
         let frame = Rect::from_min_size(anchor, galley.size()).expand(4.0);
+        painter.line_segment(
+            [at(index), pos2(frame.left(), frame.bottom())],
+            Stroke::new(1.0, color),
+        );
         painter.rect_filled(frame, 0.0, palette.bg);
         painter.rect_stroke(
             frame,
             0.0,
-            Stroke::new(1.0, palette.bad),
+            Stroke::new(1.0, color),
             egui::StrokeKind::Inside,
         );
-        painter.galley(anchor, galley, palette.bad);
-        painter.line_segment(
-            [at(index), pos2(frame.left(), frame.bottom())],
-            Stroke::new(1.0, palette.bad),
-        );
+        painter.galley(anchor, galley, color);
+    }
+}
+
+/// 札の字: 結末（取れなかった・取らなかった訳が在れば、訳も）と、出す字。
+fn tag_text(lang: Lang, page: &capture_deck_core::crawl::Page) -> String {
+    let state = match page.state {
+        PageState::Captured => t(lang, "取れた", "captured"),
+        PageState::Failed => t(lang, "取れず", "failed"),
+        PageState::Pending => t(lang, "待ち", "pending"),
+        PageState::Skipped => t(lang, "取らない", "skipped"),
+    };
+    match &page.reason {
+        Some(reason) => format!("{state}（{reason}） {}", page.path),
+        None => format!("{state} {}", page.path),
     }
 }

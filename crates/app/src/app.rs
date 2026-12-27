@@ -174,6 +174,9 @@ pub struct App {
 
 impl App {
     /// `path` と `search`（URL の `?…`）を開いた画面。見せ方は `?view=` から。無ければ既定。
+    ///
+    /// `?sample=<数>` が在れば、作り物のデータの、頭のクロールのページを、その数にする（ページが多い時の描きを見るため。
+    /// 本物のデータを読んだら、本物に替わる）。
     pub fn new(lang: Lang, path: &str, search: &str) -> Self {
         Self {
             lang,
@@ -182,7 +185,10 @@ impl App {
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
             effects: Vec::new(),
-            data: Data::sample(),
+            data: match sample_size(search) {
+                Some(pages) => Data::sample_of(pages),
+                None => Data::sample(),
+            },
             session: Session::Checking,
             troubles: Troubles::default(),
             sent_to_sign_in: false,
@@ -551,6 +557,15 @@ impl App {
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// URL の `?…` の `sample=<数>`（作り物のページの数）。無い・数でなければ `None`。
+fn sample_size(search: &str) -> Option<usize> {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("sample="))
+        .and_then(|size| size.parse().ok())
 }
 
 /// クロールの id が、server に訊ける形か（英数字と `-` だけ。capture-ledger の id は UUID）。違う形の id を、URL に

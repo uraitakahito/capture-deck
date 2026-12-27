@@ -1,5 +1,8 @@
 //! リンクの構成の置き方。起点を真ん中に、深さごとの輪にページの点を置く（卓の中央の図と、空間の元になる）。
 //!
+//! 起点が 2 つ以上のクロールでは、起点どうしが重ならないように、真ん中の小さな輪（[`ROOTS_RADIUS`]）の上に、起点ごとの
+//! 持ち場の向きで並べる。
+//!
 //! 描きとは分けてある（ここは数だけを返す）。
 use std::f32::consts::TAU;
 
@@ -10,29 +13,41 @@ use crate::crawl::Page;
 pub struct Spot {
     /// 輪の上の角度（ラジアン。0 が右、増えると時計回り＝画面の下へ）。
     pub angle: f32,
-    /// 輪の番号（起点からの深さ。起点は 0 で、真ん中）。
+    /// 輪の番号（起点からの深さ。起点は 0）。
     pub ring: u8,
+    /// 真ん中からの離れ（輪 1 つぶんの幅が 1）。輪の番号と同じ。起点だけは、1 つなら 0（真ん中）、2 つ以上なら
+    /// [`ROOTS_RADIUS`]。
+    pub radius: f32,
 }
 
 impl Spot {
     /// 平らな場所（真ん中が原点。輪 1 つぶんの幅が 1）。
     pub fn flat(self) -> [f32; 2] {
-        let radius = f32::from(self.ring);
-        [radius * self.angle.cos(), radius * self.angle.sin()]
+        [
+            self.radius * self.angle.cos(),
+            self.radius * self.angle.sin(),
+        ]
     }
 }
 
+/// 起点が 2 つ以上の時に、起点を並べる輪の、真ん中からの離れ（輪 1 つぶんの幅が 1）。
+pub const ROOTS_RADIUS: f32 = 0.4;
+
 /// `pages` の親の番号を、決まりどおりに正す。答えは `pages` と同じ並び。
 ///
-/// 起点（頭）には親が無い。ほかは、自分より前の番号だけを親と認め、親の番号が自分以後を指す・無い物は、起点の子にする。
+/// 起点には親が無い。起点は、頭のページと、深さ 0 で親を言わないページ（起点が 2 つ以上のクロール）。ほかは、自分より
+/// 前の番号だけを親と認め、親の番号が自分以後を指す・無い物は、頭の起点の子にする。
 /// 置き方（[`layout`]）と、親子の線を描く所が、同じこの答えを使う（壊れたデータでも、範囲の外を引かない）。
 pub fn parents(pages: &[Page]) -> Vec<Option<usize>> {
     pages
         .iter()
         .enumerate()
-        .map(|(index, page)| match index {
-            0 => None,
-            _ => Some(page.parent.filter(|parent| *parent < index).unwrap_or(0)),
+        .map(|(index, page)| {
+            if index == 0 || (page.depth == 0 && page.parent.is_none()) {
+                None
+            } else {
+                Some(page.parent.filter(|parent| *parent < index).unwrap_or(0))
+            }
         })
         .collect()
 }
@@ -42,10 +57,13 @@ pub fn parents(pages: &[Page]) -> Vec<Option<usize>> {
 /// 起点は真ん中。子は、親の持ち場（角度の幅）を、自分の下の葉の数で分け合い、その真ん中に立つ。だから親子は近くに並び、
 /// 枝の多い所ほど広い幅をもらう。同じ `pages` には、いつも同じ答えを返す。
 ///
-/// `pages` は、親が子より前に並ぶ（[`Page`]）。親の番号が自分以後を指す・無い物は、起点の子として置く。
+/// 起点が 2 つ以上なら、全周を、起点どうしが、下の葉の数で分け合う。起点は、真ん中の小さな輪（[`ROOTS_RADIUS`]）の上の、
+/// 自分の持ち場の真ん中に立つ。
+///
+/// `pages` は、親が子より前に並ぶ（[`Page`]）。親の番号が自分以後を指す・無い物は、頭の起点の子として置く（[`parents`]）。
 pub fn layout(pages: &[Page]) -> Vec<Spot> {
     let count = pages.len();
-    // 親の番号（決まりに合わない物は、起点の子にする）。起点（頭）には無い。
+    // 親の番号（決まりに合わない物は、頭の起点の子にする）。起点には無い。
     let parents = parents(pages);
     let parent_of = |index: usize| parents[index];
     // 下の葉の数（葉は 1）。子は親より後ろに並ぶので、後ろから足し上げる。
@@ -60,9 +78,18 @@ pub fn layout(pages: &[Page]) -> Vec<Spot> {
     let mut start = vec![0.0f32; count];
     let mut span = vec![0.0f32; count];
     let mut used = vec![0.0f32; count];
-    if count > 0 {
-        span[0] = TAU;
+    // 起点どうしで、全周を分け合う。
+    let roots: Vec<usize> = (0..count)
+        .filter(|index| parents[*index].is_none())
+        .collect();
+    let whole: u32 = roots.iter().map(|root| weight[*root]).sum();
+    let mut turned = 0.0f32;
+    for root in &roots {
+        span[*root] = TAU * weight[*root] as f32 / whole as f32;
+        start[*root] = turned;
+        turned += span[*root];
     }
+    let hub = if roots.len() > 1 { ROOTS_RADIUS } else { 0.0 };
     let mut spots = Vec::with_capacity(count);
     for index in 0..count {
         if let Some(parent) = parent_of(index) {
@@ -75,6 +102,10 @@ pub fn layout(pages: &[Page]) -> Vec<Spot> {
         spots.push(Spot {
             angle: start[index] + span[index] / 2.0,
             ring: pages[index].depth,
+            radius: match parent_of(index) {
+                None => hub,
+                Some(_) => f32::from(pages[index].depth),
+            },
         });
     }
     spots
@@ -190,5 +221,42 @@ mod tests {
         for (i, spot) in spots[1..].iter().enumerate() {
             assert!((spot.angle - third * (i as f32 + 0.5)).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn 起点が_2_つ以上なら_真ん中の小さな輪に並べ_全周を分け合う() {
+        // 起点 a（子 3 つ）と、起点 b（子 1 つ）。並びは、浅い順（起点が頭に並ぶ）。
+        let pages = vec![
+            page(None, 0),
+            page(None, 0),
+            page(Some(0), 1),
+            page(Some(0), 1),
+            page(Some(0), 1),
+            page(Some(1), 1),
+        ];
+        assert_eq!(
+            parents(&pages),
+            [None, None, Some(0), Some(0), Some(0), Some(1)]
+        );
+        let spots = layout(&pages);
+        // 起点は、重ならない（真ん中の小さな輪の上の、持ち場の真ん中）。
+        for root in [0, 1] {
+            assert_eq!(spots[root].ring, 0);
+            assert_eq!(spots[root].radius, ROOTS_RADIUS);
+        }
+        // a は全周の 3/4、b は 1/4 をもらう。
+        assert!((spots[0].angle - TAU * 0.375).abs() < 1e-4);
+        assert!((spots[1].angle - TAU * 0.875).abs() < 1e-4);
+        assert_ne!(spots[0].flat(), spots[1].flat());
+        // 子は、自分の起点の持ち場の中に立つ。
+        for child in [2, 3, 4] {
+            assert!(spots[child].angle < TAU * 0.75, "{child}");
+            assert_eq!(spots[child].radius, 1.0);
+        }
+        assert!((spots[5].angle - TAU * 0.875).abs() < 1e-4);
+        // 起点が 1 つなら、今までどおり真ん中。
+        assert_eq!(layout(&pages[..1])[0].radius, 0.0);
+        // 深さ 0 でも、親を言うページは、起点にしない。
+        assert_eq!(parents(&[page(None, 0), page(Some(0), 0)]), [None, Some(0)]);
     }
 }

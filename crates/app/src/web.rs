@@ -56,7 +56,12 @@ struct Shell {
     inbox: Rc<RefCell<Vec<Answer>>>,
     ctx: egui::Context,
     lang: Lang,
+    /// 描きにかかった時間（秒）の、溜めている合計と回数。
+    spent: (f32, u32),
 }
+
+/// 描きにかかった時間の平均を、何回ごとに書くか。
+const PACE_FRAMES: u32 = 30;
 
 impl Shell {
     fn new(ctx: egui::Context) -> Self {
@@ -68,6 +73,7 @@ impl Shell {
             inbox: Rc::default(),
             ctx,
             lang,
+            spent: (0.0, 0),
         };
         // 起きた時に 1 度、誰として見ているかを訊く。
         shell.ask("/healthz".to_owned(), Answer::Health);
@@ -124,6 +130,25 @@ impl Shell {
         }
     }
 
+    /// 1 回の描きにかかった時間（前の回の物）を溜め、[`PACE_FRAMES`] 回ごとに、平均（ミリ秒）を `<body>` の
+    /// `data-frame-ms` に書く（速さの確かめが読む）。
+    fn pace(&mut self, seconds: Option<f32>) {
+        let Some(seconds) = seconds else {
+            return;
+        };
+        self.spent = (self.spent.0 + seconds, self.spent.1 + 1);
+        if self.spent.1 < PACE_FRAMES {
+            return;
+        }
+        let mean = self.spent.0 / self.spent.1 as f32 * 1000.0;
+        self.spent = (0.0, 0);
+        if let Some(body) = document().and_then(|document| document.body())
+            && let Err(error) = body.dataset().set("frameMs", &format!("{mean:.1}"))
+        {
+            log::error!("data-frame-ms を書けない: {error:?}");
+        }
+    }
+
     /// 画面の様子を、`<body>` の `data-` に書く（替わった物だけ）。
     fn report(&self) {
         let Some(body) = document().and_then(|document| document.body()) else {
@@ -143,7 +168,8 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.pace(frame.info().cpu_usage);
         let answers = std::mem::take(&mut *self.inbox.borrow_mut());
         for answer in answers {
             self.app.tell(answer);

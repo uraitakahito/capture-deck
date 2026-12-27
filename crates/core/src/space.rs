@@ -61,6 +61,7 @@ mod tests {
             .map(|i| Spot {
                 angle: f32::from(i) * 0.3,
                 ring: i % 4,
+                radius: f32::from(i % 4),
             })
             .collect();
         let points = lift(&spots);

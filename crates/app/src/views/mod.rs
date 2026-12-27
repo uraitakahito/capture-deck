@@ -29,6 +29,8 @@ pub struct Data {
     pub pages_of: Option<String>,
     /// 人が選んだクロール（id の全体）。選んでいなければ無い。
     chosen: Option<String>,
+    /// 作り物のデータの、頭のクロールのページの数（数の多い並びを頼んだ時。頼んでいなければ無い）。
+    sample_pages: Option<usize>,
 }
 
 /// 出来事の流れに溜める数の上限（古い物から捨てる）。
@@ -79,6 +81,7 @@ impl Data {
             pages,
             live: false,
             chosen: None,
+            sample_pages: None,
         }
     }
 
@@ -127,7 +130,10 @@ impl Data {
         }
         if !self.live && watched == Some(0) {
             self.pages_of = key;
-            self.replace_pages(capture_deck_core::sample::pages());
+            self.replace_pages(match self.sample_pages {
+                Some(pages) => capture_deck_core::sample::many(pages),
+                None => capture_deck_core::sample::pages(),
+            });
         } else {
             self.pages_of = None;
             self.replace_pages(Vec::new());
@@ -168,6 +174,24 @@ impl Data {
         }
     }
 
+    /// 数の多い、作り物のデータ（頭のクロールのページが `pages` 枚。描きの速さと読みやすさを見るための物）。
+    pub fn sample_of(pages: usize) -> Self {
+        let pages = capture_deck_core::sample::many(pages);
+        let mut crawls = capture_deck_core::sample::crawls();
+        // 頭のクロールの数を、作ったページに合わせる。
+        if let Some(crawl) = crawls.first_mut() {
+            let tally = capture_deck_core::crawl::Tally::of(&pages);
+            crawl.captured = tally.captured;
+            crawl.failed = tally.failed;
+            crawl.pending = tally.pending;
+            crawl.links = u32::try_from(pages.len() - 1).unwrap_or(u32::MAX);
+        }
+        Self {
+            sample_pages: Some(pages.len()),
+            ..Self::new(crawls, pages)
+        }
+    }
+
     /// 作り物のデータ（段 0 の骨）。
     pub fn sample() -> Self {
         Self::new(
@@ -175,6 +199,14 @@ impl Data {
             capture_deck_core::sample::pages(),
         )
     }
+}
+
+/// ページの数に合わせた、点・線・光の細さ（1 が、そのまま。数が多いほど小さく、0.4 まで）。
+///
+/// 400 枚までは、そのまま。越えたら、点の広さの合計がおよそ同じになるように、数の平方根で細くする（千枚で 0.63、
+/// 2,500 枚より多ければ 0.4）。
+pub fn density(pages: usize) -> f32 {
+    (400.0 / pages.max(1) as f32).sqrt().clamp(0.4, 1.0)
 }
 
 /// クロールの様子の色。
@@ -310,6 +342,15 @@ mod tests {
             .collect();
         assert_eq!(shown[..3], [found(1000), found(1001), found(0)]);
         assert_eq!(shown[FEED_MAX - 1], found(FEED_MAX as u32 - 3));
+    }
+
+    #[test]
+    fn ページが多いほど_点を細くする() {
+        assert_eq!(density(0), 1.0);
+        assert_eq!(density(400), 1.0);
+        assert!((density(1000) - 0.632).abs() < 1e-3);
+        assert_eq!(density(2500), 0.4);
+        assert_eq!(density(100_000), 0.4);
     }
 
     #[test]

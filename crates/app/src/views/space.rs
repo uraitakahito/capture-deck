@@ -80,8 +80,9 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         };
         let page = &data.pages[*index];
         let near = (camera.distance / depth).clamp(0.4, 1.8);
-        let (reach, color, strength) = match (page.depth, page.state) {
-            (0, _) => (52.0, palette.fg, 0.7),
+        // 起点か（起点が 2 つ以上のクロールでは、いくつも在る）。
+        let (reach, color, strength) = match (data.parents[*index].is_none(), page.state) {
+            (true, _) => (52.0, palette.fg, 0.7),
             (_, PageState::Failed) => (34.0, palette.accent, 0.8),
             (_, PageState::Captured) => (24.0, palette.ok, 0.5),
             (_, PageState::Pending | PageState::Skipped) => continue,
@@ -95,14 +96,15 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         };
         let page = &data.pages[index];
         let near = (camera.distance / depth).clamp(0.4, 1.8);
-        let radius = match (page.depth, page.state) {
-            (0, _) => 8.0,
+        let root = data.parents[index].is_none();
+        let radius = match (root, page.state) {
+            (true, _) => 8.0,
             (_, PageState::Failed) => 5.0,
             (_, PageState::Captured) => 4.0,
             (_, PageState::Pending | PageState::Skipped) => 2.6,
         } * near;
-        let color = match (page.depth, page.state) {
-            (0, _) => palette.fg,
+        let color = match (root, page.state) {
+            (true, _) => palette.fg,
             (_, PageState::Failed) => palette.accent,
             (_, state) => page_color(palette, state),
         };
