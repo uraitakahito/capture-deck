@@ -39,7 +39,7 @@ pub const WRITE_LIMIT: usize = 1024 * 1024;
 /// 本文は、流して返すので、ここでは待たない。
 pub const LEDGER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// 字の答えの道で、上流の答えから通す見出し。
+/// 字の答えの道で、上流の答えから通す見出し。この道の答えには、いつも `Cache-Control: no-store` を付ける（[`pass_text`]）。
 pub const PASS_TEXT: [HeaderName; 2] = [header::CONTENT_TYPE, header::X_CONTENT_TYPE_OPTIONS];
 
 /// byte の答えの道（絵・包んだ WACZ）で、上流の答えから通す見出し。上流が付けた印（`nosniff`・`sandbox`・
@@ -239,6 +239,16 @@ pub(crate) fn pass(upstream: Response<Body>, allowed: &[HeaderName], head: bool)
     response
 }
 
+/// 字の道の答えを返す: [`pass`] に [`PASS_TEXT`] を当て、`Cache-Control: no-store` を付ける（上流の `Cache-Control` は
+/// 通さないので、印の無いまま返すと、権限で閉じた中身が、ブラウザの cache に残りうる）。
+pub(crate) fn pass_text(upstream: Response<Body>, head: bool) -> Response {
+    let mut response = pass(upstream, &PASS_TEXT, head);
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// `/api/*`: capture-ledger へ中継する。
 pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Response {
     let (parts, body) = request.into_parts();
@@ -296,12 +306,11 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
     };
     match to_ledger(ledger, auth, session, &outgoing).await {
         Ok(upstream) => {
-            let allowed: &[HeaderName] = if routes::is_bytes_route(target) {
-                &PASS_BYTES
+            if routes::is_bytes_route(target) {
+                pass(upstream, &PASS_BYTES, head)
             } else {
-                &PASS_TEXT
-            };
-            pass(upstream, allowed, head)
+                pass_text(upstream, head)
+            }
         }
         Err(refused) => refused,
     }

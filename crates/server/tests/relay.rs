@@ -166,7 +166,9 @@ async fn 読む道は_その人の_token_を付けて運び_答えをそのま�
         Some("application/json; charset=utf-8")
     );
     // 上流の見出しは、決まった物だけを通す。
-    for name in ["set-cookie", "cache-control", "x-internal"] {
+    // 上流の Cache-Control は通さず、いつも no-store を付ける（権限で閉じた中身を、ブラウザの cache に残さない）。
+    assert_eq!(header_of(&response, "cache-control"), Some("no-store"));
+    for name in ["set-cookie", "x-internal"] {
         assert_eq!(header_of(&response, name), None, "{name}");
     }
     assert_eq!(bytes(response).await, br#"{"crawls":[{"id":"a"}]}"#);
@@ -642,7 +644,7 @@ async fn byte_の道は_上流の印ごと_byte_のまま返す() {
         .get(&format!("/api/crawls/{UUID}/robots-txt/{}", "a".repeat(64)))
         .await;
     assert_eq!(header_of(&response, "content-security-policy"), None);
-    assert_eq!(header_of(&response, "cache-control"), None);
+    assert_eq!(header_of(&response, "cache-control"), Some("no-store"));
     assert_eq!(bytes(response).await, image);
 }
 

@@ -11,7 +11,9 @@
 //! ```
 //!
 //! **署名付きの URL を、ここから外へ出さない。** 答えにも、誤りの文にも、記録にも載せない: 期限の内なら、URL を持つ者は
-//! 誰でも読めるので、載せると、権限で閉じた意味が消える。持っておかず、頼みのたびに取り直す。
+//! 誰でも読めるので、載せると、権限で閉じた意味が消える。持っておかず、頼みのたびに取り直す。daemon の答え（誤りの
+//! 答えも）に、渡した URL の字が混ざっていたら、消してから返す（daemon も、誤りの文から query を剥がすが、それだけに
+//! 頼らない）。
 //!
 //! 順に意味が在る: 先に capture-ledger へ訊くので、**見てよい archive でなければ、daemon まで行かない**。絞るのは、権限を
 //! 持っている側。daemon には、鍵でなく URL を渡すので、daemon は何も持たない。
@@ -35,7 +37,7 @@ use crate::App;
 use crate::auth::flow::Secret;
 use crate::outbound::Http;
 use crate::relay::routes::is_uuid;
-use crate::relay::{self, Outgoing, PASS_BYTES, PASS_TEXT};
+use crate::relay::{self, Outgoing, PASS_BYTES};
 use crate::signin::session_of;
 
 /// 検証の報告の言語。daemon が辞書を持つ言語のうち、画面が持つ物。
@@ -311,7 +313,7 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
     };
     if !signed.status().is_success() {
         // 通った答えでなければ、capture-ledger の答えをそのまま返し、daemon は呼ばない。
-        return relay::pass(signed, &PASS_TEXT, false);
+        return relay::pass_text(signed, false);
     }
     let Some(url) = signed_url(signed).await else {
         return relay::told(
@@ -340,7 +342,7 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
         );
     };
     match validator.http.open(call).await {
-        Ok(answer) => answer_for(route.op, answer),
+        Ok(answer) => answer_for(route.op, answer, &url).await,
         // 何が居ないかを言う。訳は、つなぎの誤りの文（要求の本文は入らないので、署名付きの URL は載らない）。
         Err(failure) => relay::told(
             StatusCode::BAD_GATEWAY,
@@ -357,7 +359,9 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
 /// - 本文の道の、通った答え: 絵の型（[`RASTER`]）だけ。ほかの型は 502（撮った中身を、文書や script として開かせない）。
 ///   `Content-Security-Policy: sandbox` を、daemon が付けていなくても付ける。
 /// - ほかの答え（JSON の道・誤りの答え）: いつも JSON として返す（daemon が別の型を言っても、その型では返さない）。
-fn answer_for(op: Op, answer: Response<Body>) -> Response {
+///   本文を読み、署名付きの URL の字が混ざっていれば、消してから返す（[`scrub`]）。`Cache-Control` を daemon が
+///   付けていなければ、`no-store` を付ける。
+async fn answer_for(op: Op, answer: Response<Body>, url: &Secret) -> Response {
     let kind = answer
         .headers()
         .get(header::CONTENT_TYPE)
@@ -384,19 +388,77 @@ fn answer_for(op: Op, answer: Response<Body>) -> Response {
         );
         return response;
     }
-    let json = kind.is_some_and(|kind| kind == "application/json");
-    let mut response = relay::pass(answer, &JSON_ANSWER, false);
-    if !json {
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json; charset=utf-8"),
+    // JSON の道と、誤りの答え: 本文を読み、署名付きの URL の字が混ざっていれば消してから返す。
+    let (parts, body) = answer.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, JSON_LIMIT).await else {
+        return relay::told(
+            StatusCode::BAD_GATEWAY,
+            &serde_json::json!({ "error": "validator answer too large" }),
         );
-    }
+    };
+    let json = kind.is_some_and(|kind| kind == "application/json");
+    let kept = |name: HeaderName| parts.headers.get(&name).cloned();
+    let content_type = kept(header::CONTENT_TYPE)
+        .filter(|_| json)
+        .unwrap_or(HeaderValue::from_static("application/json; charset=utf-8"));
+    // 権限で閉じた archive の中身を、ブラウザの cache に残さない（daemon が別の決めを言っていれば、それに従う）。
+    let cache = kept(header::CACHE_CONTROL).unwrap_or(HeaderValue::from_static("no-store"));
+    let mut response = Response::new(Body::from(scrub(&bytes, url.expose())));
+    *response.status_mut() = parts.status;
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, content_type);
+    response.headers_mut().insert(header::CACHE_CONTROL, cache);
     response
 }
 
-/// JSON の答えで、daemon の答えから通す見出し。
-const JSON_ANSWER: [HeaderName; 2] = [header::CONTENT_TYPE, header::CACHE_CONTROL];
+/// JSON の答え（行・レコード・検証の報告・誤り）の本文の上限。越える答えは、通さない。
+const JSON_LIMIT: usize = 32 * 1024 * 1024;
+
+/// 署名付きの URL の字を消した跡に置く字。
+const HIDDEN: &[u8] = b"(signed URL)";
+
+/// `body` から、署名付きの URL（`url`）の字を消す。URL の全体と、`?` より後ろ（署名を持つ所）を、そのままの形と、
+/// JSON の中で書き替わりうる形（`&` → `\u0026`・`/` → `\/`）で探す。
+fn scrub(body: &[u8], url: &str) -> Vec<u8> {
+    let query = url.split_once('?').map(|(_, query)| query);
+    let mut needles: Vec<String> = Vec::new();
+    // 短すぎる字は、探さない（ほかの字に当たる）。
+    for text in [Some(url), query]
+        .into_iter()
+        .flatten()
+        .filter(|text| text.len() >= 16)
+    {
+        needles.push(text.to_owned());
+        needles.push(text.replace('&', "\\u0026"));
+        needles.push(text.replace('/', "\\/"));
+        needles.push(text.replace('&', "\\u0026").replace('/', "\\/"));
+    }
+    // 長い物から消す（全体を消す前に、その一部だけを消さない）。
+    needles.sort_by_key(|needle| std::cmp::Reverse(needle.len()));
+    needles.dedup();
+    let mut out = body.to_vec();
+    for needle in &needles {
+        out = replace(&out, needle.as_bytes(), HIDDEN);
+    }
+    out
+}
+
+/// `haystack` の中の `needle` を、みな `with` に替える。
+fn replace(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(haystack.len());
+    let mut at = 0;
+    while at < haystack.len() {
+        if haystack[at..].starts_with(needle) {
+            out.extend_from_slice(with);
+            at += needle.len();
+        } else {
+            out.push(haystack[at]);
+            at += 1;
+        }
+    }
+    out
+}
 
 /// capture-ledger の答え（`{"url": "…"}`）から、署名付きの URL を読む。読めなければ `None`。
 async fn signed_url(signed: Response<Body>) -> Option<Secret> {
@@ -570,5 +632,39 @@ mod tests {
         );
         assert!(json(Op::Record, "path=a&offset=0&length=1").is_ok());
         assert!(json(Op::Line, "path=a&n=0").is_ok());
+    }
+
+    #[test]
+    fn 答えの本文から_署名付きの_url_の字を消す() {
+        let url = "http://127.0.0.1:8333/bucket/a.wacz?X-Amz-Signature=abcdef0123456789&X-Amz-Expires=300";
+        let query = "X-Amz-Signature=abcdef0123456789&X-Amz-Expires=300";
+        let escaped = url.replace('&', "\\u0026");
+        let slashed = url.replace('/', "\\/");
+        for body in [
+            format!(r#"{{"message":"cannot read {url}"}}"#),
+            format!(r#"{{"message":"cannot read {escaped}"}}"#),
+            format!(r#"{{"message":"cannot read {slashed}"}}"#),
+            format!(r#"{{"message":"bad query {query} (twice: {query})"}}"#),
+            format!("{url}{url}"),
+        ] {
+            let out = String::from_utf8(scrub(body.as_bytes(), url)).unwrap();
+            assert!(
+                !out.contains("abcdef0123456789") && !out.contains("X-Amz"),
+                "{out}"
+            );
+            assert!(out.contains("(signed URL)"), "{out}");
+        }
+        // URL の無い本文は、そのまま。UTF-8 でない byte も、そのまま。
+        assert_eq!(
+            scrub(br#"{"lines":["a","b"]}"#, url),
+            br#"{"lines":["a","b"]}"#
+        );
+        assert_eq!(scrub(&[0xff, 0xfe, b'a'], url), [0xff, 0xfe, b'a']);
+        // 短い URL（query が無い・短い）は、全体だけを探す。
+        let short = "http://127.0.0.1:8333/a?x=1";
+        assert_eq!(
+            scrub(b"see http://127.0.0.1:8333/a?x=1 and x=1", short),
+            b"see (signed URL) and x=1"
+        );
     }
 }
