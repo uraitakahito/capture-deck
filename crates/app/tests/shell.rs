@@ -2911,3 +2911,58 @@ fn 動きを切ると_空間は_描き直しを頼み続けない() {
     // 出している時は、回り続けるので、収まらない。
     assert!(opened("/crawls", "?view=space").try_run().is_err());
 }
+
+#[test]
+fn 空間で_ページを選ぶと_カードに出し_解ける() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
+    // 選んでいない時は、ページのカードは出ない。
+    assert_eq!(app.status()["picked"], "");
+    app.pick_page(3);
+    let picked = app.status()["picked"].clone();
+    assert!(!picked.is_empty());
+    let mut harness = harness(app);
+    harness.get_by_label("PAGE");
+    // 選びを解く。
+    harness.get_by_label("選びを解く").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["picked"], "");
+    assert!(harness.query_by_label("PAGE").is_none());
+    // 無いページは、選ばない。
+    harness.state_mut().pick_page(100_000);
+    assert_eq!(harness.state().status()["picked"], "");
+}
+
+#[test]
+fn 空間で_クロールを前後へ替え_表で開ける() {
+    let mut harness = opened("/crawls", "?view=space&motion=off");
+    assert_eq!(harness.state().status()["watched"], "7c1e0a42");
+    // いちばん新しいクロールを見ている: 古い方へ替える。選んだクロールを、URL に書く。
+    harness.get_by_label("古い方 ▶").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["watched"], "7c1e09f1");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url(
+            "/crawls/7c1e09f1?view=space&motion=off".to_owned()
+        )]
+    );
+    // 新しい方へ戻す。
+    harness.get_by_label("◀ 新しい方").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["watched"], "7c1e0a42");
+    harness.state_mut().take_effects();
+    // 「表で開く」: 同じクロールのまま、見せ方を表に替える。
+    harness.get_by_label("表で開く").click();
+    harness.run_steps(3);
+    let status = harness.state().status();
+    assert_eq!(
+        (status["view"].as_str(), status["watched"].as_str()),
+        ("table", "7c1e0a42")
+    );
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url(
+            "/crawls/7c1e0a42?view=table&motion=off".to_owned()
+        )]
+    );
+}

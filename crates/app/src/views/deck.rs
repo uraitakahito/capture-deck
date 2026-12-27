@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{Acts, Data, Feed, Prompt, Tone, density, page_color, state_color};
+use super::{Acts, Data, Feed, Prompt, Tone, density, page_color, state_color, tag_text};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -358,19 +358,5 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
             egui::StrokeKind::Inside,
         );
         painter.galley(anchor, galley, color);
-    }
-}
-
-/// ラベルの字: 結末（取れなかった・取らなかった訳が在れば、訳も）と、出す字。
-fn tag_text(lang: Lang, page: &capture_deck_core::crawl::Page) -> String {
-    let state = match page.state {
-        PageState::Captured => t(lang, "取れた", "captured"),
-        PageState::Failed => t(lang, "取れず", "failed"),
-        PageState::Pending => t(lang, "待ち", "pending"),
-        PageState::Skipped => t(lang, "取らない", "skipped"),
-    };
-    match &page.reason {
-        Some(reason) => format!("{state}（{reason}） {}", page.path),
-        None => format!("{state} {}", page.path),
     }
 }

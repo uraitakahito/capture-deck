@@ -186,6 +186,26 @@ pub struct CrawlPane<'a> {
     pub now_ms: Option<i64>,
 }
 
+/// ページの結末の字。
+pub(crate) fn tag_state(lang: Lang, page: &capture_deck_core::crawl::Page) -> String {
+    use capture_deck_core::crawl::PageState;
+    let state = match page.state {
+        PageState::Captured => crate::text::t(lang, "取れた", "captured"),
+        PageState::Failed => crate::text::t(lang, "取れず", "failed"),
+        PageState::Pending => crate::text::t(lang, "待ち", "pending"),
+        PageState::Skipped => crate::text::t(lang, "取らない", "skipped"),
+    };
+    match &page.reason {
+        Some(reason) => format!("{state}（{reason}）"),
+        None => state.to_owned(),
+    }
+}
+
+/// ラベルの字: 結末（取れなかった・取らなかった訳が在れば、訳も）と、出す字。
+pub(crate) fn tag_text(lang: Lang, page: &capture_deck_core::crawl::Page) -> String {
+    format!("{} {}", tag_state(lang, page), page.path)
+}
+
 /// 卓で、人がした事。
 #[derive(Default)]
 pub struct Acts {
