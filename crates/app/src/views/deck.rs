@@ -32,7 +32,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, command: &m
     Panel::right("deck-gauges")
         .default_size(210.0)
         .show(ui, |ui| {
-            if let Some(crawl) = data.crawls.first() {
+            if let Some(crawl) = data.watched() {
                 gauges(ui, lang, palette, crawl);
             }
         });
@@ -52,7 +52,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, command: &m
         });
     });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
-    if let Some(crawl) = data.crawls.first() {
+    if let Some(crawl) = data.watched() {
         ui.vertical_centered(|ui| {
             ui.heading(
                 RichText::new(text::crawl_state(lang, crawl.state))
@@ -139,8 +139,7 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
     }
     // 回る光の帯。クロールが走っている間だけ回し、その間だけ描き直しを頼む。
     let running = data
-        .crawls
-        .first()
+        .watched()
         .is_some_and(|crawl| crawl.state == CrawlState::Running);
     if running {
         let time = ui.input(|input| input.time);
@@ -160,10 +159,9 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
     // 親子の線（親は、正した番号で引く）。
     for (index, page) in data.pages.iter().enumerate() {
         if let Some(parent) = data.parents[index] {
-            let dim = if page.state == PageState::Pending {
-                0.3
-            } else {
-                0.7
+            let dim = match page.state {
+                PageState::Pending | PageState::Skipped => 0.3,
+                PageState::Captured | PageState::Failed => 0.7,
             };
             painter.line_segment(
                 [at(parent), at(index)],
@@ -178,7 +176,7 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
             (0, _) => (46.0, palette.accent, 0.75),
             (_, PageState::Failed) => (30.0, palette.bad, 0.8),
             (_, PageState::Captured) => (20.0, palette.ok, 0.5),
-            (_, PageState::Pending) => continue,
+            (_, PageState::Pending | PageState::Skipped) => continue,
         };
         sparks.add(at(index), reach, color, strength);
     }
@@ -189,7 +187,7 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
             (0, _) => 7.0,
             (_, PageState::Failed) => 4.5,
             (_, PageState::Captured) => 3.5,
-            (_, PageState::Pending) => 2.2,
+            (_, PageState::Pending | PageState::Skipped) => 2.2,
         };
         let color = match page.depth {
             0 => palette.fg,
@@ -205,7 +203,10 @@ fn ring(ui: &mut Ui, palette: &Palette, data: &Data) {
         .find(|(_, page)| page.state == PageState::Failed)
     {
         let anchor = at(index) + vec2(12.0, -12.0);
-        let label = format!("{} {}", page.reason.unwrap_or("?"), page.path);
+        let label = match &page.reason {
+            Some(reason) => format!("{reason} {}", page.path),
+            None => page.path.clone(),
+        };
         let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), palette.bad);
         let frame = Rect::from_min_size(anchor, galley.size()).expand(4.0);
         painter.rect_filled(frame, 0.0, palette.bg);

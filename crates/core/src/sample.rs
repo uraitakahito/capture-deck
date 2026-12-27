@@ -49,7 +49,7 @@ pub fn pages() -> Vec<Page> {
             let reason = failures
                 .iter()
                 .find(|(at, _)| *at == second)
-                .map(|(_, reason)| *reason);
+                .map(|(_, reason)| (*reason).to_owned());
             // 深さ 2 は、前から 6 割ほどが済んでいる。
             let state = match reason {
                 Some(_) => PageState::Failed,
@@ -91,6 +91,7 @@ pub fn crawls() -> Vec<Crawl> {
             _ => 2,
         };
         Crawl {
+            key: id.to_owned(),
             id: id.to_owned(),
             origin: origin.to_owned(),
             state,
@@ -105,6 +106,7 @@ pub fn crawls() -> Vec<Crawl> {
     };
     vec![
         Crawl {
+            key: "7c1e0a42".to_owned(),
             id: "7c1e0a42".to_owned(),
             origin: "news.example.jp/".to_owned(),
             state: CrawlState::Running,

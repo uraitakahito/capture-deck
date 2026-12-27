@@ -2,12 +2,15 @@
 //!
 //! - `GET /healthz`（この server の答え）→ [`Health`]: サインインの設定が在るか・誰としてサインインしているか。
 //! - `GET /api/crawls`（capture-ledger の答え。server が中継する）→ [`Crawl`] の並び。
+//! - `GET /api/crawls/{id}/links`（同じく）→ [`Page`] の並び（クロール 1 つのリンクの構成）。
 //!
 //! 読むのは、画面が出す欄だけ。知らない欄は読み飛ばす（capture-ledger が欄を足しても、読めなくならない）。要る欄が無い・
 //! 型が違う時は、どの欄かを言って断る（黙って 0 や空で埋めない）。
 use serde_json::Value;
 
-use crate::crawl::{Crawl, CrawlState};
+use std::collections::HashMap;
+
+use crate::crawl::{Crawl, CrawlState, Page, PageState};
 
 /// 読めなかった訳（どの欄か）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +150,7 @@ fn crawl(at: usize, item: &Value) -> Result<Crawl, Unreadable> {
         discovered
     };
     Ok(Crawl {
+        key: id.to_owned(),
         id: id.chars().take(8).collect(),
         origin: without_scheme(seed).to_owned(),
         state,
@@ -179,6 +183,96 @@ fn ended(max_depth: u8, failed: u32, stop_reason: Option<&str>) -> CrawlState {
         (_, Some("max_depth")) => CrawlState::MaxDepth,
         (_, Some("max_pages")) => CrawlState::MaxPages,
         _ => CrawlState::Stopped,
+    }
+}
+
+/// `GET /api/crawls/{id}/links` の答え（`{"pages": [...], …}`）を読む。
+///
+/// 答えの `pages` は、ページの id の順に並び、親を、親のページの id で言う。ここで、画面の決まりの並び（親が子より前。
+/// [`Page`]）に直す: 浅い順に並べ替え（同じ深さの中は、答えの順のまま）、親を、並べ替えた後の番号にする。親の id が
+/// 答えに無い・自分より前に無いページは、親なしで返す（置き方 [`crate::ring`] が、起点の子として置く）。
+///
+/// 読むのは、ページの木だけ。木に無い辺（`cross`）と、数のまとめ（`summary`）は、まだ読まない。
+pub fn links(json: &str) -> Result<Vec<Page>, Unreadable> {
+    let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("links".to_owned()))?;
+    let list = body
+        .get("pages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Unreadable("links.pages".to_owned()))?;
+    // (id, 親の id, ページ)。親の番号は、並べ替えた後に入れる。
+    let mut read = list
+        .iter()
+        .enumerate()
+        .map(|(at, item)| page(at, item))
+        .collect::<Result<Vec<_>, _>>()?;
+    read.sort_by_key(|(_, _, page)| page.depth);
+    let index: HashMap<&str, usize> = read
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _, _))| (id.as_str(), at))
+        .collect();
+    let parents: Vec<Option<usize>> = read
+        .iter()
+        .enumerate()
+        .map(|(at, (_, parent, _))| {
+            parent
+                .as_deref()
+                .and_then(|parent| index.get(parent).copied())
+                .filter(|parent| *parent < at)
+        })
+        .collect();
+    Ok(read
+        .into_iter()
+        .zip(parents)
+        .map(|((_, _, page), parent)| Page { parent, ..page })
+        .collect())
+}
+
+/// ページ 1 枚を読む。答えは、(id, 親の id, ページ)。
+fn page(at: usize, item: &Value) -> Result<(String, Option<String>, Page), Unreadable> {
+    let missing = |name: &str| Unreadable(format!("links.pages[{at}].{name}"));
+    let id = id_of(item.get("id")).ok_or_else(|| missing("id"))?;
+    let parent = match item.get("parent") {
+        None | Some(Value::Null) => None,
+        Some(parent) => Some(id_of(Some(parent)).ok_or_else(|| missing("parent"))?),
+    };
+    let depth = item
+        .get("depth")
+        .and_then(Value::as_f64)
+        .filter(|depth| depth.fract() == 0.0 && (0.0..=255.0).contains(depth))
+        .map(|depth| depth as u8)
+        .ok_or_else(|| missing("depth"))?;
+    let url = item
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| missing("url"))?;
+    let state = match item.get("state").and_then(Value::as_str) {
+        Some("captured") => PageState::Captured,
+        Some("failed") => PageState::Failed,
+        Some("pending") => PageState::Pending,
+        Some("skipped") => PageState::Skipped,
+        _ => return Err(missing("state")),
+    };
+    let reason = item
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let page = Page {
+        path: without_scheme(url).to_owned(),
+        parent: None,
+        depth,
+        state,
+        reason,
+    };
+    Ok((id, parent, page))
+}
+
+/// ページの id（字か、整数）を、字にして返す。
+fn id_of(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(id) => Some(id.clone()),
+        Value::Number(id) if id.is_i64() || id.is_u64() => Some(id.to_string()),
+        _ => None,
     }
 }
 
@@ -237,6 +331,7 @@ mod tests {
         assert_eq!(
             read,
             [Crawl {
+                key: "5b0c0003-6a1e-4000-8000-000000000003".to_owned(),
                 id: "5b0c0003".to_owned(),
                 origin: "example.com/docs/".to_owned(),
                 state: CrawlState::Running,
@@ -435,5 +530,144 @@ mod tests {
         ] {
             assert_eq!(health(json), Err(Unreadable(field.to_owned())), "{json}");
         }
+    }
+
+    /// capture-ledger の答えの形の、作り物のページ 1 枚（画面が読まない欄も持つ）。
+    fn link(id: &str, parent: Option<&str>, depth: u32, url: &str, state: &str) -> Value {
+        serde_json::json!({
+            "id": id,
+            "parent": parent,
+            "depth": depth,
+            "url": url,
+            "title": null,
+            "state": state,
+            "reason": null,
+            "out": null,
+            "in": null,
+        })
+    }
+
+    fn graph(pages: &[Value]) -> String {
+        serde_json::json!({
+            "crawlId": "5b0c0003-6a1e-4000-8000-000000000003",
+            "recorded": false,
+            "summary": null,
+            "pages": pages,
+            "bundles": [],
+            "hosts": [],
+            "cross": [["p2", "p1"]],
+            "crossTruncated": false,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn リンクの構成を読み_親が子より前に並べ直す() {
+        // 答えは id の順。子（p1）が、親（p3）と起点（p9）より前に在る。
+        let mut skipped = link(
+            "p4",
+            Some("p9"),
+            1,
+            "https://example.com/private/",
+            "skipped",
+        );
+        skipped["reason"] = serde_json::json!("robots");
+        let read = links(&graph(&[
+            link("p1", Some("p3"), 2, "https://example.com/a/b", "pending"),
+            link("p3", Some("p9"), 1, "https://example.com/a/", "captured"),
+            skipped,
+            link("p5", Some("p9"), 1, "https://example.org/", "failed"),
+            link("p9", None, 0, "https://example.com/", "captured"),
+        ]))
+        .unwrap();
+        let page = |path: &str, parent, depth, state, reason: Option<&str>| Page {
+            path: path.to_owned(),
+            parent,
+            depth,
+            state,
+            reason: reason.map(str::to_owned),
+        };
+        assert_eq!(
+            read,
+            [
+                page("example.com/", None, 0, PageState::Captured, None),
+                page("example.com/a/", Some(0), 1, PageState::Captured, None),
+                page(
+                    "example.com/private/",
+                    Some(0),
+                    1,
+                    PageState::Skipped,
+                    Some("robots")
+                ),
+                page("example.org/", Some(0), 1, PageState::Failed, None),
+                page("example.com/a/b", Some(1), 2, PageState::Pending, None),
+            ]
+        );
+        // 置き方の決まり（親は、自分より前）に合う。
+        assert_eq!(
+            crate::ring::parents(&read),
+            read.iter().map(|page| page.parent).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn 親が答えに無い_自分より前に無いページは_親なしで返す() {
+        let read = links(&graph(&[
+            link("a", None, 0, "https://example.com/", "captured"),
+            // 親の id が、答えに無い。
+            link("b", Some("gone"), 1, "https://example.com/b", "captured"),
+            // 親が、自分と同じ深さで、自分より後ろに並ぶ。
+            link("c", Some("d"), 1, "https://example.com/c", "captured"),
+            link("d", Some("a"), 1, "https://example.com/d", "captured"),
+            // 自分を親と言う。
+            link("e", Some("e"), 2, "https://example.com/e", "captured"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            read.iter().map(|page| page.parent).collect::<Vec<_>>(),
+            [None, None, None, Some(0), None]
+        );
+        // id は、整数でも読む。
+        let mut numbered = link("", None, 0, "https://example.com/", "captured");
+        numbered["id"] = serde_json::json!(7);
+        let mut child = link("", None, 1, "https://example.com/x", "captured");
+        child["id"] = serde_json::json!(8);
+        child["parent"] = serde_json::json!(7);
+        let read = links(&graph(&[child, numbered])).unwrap();
+        assert_eq!(read[1].parent, Some(0));
+        assert_eq!(links(&graph(&[])).unwrap(), []);
+    }
+
+    #[test]
+    fn リンクの構成を読めない時は_どの欄かを言う() {
+        let good = || link("a", None, 0, "https://example.com/", "captured");
+        let broken = |name: &str, value: Value| {
+            let mut page = good();
+            page[name] = value;
+            links(&graph(&[good(), page]))
+        };
+        for (name, value) in [
+            ("id", serde_json::json!(null)),
+            ("id", serde_json::json!(1.5)),
+            ("parent", serde_json::json!(true)),
+            ("depth", serde_json::json!(-1)),
+            ("depth", serde_json::json!(256)),
+            ("depth", serde_json::json!("1")),
+            ("url", serde_json::json!(null)),
+            ("state", serde_json::json!("archived")),
+            ("state", serde_json::json!(null)),
+        ] {
+            assert_eq!(
+                broken(name, value.clone()),
+                Err(Unreadable(format!("links.pages[1].{name}"))),
+                "{name} = {value}"
+            );
+        }
+        assert_eq!(links("<html>"), Err(Unreadable("links".to_owned())));
+        assert_eq!(links("{}"), Err(Unreadable("links.pages".to_owned())));
+        assert_eq!(
+            links(r#"{"pages":{}}"#),
+            Err(Unreadable("links.pages".to_owned()))
+        );
     }
 }

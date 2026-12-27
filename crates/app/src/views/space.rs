@@ -55,10 +55,9 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
         };
         if let Some((from, _)) = seen[parent] {
             let near = (camera.distance / depth).clamp(0.4, 1.6);
-            let dim = if page.state == PageState::Pending {
-                0.25
-            } else {
-                0.55
+            let dim = match page.state {
+                PageState::Pending | PageState::Skipped => 0.25,
+                PageState::Captured | PageState::Failed => 0.55,
             };
             painter.line_segment(
                 [from, at],
@@ -85,7 +84,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
             (0, _) => (52.0, palette.fg, 0.7),
             (_, PageState::Failed) => (34.0, palette.accent, 0.8),
             (_, PageState::Captured) => (24.0, palette.ok, 0.5),
-            (_, PageState::Pending) => continue,
+            (_, PageState::Pending | PageState::Skipped) => continue,
         };
         sparks.add(at, reach * near, color, strength * near.min(1.0));
     }
@@ -100,7 +99,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
             (0, _) => 8.0,
             (_, PageState::Failed) => 5.0,
             (_, PageState::Captured) => 4.0,
-            (_, PageState::Pending) => 2.6,
+            (_, PageState::Pending | PageState::Skipped) => 2.6,
         } * near;
         let color = match (page.depth, page.state) {
             (0, _) => palette.fg,
@@ -112,7 +111,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) {
     ui.ctx().request_repaint();
 
     // 四隅の札。
-    if let Some(crawl) = data.crawls.first() {
+    if let Some(crawl) = data.watched() {
         card(ui, "space-crawl", Align2::LEFT_TOP, rect, palette, |ui| {
             crawl_card(ui, lang, palette, crawl);
         });

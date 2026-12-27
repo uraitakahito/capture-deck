@@ -65,11 +65,18 @@ pub fn t(lang: Lang, ja: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-/// 見えているクロールが、capture-ledger の本物である事の知らせ。ページ（リンクの構成）は、まだ読んでいない。
-pub fn live_note(lang: Lang, crawls: usize) -> String {
-    match lang {
-        Lang::Ja => format!("capture-ledger のクロール {crawls} 件（ページは、まだ読んでいない）"),
-        Lang::En => format!("{crawls} crawls from capture-ledger (pages are not loaded yet)"),
+/// 見えているクロールが、capture-ledger の本物である事の知らせ。`pages` は、見ているクロールの、読めたページの数
+/// （まだ読めていなければ、無い）。
+pub fn live_note(lang: Lang, crawls: usize, pages: Option<usize>) -> String {
+    match (lang, pages) {
+        (Lang::Ja, Some(pages)) => {
+            format!("capture-ledger のクロール {crawls} 件・見ているクロールのページ {pages} 枚")
+        }
+        (Lang::Ja, None) => format!("capture-ledger のクロール {crawls} 件"),
+        (Lang::En, Some(pages)) => {
+            format!("{crawls} crawls from capture-ledger, {pages} pages in the watched crawl")
+        }
+        (Lang::En, None) => format!("{crawls} crawls from capture-ledger"),
     }
 }
 
