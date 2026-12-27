@@ -102,6 +102,10 @@ impl Auth {
             store: Some(Arc::new(tokio::sync::Mutex::new(store))),
             ..Self::new(idp)
         };
+        // 捨てた行（前の client の物・寿命を過ぎた物・読めない物）を、file に残さない。
+        if restored.dropped > 0 {
+            auth.changed().await;
+        }
         (auth, restored)
     }
 

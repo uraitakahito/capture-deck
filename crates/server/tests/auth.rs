@@ -668,6 +668,13 @@ async fn 発行元か_client_が替わった後の_file_のセッションは_�
         }
     );
     assert_eq!(auth.tokens(&session), None);
+    // 捨てた行は、file からも、すぐ消える（前の client で起こし直しても、戻らない）。
+    drop(auth);
+    let none = Restored {
+        read: 0,
+        dropped: 0,
+    };
+    assert_eq!(auth_on(&fake, &file).await.1, none);
 
     // file を持たないまとめ役は、file に触らない。
     let before = tokio::fs::read(&file).await.expect("file が在る");

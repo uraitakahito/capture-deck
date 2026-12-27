@@ -17,6 +17,9 @@
 //! - 載せるのは、新しい方から [`FILED_KEEP`] 個まで。
 //! - 読む時、発行元か client が今の設定と違えば、行を 1 つも読まない（IdP を作り直した後の物で、取り直せない）。サインイン
 //!   から 30 日（[`super::flow::SESSION_MS`]）を過ぎた行・サインインの時刻が先の行・読めない行も捨てる。
+//! - 読む前に、ふつうの file（symlink でない）で、持ち主のほかに権限が無い事を見る。合わなければ、読まない（ほかの
+//!   利用者が置いた・書き替えられる file から、セッションを戻さない。持ち主が別人で、ほかに権限の無い file は、
+//!   そもそも開けない）。
 //! - **中身は、どこにも出さない**（記録に出すのは、読んだ数・捨てた数・誤りの種類だけ）。
 //!
 //! 読めない・書けない時は、止まらずに、メモリだけで続ける（訳を 1 行出す）。書けなかった時は、古い file も消す
@@ -24,6 +27,7 @@
 //!
 //! 1 つの file は、1 つの server だけが使う（2 つの server に同じ場所を渡すと、片方が消したセッションを、もう片方が
 //! 書き戻す）。
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -178,14 +182,22 @@ impl Store {
     }
 }
 
-/// file を、字として読む。無ければ `Ok(None)`。大きすぎる・字でない・読めない時は、誤りの種類。
+/// file を、字として読む。無ければ `Ok(None)`。ふつうの file でない・持ち主のほかに権限が在る・大きすぎる・字でない・
+/// 読めない時は、誤りの種類。
 async fn read_capped(path: &Path) -> Result<Option<String>, String> {
-    let size = match fs::metadata(path).await {
-        Ok(metadata) => metadata.len(),
+    // symlink は、たどらずに見る。
+    let metadata = match fs::symlink_metadata(path).await {
+        Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.kind().to_string()),
     };
-    if size > MAX_FILE {
+    if !metadata.file_type().is_file() {
+        return Err("not a regular file".to_owned());
+    }
+    if metadata.permissions().mode() & 0o077 != 0 {
+        return Err("accessible by group or others".to_owned());
+    }
+    if metadata.len() > MAX_FILE {
         return Err("too large".to_owned());
     }
     match fs::read_to_string(path).await {
@@ -255,7 +267,6 @@ async fn write_private(temporary: &Path, path: &Path, bytes: &[u8]) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -277,6 +288,14 @@ mod tests {
             .await
             .expect("試験の folder を作れる");
         folder
+    }
+
+    /// 試験の file を、持ち主だけが読める形で置く。
+    async fn plant(path: &Path, bytes: impl AsRef<[u8]>) {
+        fs::write(path, bytes).await.unwrap();
+        fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .await
+            .unwrap();
     }
 
     fn store(folder: &Path) -> Store {
@@ -438,7 +457,7 @@ mod tests {
                 encode(serde_json::json!({ "accessToken": "a", "refreshToken": 7, "at": NOW }))
             ),
         ];
-        fs::write(store.path(), lines.join("\n")).await.unwrap();
+        plant(store.path(), lines.join("\n")).await;
         let loaded = store.read(NOW).await;
         let ids: Vec<&str> = loaded.rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["edge", "null", "skew"]);
@@ -472,13 +491,11 @@ mod tests {
         assert!(kept.read(NOW).await.rows.is_empty());
         // 字でない file。
         let binary = Store::new(folder.join("binary.env"), ISSUER, CLIENT);
-        fs::write(binary.path(), [0xff, 0xfe, 0x00]).await.unwrap();
+        plant(binary.path(), [0xff, 0xfe, 0x00]).await;
         assert!(binary.read(NOW).await.rows.is_empty());
         // 大きすぎる file。
         let huge = Store::new(folder.join("huge.env"), ISSUER, CLIENT);
-        fs::write(huge.path(), vec![b'#'; MAX_FILE as usize + 1])
-            .await
-            .unwrap();
+        plant(huge.path(), vec![b'#'; MAX_FILE as usize + 1]).await;
         assert!(huge.read(NOW).await.rows.is_empty());
         // 親の folder が無ければ、持ち主だけが入れる形で作る。
         let deep = Store::new(folder.join("a/b/deck-sessions.env"), ISSUER, CLIENT);
@@ -516,6 +533,43 @@ mod tests {
         let row = lines.next().unwrap();
         assert!(row.starts_with("S_abc="));
         assert_eq!(lines.next(), None);
+        fs::remove_dir_all(folder).await.ok();
+    }
+
+    #[tokio::test]
+    async fn ほかの人が触れる_file_と_symlink_は_読まない() {
+        let folder = folder().await;
+        let store = store(&folder);
+        store.save(vec![session("a", NOW, None)]).await;
+        assert_eq!(store.read(NOW).await.rows.len(), 1);
+        // group や other に、読む・書く権限が在る file は、読まない。
+        for mode in [0o640, 0o604, 0o620, 0o602, 0o666] {
+            fs::set_permissions(store.path(), std::fs::Permissions::from_mode(mode))
+                .await
+                .unwrap();
+            assert!(store.read(NOW).await.rows.is_empty(), "{mode:o}");
+        }
+        // 次に書くと、持ち主だけの file に替わり、また読める。
+        store.save(vec![session("b", NOW, None)]).await;
+        assert!(store.read(NOW).await.rows == [session("b", NOW, None)]);
+
+        // symlink は、指す先が良い file でも、読まない。書く時は、symlink を、ふつうの file で置き換える。
+        let real = folder.join("real.env");
+        fs::rename(store.path(), &real).await.unwrap();
+        fs::symlink(&real, store.path()).await.unwrap();
+        assert!(store.read(NOW).await.rows.is_empty());
+        store.save(vec![session("c", NOW, None)]).await;
+        assert!(
+            fs::symlink_metadata(store.path())
+                .await
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+        assert!(store.read(NOW).await.rows == [session("c", NOW, None)]);
+        // 指されていた file は、書き替えていない。
+        let untouched = Store::new(real, ISSUER, CLIENT).read(NOW).await;
+        assert!(untouched.rows == [session("b", NOW, None)]);
         fs::remove_dir_all(folder).await.ok();
     }
 }
