@@ -30,7 +30,23 @@ jobs:
       - run: cargo fmt --all --check
       # 塞ぐ呼び出し（clippy.toml の disallowed-methods）と、鍵を握ったままの await も、ここで落ちる。
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # 比べの試験（crates/server/tests/compare.rs）の相手: capture-workbench の server。版を commit で決めて取る
+      # （上げる時は、下の ref と注の版を一緒に。capture-workbench の振る舞いが変わっていれば、試験の「わざと違える所」の、
+      # capture-workbench の側の確かめも合わせる）。依存の無い Node の server なので、install は要らない。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: uraitakahito/capture-workbench
+          ref: 77a3f2d6caf4b5b572f6f28bc0345f3fc5c68a99 # v0.80.0
+          path: .compare/capture-workbench
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
       - run: cargo test --locked
+        env:
+          # 比べの試験が、黙って飛ばされないようにする。
+          DECK_COMPARE_WORKBENCH: ${{ github.workspace }}/.compare/capture-workbench
+          DECK_EXPECT_COMPARE: "1"
       # 説明の中の、切れた link も落とす。
       - run: cargo doc --locked --no-deps
         env:
