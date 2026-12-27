@@ -1,4 +1,6 @@
-//! リンクの構成を、空間（3D）に置く。平らな輪（[`crate::ring`]）を床に寝かせ、点ごとに高さを付ける。
+//! リンクの構成を、空間（3D）に置く。平らな輪（[`crate::ring`]）の角度を使い、深さごとの層に置く（[`tiers`]）。
+//! カメラの計算（回す・寄る・みなの点が枠に収まる離れ）と、画面の場所から点を引く計算も、ここに置く。
+//! 描きとは分けてある（ここは数だけを返す）。
 use crate::ring::Spot;
 
 /// 空間の中の場所（x は右、y は上、z は奥。輪 1 つぶんの幅が 1）。
@@ -19,6 +21,70 @@ pub fn lift(spots: &[Spot]) -> Vec<Point> {
         .collect()
 }
 
+/// 層の間（深さが 1 つ増えるごとに、下がる高さ）。
+pub const TIER_GAP: f32 = 0.8;
+
+/// 輪の上の点（`spots`）を、深さごとの層に置く。答えは同じ並び。
+///
+/// 起点がいちばん上の層で、深さが 1 つ増えるごとに、[`TIER_GAP`] だけ下の層へ置く（木の段が、見た目の段になる）。
+/// 層の中の場所（x と z）は、輪の上の場所のまま: 深い層ほど、輪が広い。上下の真ん中が、原点の高さになる。
+/// 同じ層の点が、横から見て 1 本の線に重ならないように、層の間の 1/4 までで、番号から決まる分だけ上下に散らす
+/// （起点は、散らさない）。同じ並びには、いつも同じ答えを返す。
+pub fn tiers(spots: &[Spot]) -> Vec<Point> {
+    let deepest = spots.iter().map(|spot| spot.ring).max().unwrap_or(0);
+    let top = f32::from(deepest) * TIER_GAP / 2.0;
+    spots
+        .iter()
+        .enumerate()
+        .map(|(index, spot)| {
+            let [x, z] = spot.flat();
+            let wobble = if spot.ring == 0 {
+                0.0
+            } else {
+                scatter(index) * TIER_GAP * 0.5
+            };
+            [x, top - f32::from(spot.ring) * TIER_GAP + wobble, z]
+        })
+        .collect()
+}
+
+/// みなの点を包む球（中心は原点）の半径。点が無ければ 0。
+pub fn reach(points: &[Point]) -> f32 {
+    points
+        .iter()
+        .map(|[x, y, z]| (x * x + y * y + z * z).sqrt())
+        .fold(0.0, f32::max)
+}
+
+/// 画面の場所 `at` から、`within` の内に写っている点のうち、いちばん近い点の番号。同じ近さなら、手前（遠さが小さい）の点。
+/// `seen` は、点ごとの [`Camera::project`] の答え（写らない点は `None`）。`at`・`within` は、その答えと同じ物差し。
+pub fn pick(seen: &[Option<([f32; 2], f32)>], at: [f32; 2], within: f32) -> Option<usize> {
+    seen.iter()
+        .enumerate()
+        .filter_map(|(index, seen)| {
+            let ([x, y], depth) = (*seen)?;
+            let away = (x - at[0]).hypot(y - at[1]);
+            (away <= within).then_some((index, away, depth))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+        .map(|(index, _, _)| index)
+}
+
+/// `index` の点から、親をたどった、起点までの番号（自分が頭、起点が終わり）。`parents` は、点ごとの親の番号
+/// （[`crate::ring::parents`]）。番号が外れていれば、空。親の並びが輪になっていても、点の数で止まる。
+pub fn trail(parents: &[Option<usize>], index: usize) -> Vec<usize> {
+    let mut trail = Vec::new();
+    let mut at = Some(index).filter(|index| *index < parents.len());
+    while let Some(index) = at {
+        if trail.len() >= parents.len() {
+            break;
+        }
+        trail.push(index);
+        at = parents[index].filter(|parent| *parent < parents.len());
+    }
+    trail
+}
+
 /// 番号から決まる散らし（-0.5 以上 0.5 未満）。
 fn scatter(index: usize) -> f32 {
     // 黄金比の端数を掛けて、隣の番号を離す。
@@ -35,7 +101,47 @@ pub struct Camera {
     pub distance: f32,
 }
 
+/// 写す時の倍率: 画面の短い辺を 1 とした時の、目の前の離れ 1 の所の幅 1 の写り（描く所は、[`Camera::project`] の
+/// 答えに、短い辺 × この数を掛ける）。
+pub const LENS: f32 = 1.6;
+
 impl Camera {
+    /// 見下ろす角の限り（ラジアン）。真横より少し下から、ほぼ真上まで。
+    pub const PITCH: (f32, f32) = (-0.25, 1.35);
+    /// 寄る・引く限り（枠に収まる離れ [`Camera::fitting`] に掛ける数）。
+    pub const ZOOM: (f32, f32) = (0.25, 2.5);
+
+    /// 原点が中心・半径 `radius` の球が、どの向きから見ても、枠に収まる、いちばん近い離れ。`margin` は、短い辺の
+    /// うち、使う割合（1 で、枠いっぱい）。
+    ///
+    /// 球の端は、目から見て、軸から `asin(半径 / 離れ)` の角に見える。写りは `tan`（× [`LENS`]）なので、
+    /// `半径 / sqrt(離れ² - 半径²) × LENS ≤ margin / 2` を、離れについて解いた。小さすぎる球（点が 1 つなど）は、
+    /// 半径 0.5 の球として扱う（寄りすぎない）。
+    pub fn fitting(radius: f32, margin: f32) -> f32 {
+        let radius = radius.max(0.5);
+        let spread = 2.0 * LENS / margin.clamp(0.1, 1.0);
+        radius * (1.0 + spread * spread).sqrt()
+    }
+
+    /// 回す: 縦の軸の回りに `yaw`、見下ろす角に `pitch` を足す。見下ろす角は、[`Camera::PITCH`] の内に収める。
+    #[must_use]
+    pub fn orbit(self, yaw: f32, pitch: f32) -> Self {
+        Self {
+            yaw: (self.yaw + yaw).rem_euclid(std::f32::consts::TAU),
+            pitch: (self.pitch + pitch).clamp(Self::PITCH.0, Self::PITCH.1),
+            ..self
+        }
+    }
+
+    /// 寄る・引く: 離れに `factor` を掛ける。`home`（枠に収まる離れ）の [`Camera::ZOOM`] 倍の内に収める。
+    #[must_use]
+    pub fn zoom(self, factor: f32, home: f32) -> Self {
+        Self {
+            distance: (self.distance * factor).clamp(home * Self::ZOOM.0, home * Self::ZOOM.1),
+            ..self
+        }
+    }
+
     /// `point` を画面に写す。答えは、画面の真ん中を原点にした場所（右と下が正。目の前の離れ 1 の所の幅が 1）と、
     /// 遠さ（大きいほど奥）。目の後ろの点は `None`。
     pub fn project(self, point: Point) -> Option<([f32; 2], f32)> {
@@ -132,5 +238,153 @@ mod tests {
         };
         assert_eq!(camera.project([0.0, 0.0, -2.0]), None);
         assert_eq!(camera.project([0.0, 0.0, -3.0]), None);
+    }
+
+    /// 決まった順の、作り物の点の並び（深さ 0〜`deepest` の輪）。
+    fn spots(count: usize, deepest: u8) -> Vec<Spot> {
+        (0..count)
+            .map(|index| {
+                let ring = if index == 0 {
+                    0
+                } else {
+                    1 + (index % usize::from(deepest.max(1))) as u8
+                };
+                Spot {
+                    angle: index as f32 * 2.399_963,
+                    ring,
+                    radius: f32::from(ring),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn 深さごとの層に置く() {
+        let spots = spots(200, 5);
+        let points = tiers(&spots);
+        for (spot, point) in spots.iter().zip(&points) {
+            // 層の中の場所は、輪の上の場所のまま。
+            let [x, z] = spot.flat();
+            assert_eq!([point[0], point[2]], [x, z]);
+            // 高さは、深さで決まる層から、層の間の 1/4 の内。
+            let tier = (5.0 / 2.0 - f32::from(spot.ring)) * TIER_GAP;
+            assert!(
+                (point[1] - tier).abs() <= TIER_GAP / 4.0 + 1e-6,
+                "{spot:?} {point:?}"
+            );
+        }
+        // 起点は、いちばん上の層（散らさない）。深い層の点は、浅い層の点より、下。
+        assert_eq!(points[0][1], 2.5 * TIER_GAP);
+        let lowest = |ring: u8| {
+            spots
+                .iter()
+                .zip(&points)
+                .filter(|(spot, _)| spot.ring == ring)
+                .map(|(_, point)| point[1])
+                .fold(f32::MAX, f32::min)
+        };
+        let highest = |ring: u8| {
+            spots
+                .iter()
+                .zip(&points)
+                .filter(|(spot, _)| spot.ring == ring)
+                .map(|(_, point)| point[1])
+                .fold(f32::MIN, f32::max)
+        };
+        for ring in 1..5 {
+            assert!(highest(ring + 1) < lowest(ring), "{ring}");
+        }
+        // 同じ並びには、同じ答え。点が無ければ、空。
+        assert_eq!(tiers(&spots), points);
+        assert_eq!(tiers(&[]), Vec::<Point>::new());
+    }
+
+    #[test]
+    fn 枠に収まる離れなら_どの向きから見ても_みなの点が枠の内に写る() {
+        for (count, deepest) in [(1, 0), (2, 1), (7, 2), (121, 3), (1500, 6), (5000, 10)] {
+            let points = tiers(&spots(count, deepest));
+            let margin = 0.9;
+            let home = Camera::fitting(reach(&points), margin);
+            for step in 0..24 {
+                let camera = Camera {
+                    yaw: step as f32 * 0.37,
+                    pitch: Camera::PITCH.0 + (step % 6) as f32 * 0.32,
+                    distance: home,
+                };
+                for point in &points {
+                    let ([x, y], depth) = camera.project(*point).expect("目の前");
+                    assert!(depth > 0.0);
+                    // 写りは、短い辺 × LENS を掛ける。短い辺の半分 × margin の内に収まる。
+                    assert!(
+                        x.hypot(y) * LENS <= margin / 2.0 + 1e-4,
+                        "{count} 枚 {camera:?} {point:?}"
+                    );
+                }
+            }
+        }
+        // 点が 1 つ・無い時も、寄りすぎない。
+        assert_eq!(reach(&[]), 0.0);
+        assert!(Camera::fitting(0.0, 0.9) > 1.0);
+        // 余白を多く取るほど、遠くから見る。
+        assert!(Camera::fitting(3.0, 0.5) > Camera::fitting(3.0, 0.9));
+    }
+
+    #[test]
+    fn 回す時は_見下ろす角を限りの内に収め_寄る時は_離れを限りの内に収める() {
+        let camera = Camera {
+            yaw: 6.0,
+            pitch: 0.4,
+            distance: 10.0,
+        };
+        // 縦の軸の回りは、1 周で戻る。
+        let turned = camera.orbit(1.0, 0.0);
+        assert!((turned.yaw - (7.0 - std::f32::consts::TAU)).abs() < 1e-5);
+        assert_eq!(
+            camera.orbit(-7.0, 0.0).yaw,
+            (-1.0f32).rem_euclid(std::f32::consts::TAU)
+        );
+        // 見下ろす角は、限りで止まる。
+        assert_eq!(camera.orbit(0.0, 9.0).pitch, Camera::PITCH.1);
+        assert_eq!(camera.orbit(0.0, -9.0).pitch, Camera::PITCH.0);
+        assert_eq!(camera.orbit(0.0, 0.2).distance, 10.0);
+        // 寄る・引くは、枠に収まる離れの、決まった倍の内。
+        assert_eq!(camera.zoom(0.5, 10.0).distance, 5.0);
+        assert_eq!(camera.zoom(0.01, 10.0).distance, 10.0 * Camera::ZOOM.0);
+        assert_eq!(camera.zoom(100.0, 10.0).distance, 10.0 * Camera::ZOOM.1);
+        assert_eq!(camera.zoom(0.5, 10.0).yaw, 6.0);
+    }
+
+    #[test]
+    fn 画面の場所から_いちばん近い点を引く() {
+        let seen = [
+            Some(([0.0, 0.0], 5.0)),
+            Some(([0.10, 0.0], 4.0)),
+            None,
+            Some(([0.10, 0.0], 3.0)),
+            Some(([0.5, 0.5], 1.0)),
+        ];
+        // いちばん近い点。
+        assert_eq!(pick(&seen, [0.02, 0.0], 0.05), Some(0));
+        // 同じ近さなら、手前の点。
+        assert_eq!(pick(&seen, [0.11, 0.0], 0.05), Some(3));
+        // 届く内に、点が無い。写らない点は、引かない。
+        assert_eq!(pick(&seen, [0.3, 0.0], 0.05), None);
+        assert_eq!(pick(&[None, None], [0.0, 0.0], 1.0), None);
+        assert_eq!(pick(&[], [0.0, 0.0], 1.0), None);
+    }
+
+    #[test]
+    fn 起点までの道をたどる() {
+        // 0 が起点。1・2 は 0 の子、3 は 1 の子、4 は 3 の子。5 は、別の起点。
+        let parents = [None, Some(0), Some(0), Some(1), Some(3), None];
+        assert_eq!(trail(&parents, 4), [4, 3, 1, 0]);
+        assert_eq!(trail(&parents, 0), [0]);
+        assert_eq!(trail(&parents, 5), [5]);
+        // 番号が外れていれば、空。親の番号が外れていれば、そこで止まる。
+        assert_eq!(trail(&parents, 9), Vec::<usize>::new());
+        assert_eq!(trail(&[Some(7)], 0), [0]);
+        // 親の並びが輪になっていても、止まる。
+        let looped = [Some(1), Some(0)];
+        assert!(trail(&looped, 0).len() <= looped.len());
     }
 }
