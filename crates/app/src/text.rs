@@ -80,6 +80,70 @@ pub fn live_note(lang: Lang, crawls: usize, pages: Option<usize>) -> String {
     }
 }
 
+/// 出来事の時刻の字（画面が起きてからの分と秒。`+03:07`）。
+pub fn stamp(at: f64) -> String {
+    let seconds = at.max(0.0) as u64;
+    format!("+{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// 出来事の字。
+pub fn event(lang: Lang, event: &capture_deck_core::events::Event) -> String {
+    use capture_deck_core::crawl::PageState;
+    use capture_deck_core::events::Event;
+    match (lang, event) {
+        (Lang::Ja, Event::CrawlStarted { crawl, origin }) => format!("{crawl} 始まった {origin}"),
+        (Lang::En, Event::CrawlStarted { crawl, origin }) => format!("{crawl} started {origin}"),
+        (_, Event::CrawlEnded { crawl, state, .. }) => {
+            format!("{crawl} {}", crawl_state(lang, *state))
+        }
+        (
+            Lang::Ja,
+            Event::Progress {
+                crawl,
+                captured,
+                failed,
+            },
+        ) => match failed {
+            0 => format!("{crawl} 取れた +{captured}"),
+            _ => format!("{crawl} 取れた +{captured}・取れず +{failed}"),
+        },
+        (
+            Lang::En,
+            Event::Progress {
+                crawl,
+                captured,
+                failed,
+            },
+        ) => match failed {
+            0 => format!("{crawl} captured +{captured}"),
+            _ => format!("{crawl} captured +{captured}, failed +{failed}"),
+        },
+        (
+            _,
+            Event::Page {
+                state,
+                path,
+                reason,
+            },
+        ) => {
+            let what = match state {
+                PageState::Captured => t(lang, "取れた", "captured"),
+                PageState::Failed => t(lang, "取れず", "failed"),
+                PageState::Skipped => t(lang, "取らない", "skipped"),
+                PageState::Pending => t(lang, "待ち", "pending"),
+            };
+            match reason {
+                Some(reason) => format!("{what} {path}（{reason}）"),
+                None => format!("{what} {path}"),
+            }
+        }
+        (Lang::Ja, Event::Found { pages }) => format!("ページを見つけた +{pages}"),
+        (Lang::En, Event::Found { pages }) => format!("found pages +{pages}"),
+        (Lang::Ja, Event::More { pages }) => format!("ほか {pages} 枚の結末が決まった"),
+        (Lang::En, Event::More { pages }) => format!("{pages} more pages settled"),
+    }
+}
+
 /// サインアウトの link。
 pub fn sign_out(lang: Lang) -> &'static str {
     t(lang, "サインアウト", "Sign out")

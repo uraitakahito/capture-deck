@@ -6,13 +6,15 @@ use super::{Data, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
-/// 表を描く。`selected` は、選んだクロールの番号（行の id を押すと替わる）。
-pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, selected: &mut usize) {
+/// 表を描く。答えは、行の id を押して選んだクロールの番号（押していなければ無い）。
+pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) -> Option<usize> {
+    let selected = data.watched_index();
+    let mut pressed = None;
     Panel::right("table-detail")
         .default_size(320.0)
         .show(ui, |ui| {
-            if let Some(crawl) = data.crawls.get(*selected) {
-                detail(ui, lang, palette, data, crawl, *selected == 0);
+            if let Some(crawl) = data.watched() {
+                detail(ui, lang, palette, data, crawl, data.pages_loaded());
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -35,10 +37,10 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, selected: &
                 ui.end_row();
                 for (index, crawl) in data.crawls.iter().enumerate() {
                     if ui
-                        .selectable_label(index == *selected, crawl.id.as_str())
+                        .selectable_label(Some(index) == selected, crawl.id.as_str())
                         .clicked()
                     {
-                        *selected = index;
+                        pressed = Some(index);
                     }
                     ui.label(crawl.origin.as_str());
                     ui.label(
@@ -52,6 +54,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, selected: &
                 }
             });
     });
+    pressed
 }
 
 /// ページの数の字。走っている間は「済んだ数 / 全部」、終わった物は取れた数。
