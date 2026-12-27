@@ -35,6 +35,8 @@ cargo test --locked
 ci/check-hygiene.sh                     # 入れてはいけない字（home の path・mail・鍵）と、秘密の走査
 ```
 
+ページが多い時の描きを見るには、サインイン無しで起こして、`/crawls?view=deck&sample=1500` を開く（作り物のデータのページが、その数になる。5000 まで）。画面は、1 回の描きにかかった時間の平均（ミリ秒）を、`<body>` の `data-frame-ms` に書く。
+
 比べの試験（`crates/server/tests/compare.rs`）は、capture-workbench の server と、この server に同じ要求を送って、答えを比べる。capture-workbench の checkout の場所を渡した時だけ流れる（`node` が要る。相対の path は、この repo の根から解く）。
 
 ```sh

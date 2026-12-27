@@ -872,3 +872,63 @@ fn 出来事の流れは_上限までを溜める() {
     assert_eq!(app.status()["events"], "200");
     harness(app);
 }
+
+#[test]
+fn 作り物のページの数を_url_の引数で増やせる() {
+    for search in ["?view=deck&sample=1500", "?view=space&sample=1500"] {
+        let harness = opened("/crawls", search);
+        assert_eq!(harness.state().status()["pages"], "1500", "{search}");
+        assert_eq!(harness.state().status()["data"], "sample");
+        harness.get_by_label(SAMPLE_NOTE);
+    }
+    // 数でない・無い時は、いつもの作り物。
+    let usual = opened("/crawls", "?view=deck").state().status()["pages"].clone();
+    assert_eq!(
+        opened("/crawls", "?view=deck&sample=many").state().status()["pages"],
+        usual
+    );
+    let mut harness = opened("/crawls", "?view=table&sample=1500");
+    harness.get_by_label("DETAIL / 7c1e0a42");
+    // ほかのクロールを選んで、頭に戻っても、同じ数のページに戻る。
+    harness.get_by_label("7c1e09f1").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["pages"], "0");
+    harness.get_by_label("7c1e0a42").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["pages"], "1500");
+}
+
+#[test]
+fn 起点が_2_つ以上のクロールも_卓と空間に描ける() {
+    let two_roots = serde_json::json!({
+        "pages": [
+            { "id": "a", "parent": null, "depth": 0, "url": "https://example.com/", "state": "captured", "reason": null },
+            { "id": "b", "parent": null, "depth": 0, "url": "https://example.org/", "state": "failed", "reason": null },
+            { "id": "c", "parent": "a", "depth": 1, "url": "https://example.com/c", "state": "captured", "reason": null },
+            { "id": "d", "parent": "b", "depth": 1, "url": "https://example.org/d", "state": "skipped", "reason": "robots" },
+        ],
+    })
+    .to_string();
+    for search in ["?view=deck", "?view=space"] {
+        let mut app = App::new(Lang::Ja, "/crawls", search);
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(crawls_json(1))));
+        app.tick(1.0);
+        app.tell(Answer::Links {
+            crawl: crawl_key(0),
+            result: Ok(two_roots.clone()),
+        });
+        let harness = harness(app);
+        assert_eq!(harness.state().status()["pages"], "4", "{search}");
+    }
+    // 起点だけのクロール（輪が無い）も、描ける。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tick(1.0);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(0)),
+    });
+    assert_eq!(harness(app).state().status()["pages"], "1");
+}

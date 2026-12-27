@@ -81,6 +81,52 @@ pub fn pages() -> Vec<Page> {
     pages
 }
 
+/// [`many`] が作るページの数の上限。
+pub const MANY_MAX: usize = 5000;
+
+/// 数の多い、作り物のページの並び（`count` 枚。[`MANY_MAX`] まで）。親が子より前で、浅い順。
+///
+/// ページが多い時の、描きの速さと読みやすさを見るための物。起点から、取れたページの下に 2〜7 枚ずつ、浅い方から
+/// 順に足していく。およそ 7 割が取れた・2 割強が待ち・残りが、取れなかった・取らない。同じ数には、いつも同じ並びを返す。
+pub fn many(count: usize) -> Vec<Page> {
+    let count = count.clamp(1, MANY_MAX);
+    let mut dice = Dice(607);
+    let mut pages = vec![Page {
+        path: "/".to_owned(),
+        parent: None,
+        depth: 0,
+        state: PageState::Captured,
+        reason: None,
+    }];
+    let mut parent = 0;
+    while pages.len() < count && parent < pages.len() {
+        // 子を持つのは、取れたページだけ。
+        if pages[parent].state == PageState::Captured {
+            let depth = pages[parent].depth.saturating_add(1);
+            for _ in 0..2 + dice.roll(6) {
+                if pages.len() == count {
+                    break;
+                }
+                let (state, reason) = match dice.roll(100) {
+                    0..70 => (PageState::Captured, None),
+                    70..94 => (PageState::Pending, None),
+                    94..97 => (PageState::Failed, Some("503".to_owned())),
+                    _ => (PageState::Skipped, Some("robots".to_owned())),
+                };
+                pages.push(Page {
+                    path: format!("/p/{:04}", pages.len()),
+                    parent: Some(parent),
+                    depth,
+                    state,
+                    reason,
+                });
+            }
+        }
+        parent += 1;
+    }
+    pages
+}
+
 /// クロールの一覧（新しい順）。頭が、走っているクロール（ページは [`pages`]）。
 pub fn crawls() -> Vec<Crawl> {
     let tally = Tally::of(&pages());
@@ -265,5 +311,30 @@ mod tests {
                 "{host}"
             );
         }
+    }
+
+    #[test]
+    fn 数の多い並びは_頼んだ数だけ在り_親が子より前で_浅い順() {
+        for count in [1, 2, 130, 1500, MANY_MAX] {
+            let pages = many(count);
+            assert_eq!(pages.len(), count);
+            assert_eq!(pages[0].parent, None);
+            for (index, page) in pages.iter().enumerate().skip(1) {
+                let parent = page.parent.expect("起点のほかは、親を持つ");
+                assert!(parent < index);
+                assert_eq!(page.depth, pages[parent].depth + 1);
+                assert_eq!(pages[parent].state, PageState::Captured);
+                assert!(page.depth >= pages[index - 1].depth);
+            }
+        }
+        // 上限を越えた数・0 は、範囲に収める。同じ数には、同じ並び。
+        assert_eq!(many(MANY_MAX + 1).len(), MANY_MAX);
+        assert_eq!(many(0).len(), 1);
+        assert_eq!(many(1500), many(1500));
+        // 結末は、4 つとも在る。
+        let tally = Tally::of(&many(1500));
+        assert!(
+            tally.captured > 900 && tally.pending > 200 && tally.failed > 10 && tally.skipped > 10
+        );
     }
 }
