@@ -2,9 +2,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use capture_deck_app::{
-    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang, ROWS_PAGE,
-    Refusal, theme,
+    Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang,
+    ROWS_PAGE, Refusal, theme,
 };
+use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -1266,8 +1267,13 @@ fn url_の_path_で_画面を開く_表だけの画面は_表で開く() {
         let status = harness.state().status();
         assert_eq!(status["screen"], screen, "{path}");
         assert_eq!(status["view"], view, "{path}");
-        if view == "table" {
+        if screen == "start" {
+            // 新しいクロールは、欄と、始めるボタンを出す。
+            harness.get_by_label("クロールを始める");
+        } else if view == "table" {
             harness.get_by_label("この画面は、まだ作っている途中");
+        }
+        if view == "table" {
             harness.get_by_label("新しいクロール");
         }
     }
@@ -1833,4 +1839,279 @@ fn 読み直しで_出している行が多ければ_続きも読んでから入
     tell_rows(app, 0, Ok(rows_json(100, 160, Some("160"))));
     assert_eq!(plain(app.take_effects()), []);
     assert_eq!(app.status()["rows"], "160");
+}
+
+/// 表の「新しいクロール」を開いた画面（サインインして、鍵の種を持ち、始めてよいと分かっている）。
+fn ready_to_start() -> App {
+    let mut app = App::new(Lang::Ja, "/start", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":true}"#.to_owned()
+    )));
+    app.take_effects();
+    app
+}
+
+/// 起点 1 つの欄。
+fn form_of(seeds: &str, follow: bool) -> Form {
+    Form {
+        seeds: seeds.to_owned(),
+        follow,
+        ..Form::default()
+    }
+}
+
+/// 確かめの行き先（起点 `https://example.com/`・同じホストを辿る）。
+const CHECK_TARGET: &str =
+    "/api/crawl-rules/check?seed=https%3A%2F%2Fexample.com%2F&rule=follow%3Asame-host";
+
+#[test]
+fn 新しいクロールの欄から_クロールを始めて_そのクロールの画面へ移る() {
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", false));
+    app.press_start();
+    assert_eq!(
+        starts(&mut app),
+        [(
+            r#"{"maxDepth":0,"seeds":["https://example.com/"]}"#.to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+    assert_eq!(app.status()["start"], "sending");
+    // 答えを待つ間は、もう 1 度押しても、送らない。
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+
+    // 始めた: 始めたクロールの画面へ移る（履歴を増やす）。起点の欄は、空にする。
+    app.tell(Answer::Started(Ok(
+        serde_json::json!({ "crawlId": STARTED }).to_string(),
+    )));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Visit(format!("/crawls/{STARTED}?view=table"))]
+    );
+    assert_eq!(app.status()["screen"], "crawl");
+    app.open("/start", "?view=table");
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label("起点の URL を、1 つ以上書く");
+}
+
+#[test]
+fn 辿る時は_型の規則と_書いた上限を送る() {
+    let mut app = ready_to_start();
+    app.fill(Form {
+        seeds: "https://example.com/\nhttps://example.org/".to_owned(),
+        follow: true,
+        preset: Preset::SiteAndOneHop,
+        max_depth: "2".to_owned(),
+        max_pages: "40".to_owned(),
+    });
+    app.press_start();
+    assert_eq!(
+        starts(&mut app),
+        [(
+            r#"{"maxDepth":2,"maxPages":40,"rules":[{"follow":"same-site"},{"capture":"any"}],"seeds":["https://example.com/","https://example.org/"]}"#
+                .to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn 欄を読めない時は_送らずに_訳を出す() {
+    let mut app = ready_to_start();
+    let mut form = form_of("https://example.com/", true);
+    form.max_depth = "99".to_owned();
+    app.fill(form);
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    assert_eq!(app.status()["start"], "idle");
+    harness(app).get_by_label("最大の深さは、1〜10 の数で書く: 「99」");
+}
+
+#[test]
+fn 走っているクロールが在る時と_届いたか分からない時の扱いは_コマンドの行と同じ() {
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", false));
+    app.press_start();
+    assert_eq!(starts(&mut app).len(), 1);
+    // 届いたか分からない（5xx）: 同じ欄でもう 1 度押せば、同じ鍵で送り直す。
+    app.tell(Answer::Started(Err(Refusal::Status {
+        status: 502,
+        body: String::new(),
+    })));
+    assert_eq!(app.status()["screen"], "start");
+    app.press_start();
+    assert_eq!(starts(&mut app)[0].1, "seed-1");
+    // 走っているクロールが在る（409）: 訳を出し、控えを捨てる（欄は残す）。次は、新しい鍵。
+    app.tell(Answer::Started(Err(Refusal::Status {
+        status: 409,
+        body: serde_json::json!({ "error": "busy", "crawlId": STARTED }).to_string(),
+    })));
+    assert_eq!(app.status()["screen"], "start");
+    app.press_start();
+    assert_eq!(starts(&mut app)[0].1, "seed-2");
+}
+
+#[test]
+fn 始める権限が無い人は_始めるボタンを押せない() {
+    let mut app = ready_to_start();
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":false}"#.to_owned()
+    )));
+    app.fill(form_of("https://example.com/", false));
+    let mut harness = harness(app);
+    harness.get_by_label("クロールを始める").click();
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()), []);
+}
+
+#[test]
+fn 始めるボタンを押すと_欄の中身を送る() {
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", false));
+    let mut harness = harness(app);
+    // 欄の名と、選ぶ物が出ている。
+    harness.get_by_label("このページだけ");
+    harness.get_by_label("リンクを辿る");
+    harness.get_by_label("クロールを始める").click();
+    harness.run_steps(3);
+    assert_eq!(
+        starts(harness.state_mut()),
+        [(
+            r#"{"maxDepth":0,"seeds":["https://example.com/"]}"#.to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn 辿る欄を書いたら_少し待ってから_起点と規則を確かめる() {
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    app.take_effects();
+    // 辿らない時は、確かめない。
+    app.fill(form_of("https://example.com/", false));
+    assert_eq!(app.status()["check"], "none");
+    // 辿る: 打ち終えるのを待ってから、1 度だけ訊く。
+    app.fill(form_of("https://example.com/", true));
+    assert_eq!(app.status()["check"], "asking");
+    app.tick(10.0 + CHECK_DELAY / 2.0);
+    assert!(
+        !app.take_effects()
+            .contains(&Effect::Ask(Ask::Check(CHECK_TARGET.to_owned())))
+    );
+    app.tick(10.0 + CHECK_DELAY);
+    assert!(
+        app.take_effects()
+            .contains(&Effect::Ask(Ask::Check(CHECK_TARGET.to_owned())))
+    );
+    app.tick(10.0 + CHECK_DELAY * 3.0);
+    assert!(
+        !app.take_effects()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Ask(Ask::Check(_))))
+    );
+
+    // 答え: 通る。
+    app.tell(Answer::Check {
+        target: CHECK_TARGET.to_owned(),
+        result: Ok(serde_json::json!({
+            "ok": true,
+            "seeds": [{ "url": "https://example.com/", "valid": true, "site": "example.com", "followed": true }],
+            "rules": [],
+        })
+        .to_string()),
+    });
+    assert_eq!(app.status()["check"], "ok");
+    harness(app).get_by_label("起点と規則は、通る（サイト: example.com）");
+}
+
+#[test]
+fn 欄を替えたら_確かめ直し_前の答えは捨てる() {
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    app.fill(form_of("https://example.com/", true));
+    app.tick(10.0 + CHECK_DELAY);
+    app.take_effects();
+    // 答えが届く前に、欄を替えた。
+    let mut form = form_of("https://example.com/", true);
+    form.preset = Preset::Any;
+    app.fill(form);
+    assert_eq!(app.status()["check"], "asking");
+    // 前の行き先の答えは、捨てる。
+    app.tell(Answer::Check {
+        target: CHECK_TARGET.to_owned(),
+        result: Ok(r#"{"ok":true,"seeds":[],"rules":[]}"#.to_owned()),
+    });
+    assert_eq!(app.status()["check"], "asking");
+    app.tick(11.0);
+    let target = "/api/crawl-rules/check?seed=https%3A%2F%2Fexample.com%2F&rule=follow%3Aany";
+    assert!(
+        app.take_effects()
+            .contains(&Effect::Ask(Ask::Check(target.to_owned())))
+    );
+    // 断られる形: 訳を出す。
+    app.tell(Answer::Check {
+        target: target.to_owned(),
+        result: Ok(serde_json::json!({
+            "ok": false,
+            "seeds": [{ "url": "https://example.com/", "valid": true, "site": "example.com", "followed": false }],
+            "rules": [],
+        })
+        .to_string()),
+    });
+    assert_eq!(app.status()["check"], "bad");
+    let harness = harness(app);
+    harness.get_by_label("起点が、辿る規則に当たらない: https://example.com/");
+    harness.get_by_label("このままでは、capture-ledger が断る");
+}
+
+#[test]
+fn 確かめられない時も_始める事は止めない() {
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    app.fill(form_of("https://example.com/", true));
+    app.tick(10.0 + CHECK_DELAY);
+    app.take_effects();
+    app.tell(Answer::Check {
+        target: CHECK_TARGET.to_owned(),
+        result: Err(Refusal::Status {
+            status: 502,
+            body: String::new(),
+        }),
+    });
+    assert_eq!(app.status()["check"], "failed");
+    app.press_start();
+    assert_eq!(starts(&mut app).len(), 1);
+
+    // 起点が多すぎて、行き先が長すぎる時は、訊かずに、訳を出す。
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    let seeds: Vec<String> = (0..400)
+        .map(|at| format!("https://example.com/a/long/path/{at}"))
+        .collect();
+    app.fill(form_of(&seeds.join("\n"), true));
+    assert_eq!(app.status()["check"], "too-long");
+    app.tick(20.0);
+    assert!(
+        !app.take_effects()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Ask(Ask::Check(_))))
+    );
+}
+
+#[test]
+fn サインインしていない時は_確かめず_始めずに_訳を出す() {
+    let mut app = App::new(Lang::Ja, "/start", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.fill(form_of("https://example.com/", true));
+    assert_eq!(app.status()["check"], "none");
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
 }

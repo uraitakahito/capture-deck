@@ -155,6 +155,10 @@ impl Shell {
             }
             Effect::Ask(Ask::Crawls) => self.ask("/api/crawls".to_owned(), Answer::Crawls),
             Effect::Ask(Ask::Me) => self.ask("/api/me".to_owned(), Answer::Me),
+            Effect::Ask(Ask::Check(target)) => {
+                let url = target.clone();
+                self.ask(url, move |result| Answer::Check { target, result });
+            }
             // id と、続きの印は、画面が、形（英数字と `-`・数字）を見てから頼んでいる。
             Effect::Ask(Ask::Crawl { crawl, turn }) => {
                 self.ask(format!("/api/crawls/{crawl}"), move |result| {

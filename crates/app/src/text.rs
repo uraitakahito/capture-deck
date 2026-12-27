@@ -304,6 +304,98 @@ pub fn tab_archives(lang: Lang) -> &'static str {
     t(lang, "アーカイブ", "Archives")
 }
 
+/// 辿り方の型の名。
+pub fn preset(lang: Lang, preset: capture_deck_core::command::Preset) -> &'static str {
+    use capture_deck_core::command::Preset;
+    match preset {
+        Preset::Host => t(lang, "同じホストを辿る", "Follow the same host"),
+        Preset::Site => t(lang, "同じサイトを辿る", "Follow the same site"),
+        Preset::SiteAndOneHop => t(
+            lang,
+            "同じサイトを辿り、外へは 1 歩だけ撮る",
+            "Follow the same site, capture one hop outside",
+        ),
+        Preset::Any => t(lang, "すべて辿る", "Follow everything"),
+    }
+}
+
+/// 欄を読めなかった訳。
+pub fn form_mistake(lang: Lang, mistake: &capture_deck_core::command::FormMistake) -> String {
+    use capture_deck_core::command::FormMistake;
+    match (lang, mistake) {
+        (Lang::Ja, FormMistake::NoSeeds) => "起点の URL を、1 つ以上書く".to_owned(),
+        (Lang::En, FormMistake::NoSeeds) => "Write at least one seed URL".to_owned(),
+        (Lang::Ja, FormMistake::BadDepth(value)) => {
+            format!("最大の深さは、1〜10 の数で書く: 「{value}」")
+        }
+        (Lang::En, FormMistake::BadDepth(value)) => {
+            format!("Max depth must be a number from 1 to 10: \"{value}\"")
+        }
+        (Lang::Ja, FormMistake::BadPages(value)) => {
+            format!("最大のページ数は、1〜10000 の数で書く: 「{value}」")
+        }
+        (Lang::En, FormMistake::BadPages(value)) => {
+            format!("Max pages must be a number from 1 to 10000: \"{value}\"")
+        }
+    }
+}
+
+/// 確かめ: 行き先が長すぎて、訊けない。
+pub fn check_too_long(lang: Lang, length: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "起点が多すぎて、確かめられない（{length} 字。上限は 8192 字）。始める事はできる"
+        ),
+        Lang::En => format!(
+            "Too many seeds to check ({length} characters, the limit is 8192). You can still start"
+        ),
+    }
+}
+
+/// 確かめ: 訊けなかった。
+pub fn check_failed(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("起点と規則を、確かめられなかった（{said}）。始める事はできる"),
+        Lang::En => format!("Could not check the seeds and rules ({said}). You can still start"),
+    }
+}
+
+/// 確かめ: 読めない起点。
+pub fn check_unreadable(lang: Lang, url: &str) -> String {
+    match lang {
+        Lang::Ja => format!("URL として読めない: {url}"),
+        Lang::En => format!("Not a readable URL: {url}"),
+    }
+}
+
+/// 確かめ: 辿る規則に当たらない起点。
+pub fn check_unfollowed(lang: Lang, url: &str) -> String {
+    match lang {
+        Lang::Ja => format!("起点が、辿る規則に当たらない: {url}"),
+        Lang::En => format!("The seed does not match a follow rule: {url}"),
+    }
+}
+
+/// 確かめ: 通る。`sites` は、起点のサイト。
+pub fn check_ok(lang: Lang, sites: &[String]) -> String {
+    let sites = sites.join(", ");
+    match (lang, sites.is_empty()) {
+        (Lang::Ja, true) => "起点と規則は、通る".to_owned(),
+        (Lang::Ja, false) => format!("起点と規則は、通る（サイト: {sites}）"),
+        (Lang::En, true) => "The seeds and rules are fine".to_owned(),
+        (Lang::En, false) => format!("The seeds and rules are fine (sites: {sites})"),
+    }
+}
+
+/// 確かめ: このままでは、断られる。
+pub fn check_bad(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "このままでは、capture-ledger が断る",
+        "capture-ledger will refuse this as it is",
+    )
+}
+
 /// まだ作っていない画面の知らせ。
 pub fn coming(lang: Lang) -> &'static str {
     t(
