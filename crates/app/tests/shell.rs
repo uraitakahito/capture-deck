@@ -2,8 +2,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use capture_deck_app::{
-    Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang,
-    ROWS_PAGE, Refusal, theme,
+    Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
+    LINKS_PACE, Lang, ROWS_PAGE, Refusal, theme,
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
@@ -2786,4 +2786,34 @@ fn 古い検証器の報告と_知らない結果の_rule_を_問題なしと言
     let harness = harness(app);
     harness.get_by_label("警告の rule 1");
     harness.get_by_label("? 知らない結果 1");
+}
+
+/// 日本時間（UTC+9）の 0 時（端末の暦の代わり）。
+fn tokyo_midnight(day: &str, after: i64) -> Option<String> {
+    capture_deck_core::archives::utc_midnight(day, after - 1)
+        .map(|stamp| stamp.replace("T00:", "T15:"))
+}
+
+#[test]
+fn 日の境と時刻は_渡した端末の暦で() {
+    let calendar = Calendar {
+        midnight: tokyo_midnight,
+        offset: |_| 540,
+    };
+    // クロールの一覧の「始めた時刻」。
+    let mut app = table_live(1);
+    app.set_calendar(calendar);
+    harness(app).get_by_label("12-27 09:13+09:00");
+    // アーカイブの絞りの日の境（「から」の日の 0 時から、「まで」の日の次の日の 0 時の前まで）と、撮った時刻。
+    let mut app = archives_open("?view=table&since=2026-12-27&until=2026-12-27");
+    app.set_calendar(calendar);
+    app.tick(1.0);
+    let target =
+        "/api/archives?since=2026-12-26T15%3A00%3A00.000Z&until=2026-12-27T15%3A00%3A00.000Z";
+    assert_eq!(archive_asks(&mut app), [asks_archives(target)]);
+    app.tell(Answer::Archives {
+        target: target.to_owned(),
+        result: Ok(archives_json(0, 1, None)),
+    });
+    harness(app).get_by_label("12-27 09:13+09:00");
 }

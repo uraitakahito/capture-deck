@@ -93,6 +93,8 @@ pub struct Panes<'a> {
     pub archives: ArchivesPane<'a>,
     pub archive: ArchivePane<'a>,
     pub check: CheckPane<'a>,
+    /// その時刻の、端末の暦の UTC からのずれ（分。クロールの一覧の「始めた時刻」に使う）。
+    pub offset: fn(i64) -> i32,
 }
 
 /// 表の「検証」の画面に渡す物。
@@ -422,6 +424,7 @@ mod tests {
     fn broken() -> Vec<Page> {
         let page = |parent, depth, state| Page {
             path: "/".to_owned(),
+            key: "/".to_owned(),
             parent,
             depth,
             state,
@@ -476,6 +479,7 @@ mod tests {
         // 1 度の比べで、取れなかったページは、取れたページより上に出る（比べが作った順のまま）。
         let page = |path: &str, state| Page {
             path: path.to_owned(),
+            key: path.to_owned(),
             parent: None,
             depth: 1,
             state,
@@ -581,6 +585,7 @@ mod tests {
                         asking: false,
                         said: None,
                     },
+                    offset: |_| 0,
                 },
             );
         });

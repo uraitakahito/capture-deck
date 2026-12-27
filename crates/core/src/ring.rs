@@ -119,6 +119,7 @@ mod tests {
     fn page(parent: Option<usize>, depth: u8) -> Page {
         Page {
             path: "/".to_owned(),
+            key: "/".to_owned(),
             parent,
             depth,
             state: PageState::Captured,

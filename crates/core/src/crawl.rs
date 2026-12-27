@@ -149,6 +149,8 @@ pub enum PageState {
 /// クロールの中のページ 1 枚。並びは、親が子より前（起点が頭）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
+    /// 読み直しの前と後で、同じページを見分ける鍵（capture-ledger のページは、ページの id。作り物のデータは path）。
+    pub key: String,
     /// 出す字（作り物のデータは path、capture-ledger のページは、scheme を除いた URL）。
     pub path: String,
     /// 親（このページへのリンクを見つけたページ）の番号。起点には無い。
@@ -218,6 +220,7 @@ mod tests {
     fn 結末ごとに数える() {
         let page = |state| Page {
             path: "/".to_owned(),
+            key: "/".to_owned(),
             parent: None,
             depth: 0,
             state,

@@ -92,9 +92,8 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
 
 /// クロール 1 つのページの、前と後を比べる。答えは、**出す順**（上から読む順。気を付けて見る物が先）。
 ///
-/// ページは、出す字（[`Page::path`]。scheme を除いた URL）で突き合わせる。だから、scheme だけが違う同じ URL
-/// （`http://…` と `https://…`）が 1 つのクロールに在ると、1 つに見える（片方の出来事が出なかったり、二重に出たり
-/// しうる）。
+/// ページは、鍵（[`Page::key`]。capture-ledger のページの id）で突き合わせる。出す字（scheme を除いた URL）が同じ
+/// ページ（`http://…` と `https://…`）が 1 つのクロールに在っても、別のページとして比べる。
 ///
 /// - 新しい待ちのページ: 枚数を、1 つの出来事に（[`Event::Found`]）。
 /// - 結末が決まった（前に無かった物も）・結末が替わったページ: 1 枚ずつ。取れなかった・取らない・取れた、の順に並べ、
@@ -102,12 +101,12 @@ pub fn crawls(before: &[Crawl], after: &[Crawl], watched: Option<&str>) -> Vec<E
 pub fn pages(before: &[Page], after: &[Page]) -> Vec<Event> {
     let known: HashMap<&str, PageState> = before
         .iter()
-        .map(|page| (page.path.as_str(), page.state))
+        .map(|page| (page.key.as_str(), page.state))
         .collect();
     let mut found = 0u32;
     let mut settled: Vec<&Page> = Vec::new();
     for page in after {
-        match (known.get(page.path.as_str()), page.state) {
+        match (known.get(page.key.as_str()), page.state) {
             (None, PageState::Pending) => found += 1,
             (Some(old), state) if *old == state => {}
             (_, PageState::Pending) => {}
@@ -167,6 +166,7 @@ mod tests {
     fn page(path: &str, state: PageState) -> Page {
         Page {
             path: path.to_owned(),
+            key: path.to_owned(),
             parent: None,
             depth: 1,
             state,
@@ -289,6 +289,38 @@ mod tests {
                 settled(PageState::Captured, "/g", None),
             ]
         );
+    }
+
+    #[test]
+    fn 出す字が同じページも_鍵が違えば_別のページとして比べる() {
+        // scheme だけが違う 2 枚（出す字は同じ）。鍵は、ページの id。
+        let twin = |key: &str, state| Page {
+            key: key.to_owned(),
+            ..page("example.com/", state)
+        };
+        let before = [
+            twin("1", PageState::Captured),
+            twin("2", PageState::Pending),
+        ];
+        // 2 枚目だけ、結末が決まった。
+        let after = [twin("1", PageState::Captured), twin("2", PageState::Failed)];
+        assert_eq!(
+            pages(&before, &after),
+            [Event::Page {
+                state: PageState::Failed,
+                path: "example.com/".to_owned(),
+                reason: None
+            }]
+        );
+        // 鍵が同じなら、出す字が替わっても、同じページ。
+        let moved = [
+            twin("1", PageState::Captured),
+            Page {
+                path: "example.com/moved".to_owned(),
+                ..twin("2", PageState::Pending)
+            },
+        ];
+        assert_eq!(pages(&before, &moved), []);
     }
 
     #[test]

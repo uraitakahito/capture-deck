@@ -52,7 +52,15 @@ pub fn show(
     });
     match screen {
         Screen::Crawls | Screen::Crawl(_) => {
-            crawls(ui, lang, palette, data, panes.crawl, &mut acts);
+            crawls(
+                ui,
+                lang,
+                palette,
+                data,
+                panes.crawl,
+                panes.offset,
+                &mut acts,
+            );
         }
         Screen::Start => start::show(ui, lang, palette, panes.start, &mut acts),
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
@@ -73,6 +81,7 @@ fn crawls(
     palette: &Palette,
     data: &Data,
     pane: CrawlPane<'_>,
+    offset: fn(i64) -> i32,
     acts: &mut TableActs,
 ) {
     let selected = data.watched_index();
@@ -135,7 +144,11 @@ fn crawls(
                     });
                     let took = pane.now_ms.and_then(|now| crawl.took(now));
                     ui.label(took.unwrap_or_else(|| "−".to_owned()));
-                    ui.label(crawl.started.as_str());
+                    // 始めた時刻は、端末の暦で出す（アーカイブの撮った時刻と同じ。読めない時刻は、答えの字から作った物）。
+                    ui.label(crawl.listing.started_ms.map_or_else(
+                        || crawl.started.clone(),
+                        |at| capture_deck_core::archives::local_clock(at, offset(at)),
+                    ));
                     ui.end_row();
                 }
             });

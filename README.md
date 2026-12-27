@@ -45,7 +45,7 @@ ci/check-hygiene.sh                     # 入れてはいけない字（home の
 DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck --test compare
 ```
 
-同じ変数で、数と字の決め（クロールの様子の分け・リンクの数・かかった時間）を、capture-workbench の画面の関数（`public/format.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
+同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
 
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 

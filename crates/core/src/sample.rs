@@ -27,6 +27,7 @@ pub fn pages() -> Vec<Page> {
     let mut dice = Dice(607);
     let mut pages = vec![Page {
         path: "/".to_owned(),
+        key: "/".to_owned(),
         parent: None,
         depth: 0,
         state: PageState::Captured,
@@ -39,6 +40,7 @@ pub fn pages() -> Vec<Page> {
         let top = pages.len();
         pages.push(Page {
             path: format!("/{section}/"),
+            key: format!("/{section}/"),
             parent: Some(0),
             depth: 1,
             state: PageState::Captured,
@@ -59,6 +61,7 @@ pub fn pages() -> Vec<Page> {
             second += 1;
             pages.push(Page {
                 path: format!("/{section}/{child:02}/"),
+                key: format!("/{section}/{child:02}/"),
                 parent: Some(top),
                 depth: 2,
                 state,
@@ -70,6 +73,7 @@ pub fn pages() -> Vec<Page> {
             for leaf in 0..1 + dice.roll(5) {
                 pages.push(Page {
                     path: format!("/{section}/{child:02}/{leaf:02}.html"),
+                    key: format!("/{section}/{child:02}/{leaf:02}.html"),
                     parent: Some(middle),
                     depth: 3,
                     state: PageState::Pending,
@@ -96,6 +100,7 @@ pub fn many(count: usize) -> Vec<Page> {
     let mut dice = Dice(607);
     let mut pages = vec![Page {
         path: "/".to_owned(),
+        key: "/".to_owned(),
         parent: None,
         depth: 0,
         state: PageState::Captured,
@@ -119,6 +124,7 @@ pub fn many(count: usize) -> Vec<Page> {
                 };
                 pages.push(Page {
                     path: format!("/p/{:04}", pages.len()),
+                    key: format!("/p/{:04}", pages.len()),
                     parent: Some(parent),
                     depth,
                     state,
