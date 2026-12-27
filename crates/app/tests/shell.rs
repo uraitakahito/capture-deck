@@ -2929,7 +2929,9 @@ fn 空間で_ページを選ぶと_カードに出し_解ける() {
     assert!(harness.query_by_label("PAGE").is_none());
     // 無いページは、選ばない。
     harness.state_mut().pick_page(100_000);
-    assert_eq!(harness.state().status()["picked"], "");
+    assert_eq!(harness.state().status()["picked"], ""); // URL の pick=<数> で、作り物のデータのページを選んだ形で開ける（写しのため）。
+    let picked_by_url = App::new(Lang::Ja, "/crawls", "?view=space&motion=off&pick=3");
+    assert_eq!(picked_by_url.status()["picked"], picked);
 }
 
 #[test]

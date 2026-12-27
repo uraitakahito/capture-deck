@@ -553,9 +553,11 @@ fn card(
 ) {
     let margin = 16.0;
     let anchor = corner.pos_in_rect(&rect.shrink(margin));
+    // 初めから、濃く出す（現れる時に、ゆっくり濃くする効果は、使わない。カードの字が、読めない間を作らない）。
     Area::new(Id::unique(id))
         .fixed_pos(anchor)
         .pivot(corner)
+        .fade_in(false)
         .show(ui.ctx(), |ui| {
             Frame::new()
                 .fill(palette.panel.gamma_multiply(0.85))
