@@ -225,7 +225,10 @@ fn サインインの設定が無い_server_では_作り物のデータのま�
 fn サインインしていれば_名を出し_クロールの一覧を訊いて_本物に替える() {
     let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
-    assert_eq!(app.take_effects(), [Effect::Ask(Ask::Crawls)]);
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Ask(Ask::Crawls), Effect::Ask(Ask::Me)]
+    );
     assert_eq!(app.status()["session"], "in");
     // 一覧が届くまでは、作り物のデータ。
     assert_eq!(app.status()["data"], "sample");
@@ -931,4 +934,227 @@ fn 起点が_2_つ以上のクロールも_卓と空間に描ける() {
         result: Ok(links_json(0)),
     });
     assert_eq!(harness(app).state().status()["pages"], "1");
+}
+
+/// 始めたクロールの id（[`crawls_json`] の物とは違う）。
+const STARTED: &str = "cccccccc-6a1e-4000-8000-000000000003";
+
+/// サインインして、鍵の種を持ち、始めてよいと分かっている画面。
+fn ready() -> App {
+    let mut app = watching(1);
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":true}"#.to_owned()
+    )));
+    app
+}
+
+/// 積んだ頼みのうち、クロールを始める要求（本文と鍵）。
+fn starts(app: &mut App) -> Vec<(String, String)> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Start { body, key } => Some((body, key)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn コマンドの行で_クロールを始める() {
+    let mut app = ready();
+    app.run("crawl https://example.com/docs/ --depth 1");
+    assert_eq!(
+        starts(&mut app),
+        [(
+            r#"{"maxDepth":1,"seeds":["https://example.com/docs/"]}"#.to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+    assert_eq!(app.status()["start"], "sending");
+
+    // 始めた: 知らせを出し、行を空にし、一覧をすぐ訊き直す。
+    app.tell(Answer::Started(Ok(
+        serde_json::json!({ "crawlId": STARTED }).to_string(),
+    )));
+    assert_eq!(app.status()["start"], "idle");
+    app.tick(0.1);
+    assert!(app.take_effects().contains(&Effect::Ask(Ask::Crawls)));
+    // 始めたクロールが一覧に現れたら、それを見る（頭でなくても）。
+    let mut body: serde_json::Value = serde_json::from_str(&crawls_json(2)).unwrap();
+    body["crawls"][1]["crawlId"] = serde_json::json!(STARTED);
+    app.tell(Answer::Crawls(Ok(body.to_string())));
+    assert_eq!(app.status()["watched"], "cccccccc");
+    let harness = harness(app);
+    harness.get_by_label("クロール cccccccc を始めた");
+    harness.get_by_label("GAUGES / cccccccc");
+}
+
+#[test]
+fn 答えを待つ間は_もう_1_度送らない() {
+    let mut app = ready();
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app).len(), 1);
+    // 待つ間に、同じ行でも、違う行でも、送らない。
+    app.run("crawl https://example.com/");
+    app.run("crawl https://example.org/");
+    assert_eq!(starts(&mut app), []);
+    assert_eq!(app.status()["start"], "sending");
+    // 画面でも、行は打てない。
+    let mut harness = harness(app);
+    harness.get_by_label("クロールを始める要求を、送っている…");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()), []);
+}
+
+#[test]
+fn 届いたか分からない時は_同じ本文を_同じ鍵で送り直す() {
+    let mut app = ready();
+    let line = "crawl https://example.com/ --pages 5";
+    app.run(line);
+    let first = starts(&mut app);
+    assert_eq!(first[0].1, "seed-1");
+    // 届かない: 行は残る。もう 1 度送ると、同じ本文・同じ鍵。
+    app.tell(Answer::Started(Err(Refusal::Unreachable)));
+    app.run(line);
+    assert_eq!(starts(&mut app), first);
+    // 5xx も同じ。
+    app.tell(Answer::Started(Err(Refusal::Status {
+        status: 502,
+        body: r#"{"error":"ledger unreachable"}"#.to_owned(),
+    })));
+    app.run(line);
+    assert_eq!(starts(&mut app), first);
+    // 本文を変えたら、新しい鍵。
+    app.tell(Answer::Started(Err(Refusal::Unreachable)));
+    app.run("crawl https://example.com/ --pages 6");
+    let second = starts(&mut app);
+    assert_eq!(second[0].1, "seed-2");
+    assert_ne!(second[0].0, first[0].0);
+
+    // 確かな答え（断り）の後は、同じ本文でも、新しい鍵。
+    app.tell(Answer::Started(Err(Refusal::Status {
+        status: 400,
+        body: r#"{"error":"seed is not allowed"}"#.to_owned(),
+    })));
+    app.run("crawl https://example.com/ --pages 6");
+    assert_eq!(
+        starts(&mut app)[0],
+        (second[0].0.clone(), "seed-3".to_owned())
+    );
+    // 始めた後も、新しい鍵（同じ行をもう 1 度打てば、新しい要求）。
+    app.tell(Answer::Started(Ok(
+        serde_json::json!({ "crawlId": STARTED }).to_string(),
+    )));
+    app.run("crawl https://example.com/ --pages 6");
+    assert_eq!(starts(&mut app)[0].1, "seed-4");
+}
+
+#[test]
+fn 始める要求の答えを_知らせに出す() {
+    let said = |answer: Result<String, Refusal>| {
+        let mut app = ready();
+        app.run("crawl https://example.com/");
+        app.take_effects();
+        app.tell(Answer::Started(answer));
+        app
+    };
+    let refused = |status, body: &str| {
+        Err(Refusal::Status {
+            status,
+            body: body.to_owned(),
+        })
+    };
+    harness(said(refused(
+        409,
+        r#"{"error":"a crawl is running","crawlId":"dddddddd-6a1e-4000-8000-000000000003"}"#,
+    )))
+    .get_by_label("始めなかった: 同じ起点のクロール dddddddd が、走っている");
+    harness(said(refused(400, r#"{"error":"seed is not allowed"}"#)))
+        .get_by_label("始めなかった（400）: seed is not allowed");
+    harness(said(refused(403, "<html>"))).get_by_label("始めなかった（403）");
+    harness(said(refused(503, "{}"))).get_by_label(
+        "始まったか分からない（server が 503 で答えた）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
+    );
+    harness(said(Err(Refusal::Unreachable))).get_by_label(
+        "始まったか分からない（server に届かない）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
+    );
+    // サインインが切れた、と server が言えば、サインインへ移る。
+    let mut app = said(Err(signed_out()));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go("/login?back=%2Fcrawls%3Fview%3Ddeck".to_owned())]
+    );
+}
+
+#[test]
+fn 読めない命令と_始められない時は_訳を出して_送らない() {
+    // 読めない命令。
+    let mut app = ready();
+    app.run("crawl example.com");
+    app.run("fly https://example.com/");
+    app.run("");
+    assert_eq!(starts(&mut app), []);
+    app.run("crawl https://example.com/ --depth 99");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label(
+        "--depth の数が、範囲の外か、数でない: 「99」（--depth は 0〜10、--pages は 1〜10000）",
+    );
+
+    // サインインしていない（作り物のデータ）。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.set_key_seed("seed".to_owned());
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app), []);
+    harness(app)
+        .get_by_label("サインインしていないので、始められない（見えているのは、作り物のデータ）");
+
+    // 始める権限が無い。
+    let mut app = watching(1);
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Me(Ok(r#"{"canSubmit":false}"#.to_owned())));
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label("このアカウントは、クロールを始められない（組織の権限が無い）");
+
+    // 鍵の種が無い。
+    let mut app = watching(1);
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label("鍵を作れないので、始められない（ブラウザが、乱数を出せない）");
+
+    // 始めてよいかを訊けなかった時は、送ってみる（断るのは、capture-ledger）。
+    let mut app = watching(1);
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Me(Err(Refusal::Unreachable)));
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app).len(), 1);
+}
+
+#[test]
+fn コマンドの行に打って_enter_を押すと_送る() {
+    let mut harness = harness(ready());
+    harness.state_mut().take_effects();
+    let line = egui::accesskit::Role::TextInput;
+    harness.get_by_role(line).focus();
+    harness.run_steps(2);
+    harness
+        .get_by_role(line)
+        .type_text("crawl https://example.com/ --depth 0");
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(
+        starts(harness.state_mut()),
+        [(
+            r#"{"maxDepth":0,"seeds":["https://example.com/"]}"#.to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+    // help は、使い方を出す。
+    let mut app = ready();
+    app.run("help");
+    assert_eq!(starts(&mut app), []);
+    harness(app);
 }

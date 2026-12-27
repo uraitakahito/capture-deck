@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{Data, Feed, density, page_color, state_color};
+use super::{Acts, Data, Feed, Prompt, Tone, density, page_color, state_color};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -21,19 +21,19 @@ const SWEEP_SECONDS: f64 = 12.0;
 /// 出来事の流れに、1 度に描く数の上限（新しい方から）。
 const FEED_ROWS: usize = 60;
 
-/// 卓を描く。`command` は、コマンドの行に打った字（まだ、どこにも送らない）。`feed` は、出来事の流れ。
+/// 卓を描く。`feed` は、出来事の流れ。`prompt` は、コマンドの行（打った字は、ここで書き替える）。
 ///
-/// 答えは、クロールの列で押して選んだクロールの番号（押していなければ無い）。
+/// 答えは、人がした事（クロールの列で押して選んだ・コマンドの行で Enter を押した）。
 pub fn show(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     data: &Data,
     feed: &Feed,
-    command: &mut String,
-) -> Option<usize> {
+    prompt: &mut Prompt,
+) -> Acts {
     let watched = data.watched_index();
-    let mut pressed = None;
+    let mut acts = Acts::default();
     Panel::left("deck-queue")
         .default_size(210.0)
         .show(ui, |ui| {
@@ -41,7 +41,7 @@ pub fn show(
             ScrollArea::vertical().show(ui, |ui| {
                 for (index, crawl) in data.crawls.iter().enumerate() {
                     if queue_tile(ui, lang, palette, crawl, Some(index) == watched) {
-                        pressed = Some(index);
+                        acts.chosen = Some(index);
                     }
                 }
             });
@@ -56,18 +56,39 @@ pub fn show(
             feed_rows(ui, lang, palette, feed);
         });
     Panel::bottom("deck-command").show(ui, |ui| {
+        // 行の上に、知らせ（読めなかった訳・server の答え）。
+        if let Some((tone, said)) = &prompt.said {
+            let color = match tone {
+                Tone::Ok => palette.ok,
+                Tone::Warn => palette.warn,
+                Tone::Bad => palette.bad,
+                Tone::Plain => palette.mute,
+            };
+            ui.label(RichText::new(said).color(color).small());
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("deck>").color(palette.accent));
-            let hint = t(
-                lang,
-                "crawl <URL> --depth 2（まだ送らない）",
-                "crawl <URL> --depth 2 (not sent yet)",
-            );
-            ui.add(
-                TextEdit::singleline(command)
+            let hint = if prompt.busy {
+                t(lang, "送っている…", "Sending…")
+            } else {
+                t(
+                    lang,
+                    "crawl <URL> --depth 2（help で使い方）",
+                    "crawl <URL> --depth 2 (help for usage)",
+                )
+            };
+            // 答えを待つ間は、打てない（二重に送らない）。
+            let line = ui.add_enabled(
+                !prompt.busy,
+                TextEdit::singleline(&mut prompt.line)
                     .hint_text(hint)
                     .desired_width(f32::INFINITY),
             );
+            if line.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                acts.entered = true;
+                // 続けて打てるように、行に戻す。
+                line.request_focus();
+            }
         });
     });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -90,7 +111,7 @@ pub fn show(
         });
     }
     ring(ui, lang, palette, data);
-    pressed
+    acts
 }
 
 /// クロールの列の 1 つ。`watched` なら、見ているクロールとして灯す。押されたら `true`。

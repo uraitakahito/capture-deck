@@ -144,6 +144,133 @@ pub fn event(lang: Lang, event: &capture_deck_core::events::Event) -> String {
     }
 }
 
+/// コマンドの行の使い方。
+pub fn usage(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000]（--depth 0 は、このページだけ。書かない数は、capture-ledger の既定）",
+        "Usage: crawl <URL>… [--depth 0-10] [--pages 1-10000] (--depth 0 captures only that page; numbers you omit use capture-ledger's defaults)",
+    )
+}
+
+/// コマンドの行を読めなかった訳。
+pub fn mistake(lang: Lang, mistake: &capture_deck_core::command::Mistake) -> String {
+    use capture_deck_core::command::Mistake;
+    match (lang, mistake) {
+        (_, Mistake::Empty) => String::new(),
+        (Lang::Ja, Mistake::Unknown(word)) => format!("知らない命令: {word}（help で使い方）"),
+        (Lang::En, Mistake::Unknown(word)) => format!("Unknown command: {word} (help for usage)"),
+        (Lang::Ja, Mistake::NoUrl) => "起点の URL が無い: crawl <URL>".to_owned(),
+        (Lang::En, Mistake::NoUrl) => "No seed URL: crawl <URL>".to_owned(),
+        (Lang::Ja, Mistake::BadUrl(word)) => {
+            format!("起点は http:// か https:// で始まる URL で書く: {word}")
+        }
+        (Lang::En, Mistake::BadUrl(word)) => {
+            format!("A seed must be a URL starting with http:// or https://: {word}")
+        }
+        (Lang::Ja, Mistake::TooManySeeds) => "起点が多すぎる".to_owned(),
+        (Lang::En, Mistake::TooManySeeds) => "Too many seeds".to_owned(),
+        (Lang::Ja, Mistake::BadFlag(word)) => format!("知らない旗: {word}（--depth・--pages）"),
+        (Lang::En, Mistake::BadFlag(word)) => format!("Unknown flag: {word} (--depth, --pages)"),
+        (Lang::Ja, Mistake::BadNumber { flag, value }) => {
+            format!(
+                "{flag} の数が、範囲の外か、数でない: 「{value}」（--depth は 0〜10、--pages は 1〜10000）"
+            )
+        }
+        (Lang::En, Mistake::BadNumber { flag, value }) => {
+            format!(
+                "{flag} needs a number in range, got \"{value}\" (--depth 0-10, --pages 1-10000)"
+            )
+        }
+        (Lang::Ja, Mistake::Twice(flag)) => format!("{flag} を 2 度書いている"),
+        (Lang::En, Mistake::Twice(flag)) => format!("{flag} is given twice"),
+    }
+}
+
+/// 始められない: サインインしていない（作り物のデータを見ている）。
+pub fn start_signed_out(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "サインインしていないので、始められない（見えているのは、作り物のデータ）",
+        "Cannot start: not signed in (this is sample data)",
+    )
+}
+
+/// 始められない: この人には、始める権限が無い。
+pub fn start_not_allowed(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "このアカウントは、クロールを始められない（組織の権限が無い）",
+        "This account cannot start crawls (no permission in the organization)",
+    )
+}
+
+/// 始められない: 鍵を作れない（ブラウザが、乱数を出せなかった）。
+pub fn start_no_key(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "鍵を作れないので、始められない（ブラウザが、乱数を出せない）",
+        "Cannot start: no key (the browser could not produce random numbers)",
+    )
+}
+
+/// 始める要求を、送っている。
+pub fn start_sending(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "クロールを始める要求を、送っている…",
+        "Sending the request to start a crawl…",
+    )
+}
+
+/// 始めた。`id` は、始めたクロールの短い id。
+pub fn start_done(lang: Lang, id: Option<&str>) -> String {
+    match (lang, id) {
+        (Lang::Ja, Some(id)) => format!("クロール {id} を始めた"),
+        (Lang::Ja, None) => "クロールを始めた".to_owned(),
+        (Lang::En, Some(id)) => format!("Started crawl {id}"),
+        (Lang::En, None) => "Started a crawl".to_owned(),
+    }
+}
+
+/// 始めなかった: 走っているクロールが在る。`id` は、そのクロールの短い id。
+pub fn start_busy(lang: Lang, id: Option<&str>) -> String {
+    match (lang, id) {
+        (Lang::Ja, Some(id)) => format!("始めなかった: 同じ起点のクロール {id} が、走っている"),
+        (Lang::Ja, None) => "始めなかった: 同じ起点のクロールが、走っている".to_owned(),
+        (Lang::En, Some(id)) => format!("Not started: crawl {id} of the same seed is running"),
+        (Lang::En, None) => "Not started: a crawl of the same seed is running".to_owned(),
+    }
+}
+
+/// 届いたか分からない（届かない・5xx）。同じ行で送り直せば、同じ鍵で送る。
+pub fn start_unsure(lang: Lang, status: Option<u16>) -> String {
+    let what = match (lang, status) {
+        (Lang::Ja, Some(status)) => format!("server が {status} で答えた"),
+        (Lang::Ja, None) => "server に届かない".to_owned(),
+        (Lang::En, Some(status)) => format!("the server answered {status}"),
+        (Lang::En, None) => "cannot reach the server".to_owned(),
+    };
+    match lang {
+        Lang::Ja => format!(
+            "始まったか分からない（{what}）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）"
+        ),
+        Lang::En => format!(
+            "Not sure it started ({what}). Press Enter to send again (same key, so it cannot start twice)"
+        ),
+    }
+}
+
+/// 断られた。`said` は、capture-ledger の言った訳。
+pub fn start_refused(lang: Lang, status: u16, said: Option<&str>) -> String {
+    match (lang, said) {
+        (Lang::Ja, Some(said)) => format!("始めなかった（{status}）: {said}"),
+        (Lang::Ja, None) => format!("始めなかった（{status}）"),
+        (Lang::En, Some(said)) => format!("Not started ({status}): {said}"),
+        (Lang::En, None) => format!("Not started ({status})"),
+    }
+}
+
 /// サインアウトの link。
 pub fn sign_out(lang: Lang) -> &'static str {
     t(lang, "サインアウト", "Sign out")

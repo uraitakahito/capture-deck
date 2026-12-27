@@ -7,6 +7,7 @@
 //! - [`ring`] は、リンクの構成の置き方（深さの輪）。
 //! - [`space`] は、リンクの構成を空間（3D）に置く計算と、画面への写し。
 //! - [`sample`] は、作り物のデータ（段 0 の骨の画面が使う）。
+pub mod command;
 pub mod crawl;
 pub mod events;
 pub mod ledger;

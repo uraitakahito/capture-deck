@@ -8,6 +8,7 @@
 //! 見ているクロールのリンクの構成は、走っている間だけ 5 秒（終わった後に、もう 1 度だけ訊いて、終わりの形を取る）。
 use std::collections::BTreeMap;
 
+use capture_deck_core::command::{self, Command, Held, Mistake};
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
@@ -17,7 +18,7 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
-use crate::views::{self, Data, Feed};
+use crate::views::{self, Data, Feed, Prompt, Tone};
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -33,6 +34,9 @@ pub enum Effect {
     Go(String),
     /// server に訊く。答えは [`App::tell`] で受ける。
     Ask(Ask),
+    /// クロールを始める（`POST /api/crawls`）。`body` は本文（JSON）、`key` は鍵（`Idempotency-Key`）。答えは
+    /// [`Answer::Started`] で受ける。
+    Start { body: String, key: String },
 }
 
 /// クロールの一覧を訊き直す間（秒）。走っているクロールが在る時と、無い時。
@@ -48,6 +52,8 @@ pub enum Ask {
     Crawls,
     /// クロール 1 つのリンクの構成（`GET /api/crawls/{id}/links`）。持つのは、クロールの id の全体。
     Links(String),
+    /// この人が、クロールを始めてよいか（`GET /api/me`）。
+    Me,
 }
 
 /// server の答え。本文は、読んだ字のまま渡す（読むのは画面）。
@@ -62,6 +68,10 @@ pub enum Answer {
         crawl: String,
         result: Result<String, Refusal>,
     },
+    /// [`Ask::Me`] の答え。
+    Me(Result<String, Refusal>),
+    /// [`Effect::Start`] の答え。
+    Started(Result<String, Refusal>),
 }
 
 /// 外の層が、通った答えを受けられなかった形。
@@ -161,8 +171,16 @@ pub struct App {
     sent_to_sign_in: bool,
     /// 出来事の流れ（読み直しの前と後を比べて、溜める）。
     feed: Feed,
-    /// 卓のコマンドの行に打った字。
-    command: String,
+    /// 卓のコマンドの行。
+    prompt: Prompt,
+    /// この人が、クロールを始めてよいか（まだ訊けていなければ、無い）。
+    can_submit: Option<bool>,
+    /// クロールを始める要求の控え（届いたか分からない間だけ持つ。同じ本文を送り直す時に、同じ鍵を使う）。
+    held: Option<Held>,
+    /// 鍵の種（外の層が、起きた時に、推し当てられない字を渡す）。鍵は、種と、作った順の番号から作る。
+    key_seed: Option<String>,
+    /// 作った鍵の数。
+    keys_made: u32,
     /// 今の時刻（秒。[`App::tick`] が受けた、いちばん新しい値）。
     now: f64,
     /// クロールの一覧を、最後に訊いた時刻。
@@ -193,7 +211,11 @@ impl App {
             troubles: Troubles::default(),
             sent_to_sign_in: false,
             feed: Feed::default(),
-            command: String::new(),
+            prompt: Prompt::default(),
+            can_submit: None,
+            held: None,
+            key_seed: None,
+            keys_made: 0,
             now: 0.0,
             crawls_asked: None,
             crawls_waiting: false,
@@ -224,6 +246,7 @@ impl App {
                     (true, Some(who)) => {
                         self.session = Session::In(who);
                         self.ask_crawls();
+                        self.effects.push(Effect::Ask(Ask::Me));
                     }
                     (true, None) => self.sign_in_again(),
                 },
@@ -304,7 +327,125 @@ impl App {
                     self.troubles.session = Some(trouble);
                 }
             }
+            // 始めてよいかを訊けなかった時は、分からないまま（始める時に、capture-ledger が断れば、その訳を出す）。
+            Answer::Me(result) => {
+                self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
+            }
+            Answer::Started(result) => self.started(result),
         }
+    }
+
+    /// 鍵の種を渡す（外の層が、起きた時に 1 度）。推し当てられない字（乱数の UUID など）を渡す。
+    pub fn set_key_seed(&mut self, seed: String) {
+        self.key_seed = Some(seed);
+    }
+
+    /// コマンドの行に `line` を打って、Enter を押したのと同じ事をする。
+    pub fn run(&mut self, line: &str) {
+        self.prompt.line = line.to_owned();
+        self.submit();
+    }
+
+    /// コマンドの行を読んで、行う。
+    ///
+    /// クロールを始める要求は、**答えを待つ間は、送らない**（行も打てない）。鍵は、同じ本文を送り直す時だけ、前の
+    /// 控えの鍵を使う（[`command::key_for`]）。
+    fn submit(&mut self) {
+        if self.prompt.busy {
+            return;
+        }
+        let lang = self.lang;
+        match command::parse(&self.prompt.line) {
+            Err(Mistake::Empty) => {}
+            Err(mistake) => self.say(Tone::Bad, text::mistake(lang, &mistake)),
+            Ok(Command::Help) => {
+                self.prompt.line.clear();
+                self.say(Tone::Plain, text::usage(lang).to_owned());
+            }
+            Ok(Command::Crawl(start)) => {
+                if !matches!(self.session, Session::In(_)) {
+                    self.say(Tone::Warn, text::start_signed_out(lang).to_owned());
+                    return;
+                }
+                if self.can_submit == Some(false) {
+                    self.say(Tone::Bad, text::start_not_allowed(lang).to_owned());
+                    return;
+                }
+                let Some(seed) = &self.key_seed else {
+                    self.say(Tone::Bad, text::start_no_key(lang).to_owned());
+                    return;
+                };
+                let body = start.body();
+                let made = &mut self.keys_made;
+                let held = command::key_for(self.held.take(), &body, || {
+                    *made += 1;
+                    format!("{seed}-{made}")
+                });
+                self.effects.push(Effect::Start {
+                    body,
+                    key: held.key.clone(),
+                });
+                self.held = Some(held);
+                self.prompt.busy = true;
+                self.say(Tone::Plain, text::start_sending(lang).to_owned());
+            }
+        }
+    }
+
+    /// クロールを始める要求の答えを受ける。
+    ///
+    /// - 始めた（2xx）: 行を空にし、始めたクロールを、見るクロールにして、一覧をすぐ訊き直す。
+    /// - 走っているクロールが在る（409）・断り（ほかの 4xx）: 訳を出す。確かな答えなので、控えを捨てる。
+    /// - 届かない・5xx: 届いたか分からない。控えを残す（同じ行でもう 1 度 Enter を押せば、同じ鍵で送り直し、capture-ledger
+    ///   は、2 本目を始めない）。
+    fn started(&mut self, result: Result<String, Refusal>) {
+        self.prompt.busy = false;
+        let lang = self.lang;
+        let (status, body) = match result {
+            Ok(body) => (Some(202), body),
+            Err(Refusal::Status { status, body }) => (Some(status), body),
+            Err(Refusal::Unreachable) => (None, String::new()),
+        };
+        if !command::keeps_key(status) {
+            self.held = None;
+        }
+        let short = |id: &Option<String>| {
+            id.as_deref()
+                .map(|id| id.chars().take(8).collect::<String>())
+        };
+        match status {
+            Some(200..=299) => {
+                let id = ledger::crawl_id(&body);
+                self.say(Tone::Ok, text::start_done(lang, short(&id).as_deref()));
+                self.prompt.line.clear();
+                if let Some(id) = id {
+                    self.data.follow(id);
+                }
+                // 一覧を、間を待たずに訊き直す。
+                self.crawls_asked = None;
+            }
+            Some(409) => {
+                let id = ledger::crawl_id(&body);
+                self.say(Tone::Warn, text::start_busy(lang, short(&id).as_deref()));
+            }
+            Some(401) if ledger::asks_login(&body) => self.sign_in_again(),
+            Some(status) if status >= 500 => {
+                self.say(Tone::Bad, text::start_unsure(lang, Some(status)));
+            }
+            Some(status) => {
+                let said = ledger::error_text(&body);
+                self.say(
+                    Tone::Bad,
+                    text::start_refused(lang, status, said.as_deref()),
+                );
+            }
+            None => self.say(Tone::Bad, text::start_unsure(lang, None)),
+        }
+    }
+
+    /// コマンドの行の上に、知らせを出す。
+    fn say(&mut self, tone: Tone, said: String) {
+        self.prompt.said = Some((tone, said));
     }
 
     /// 時を進める。`now` は、起きてからの秒。訊き直す時が来ていれば、頼みを積む。
@@ -461,6 +602,10 @@ impl App {
                     .unwrap_or_default(),
             ),
             ("events", self.feed.len().to_string()),
+            (
+                "start",
+                if self.prompt.busy { "sending" } else { "idle" }.to_owned(),
+            ),
         ])
     }
 
@@ -521,22 +666,25 @@ impl App {
                 });
             });
         });
-        // 表の行・卓の列で押して選んだクロールの番号。
+        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか。
         let mut pressed = None;
+        let mut entered = false;
         CentralPanel::default().show(ui, |ui| match self.screen {
             Some(Screen::Crawls) => match self.view {
                 View::Table => {
                     pressed = views::table::show(ui, self.lang, palette, &self.data);
                 }
                 View::Deck => {
-                    pressed = views::deck::show(
+                    let acts = views::deck::show(
                         ui,
                         self.lang,
                         palette,
                         &self.data,
                         &self.feed,
-                        &mut self.command,
+                        &mut self.prompt,
                     );
+                    pressed = acts.chosen;
+                    entered = acts.entered;
                 }
                 View::Space => views::space::show(ui, self.lang, palette, &self.data),
             },
@@ -544,6 +692,10 @@ impl App {
                 ui.label(text::lost(self.lang));
             }
         });
+        if entered {
+            self.submit();
+            ui.ctx().request_repaint();
+        }
         if let Some(index) = pressed {
             // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。
             self.data.choose(index);

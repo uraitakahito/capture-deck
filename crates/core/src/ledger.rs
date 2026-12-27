@@ -3,6 +3,8 @@
 //! - `GET /healthz`（この server の答え）→ [`Health`]: サインインの設定が在るか・誰としてサインインしているか。
 //! - `GET /api/crawls`（capture-ledger の答え。server が中継する）→ [`Crawl`] の並び。
 //! - `GET /api/crawls/{id}/links`（同じく）→ [`Page`] の並び（クロール 1 つのリンクの構成）。
+//! - `GET /api/me`（同じく）→ クロールを始めてよいか（[`can_submit`]）。
+//! - `POST /api/crawls` の答え（同じく）→ 始めたクロールの id（[`crawl_id`]）・断りの文（[`error_text`]）。
 //!
 //! 読むのは、画面が出す欄だけ。知らない欄は読み飛ばす（capture-ledger が欄を足しても、読めなくならない）。要る欄が無い・
 //! 型が違う時は、どの欄かを言って断る（黙って 0 や空で埋めない）。
@@ -184,6 +186,35 @@ fn ended(max_depth: u8, failed: u32, stop_reason: Option<&str>) -> CrawlState {
         (_, Some("max_pages")) => CrawlState::MaxPages,
         _ => CrawlState::Stopped,
     }
+}
+
+/// `GET /api/me` の答えから、この人がクロールを始めてよいか（`canSubmit`）を読む。
+pub fn can_submit(json: &str) -> Result<bool, Unreadable> {
+    serde_json::from_str::<Value>(json)
+        .ok()
+        .and_then(|body| body.get("canSubmit").and_then(Value::as_bool))
+        .ok_or_else(|| Unreadable("me.canSubmit".to_owned()))
+}
+
+/// `POST /api/crawls` の答え（始めた 202・走っている 409）から、クロールの id の全体（`crawlId`）を読む。無ければ `None`。
+pub fn crawl_id(json: &str) -> Option<String> {
+    serde_json::from_str::<Value>(json)
+        .ok()?
+        .get("crawlId")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// 断りの答えの本文から、人に見せる文を読む。capture-ledger が自分で書く答えは `error` に、Fastify が自分で返す答え
+/// （schema の 400 など）は `message` に、言いたい事を持つ（読む順は、capture-workbench と同じ: `message` が先）。
+/// 長い文は、200 字で切る。JSON でない・どちらも無ければ `None`。
+pub fn error_text(json: &str) -> Option<String> {
+    let body: Value = serde_json::from_str(json).ok()?;
+    let said = body
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("error").and_then(Value::as_str))?;
+    Some(said.chars().take(200).collect())
 }
 
 /// `GET /api/crawls/{id}/links` の答え（`{"pages": [...], …}`）を読む。
@@ -672,5 +703,43 @@ mod tests {
             links(r#"{"pages":{}}"#),
             Err(Unreadable("links.pages".to_owned()))
         );
+    }
+
+    #[test]
+    fn 始めてよいかと_始めた答えと_断りの文を読む() {
+        assert_eq!(
+            can_submit(r#"{"subject":"alice","canSubmit":true}"#),
+            Ok(true)
+        );
+        assert_eq!(can_submit(r#"{"canSubmit":false}"#), Ok(false));
+        for json in ["{}", r#"{"canSubmit":"yes"}"#, "<html>"] {
+            assert_eq!(
+                can_submit(json),
+                Err(Unreadable("me.canSubmit".to_owned())),
+                "{json}"
+            );
+        }
+        assert_eq!(
+            crawl_id(r#"{"crawlId":"5b0c0003-6a1e-4000-8000-000000000003"}"#).as_deref(),
+            Some("5b0c0003-6a1e-4000-8000-000000000003")
+        );
+        assert_eq!(crawl_id(r#"{"crawlId":7}"#), None);
+        assert_eq!(crawl_id("<html>"), None);
+        // 断りの文: message が先、無ければ error。
+        assert_eq!(
+            error_text(
+                r#"{"error":"Bad Request","message":"body/seeds must NOT have fewer than 1 items"}"#
+            )
+            .as_deref(),
+            Some("body/seeds must NOT have fewer than 1 items")
+        );
+        assert_eq!(
+            error_text(r#"{"error":"seed is not allowed"}"#).as_deref(),
+            Some("seed is not allowed")
+        );
+        assert_eq!(error_text(r#"{"error":7}"#), None);
+        assert_eq!(error_text("<html>"), None);
+        let long = serde_json::json!({ "error": "あ".repeat(500) }).to_string();
+        assert_eq!(error_text(&long).unwrap().chars().count(), 200);
     }
 }
