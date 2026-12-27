@@ -24,6 +24,8 @@ cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受け
 
 サインインは、環境変数 `DECK_OIDC_ISSUER`（IdP の発行元の URL。この機械の中の http だけ）と `DECK_OIDC_CLIENT_ID`（IdP に登録した client の ID。secret は無い）を両方書くと有効になり、画面は、サインインした人にだけ配る。IdP に登録する戻り先は `http://127.0.0.1:<port>/callback`、サインアウトの後の戻り先は `http://127.0.0.1:<port>/login`。両方書かなければ、サインイン無しで動く（片方だけでは起きない）。
 
+サインインが有効な時、`/api/*` は capture-ledger へ中継する（その人の token を付ける。token はブラウザへ渡さない）。中継の先は環境変数 `DECK_LEDGER_URL`（既定 `http://127.0.0.1:7070`。この機械の中の http の origin だけ）。
+
 ## 確かめる / Check
 
 ```sh

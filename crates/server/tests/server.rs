@@ -20,6 +20,7 @@ async fn send(method: Method, path: &str, headers: &[(&str, &str)]) -> Response<
     let config = Config {
         port: PORT,
         auth: None,
+        ledger: None,
     };
     app(&config)
         .oneshot(request)
@@ -107,9 +108,10 @@ async fn localhost_の名でも_受ける() {
 }
 
 #[tokio::test]
-async fn 読む_method_のほかは_どの道でも断る() {
+async fn 読む_method_のほかは_断る() {
+    // 中継の道（`/api/…`）の method は、中継が自分で決める（`tests/relay.rs`）。
     for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
-        for path in ["/healthz", "/", "/api/crawls", "/static/boot.js"] {
+        for path in ["/healthz", "/", "/api", "/static/boot.js"] {
             let response = send(method.clone(), path, &[("host", HOST)]).await;
             assert_eq!(
                 response.status(),
@@ -233,7 +235,8 @@ async fn 知らない_path_は_404() {
         "/static/",
         "/static/no.js",
         "/static/../Cargo.toml",
-        "/api/crawls",
+        "/api",
+        "/api/",
         "/login/",
         "/callback/x",
     ] {

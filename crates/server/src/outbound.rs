@@ -6,7 +6,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_util::client::legacy::Client;
@@ -87,6 +87,23 @@ impl Http {
         Self {
             client: Client::builder(TokioExecutor::new()).build(HttpConnector::new()),
             patience,
+        }
+    }
+
+    /// `request` を送り、答えの頭（状態と見出し）まで受ける。本文は、受け手が流して読む（大きさの上限は掛けない）。
+    /// `patience` は、頭が届くまでに待つ長さ。行き先を移す答え（3xx）は、追わずにそのまま返す。
+    pub async fn open(
+        &self,
+        request: Request<Full<Bytes>>,
+    ) -> Result<axum::http::Response<Body>, Failure> {
+        if !is_loopback(request.uri()) {
+            return Err(Failure::NotLoopback);
+        }
+        let exchange = self.client.request(request);
+        match tokio::time::timeout(self.patience, exchange).await {
+            Ok(Ok(response)) => Ok(response.map(Body::new)),
+            Ok(Err(error)) => Err(Failure::Unreachable(chain(&error))),
+            Err(_) => Err(Failure::TooSlow),
         }
     }
 

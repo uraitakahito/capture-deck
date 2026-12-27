@@ -7,6 +7,7 @@
 - サインインの芯（まだ、どの道にもつないでいない）: PKCE・state・戻り先の検査・セッションの置き場（メモリ。30 日と数の上限）・セッションの cookie・IdP へ回す URL。capture-workbench の決まりを写した。
 - IdP と話す所（まだ、どの道にもつないでいない）: discovery を読む・code を token に替える・refresh token で取り直す・IdP からも出る URL。送る先は、この機械の中の http だけ。
 - サインインの道: `/login`・`/callback`・`/logout`。設定（`DECK_OIDC_ISSUER`・`DECK_OIDC_CLIENT_ID`）が在れば、画面は、サインインした人にだけ配る。無ければ、今までどおり誰にでも配る。`/healthz` に、設定の有る無し（`signIn`）と、この要求の人（`signedIn`）を足した。
+- capture-ledger への中継（`/api/*`）: サインインした人の token を付けて運び、答えをそのまま返す。401 で 1 度だけ取り直す。書く道は、決まった形の POST だけで、この画面のページからの JSON だけを受ける（1 MiB まで）。中継の先は `DECK_LEDGER_URL`（既定 `http://127.0.0.1:7070`。この機械の中の http だけ）。
 
 ## 0.1.0
 

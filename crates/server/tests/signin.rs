@@ -41,6 +41,7 @@ fn deck(fake: &Fake) -> Router {
     app(&Config {
         port: PORT,
         auth: Some(Arc::new(fake.auth())),
+        ledger: None,
     })
 }
 
@@ -49,6 +50,7 @@ fn open_deck() -> Router {
     app(&Config {
         port: PORT,
         auth: None,
+        ledger: None,
     })
 }
 

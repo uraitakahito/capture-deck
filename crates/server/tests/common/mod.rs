@@ -173,3 +173,136 @@ pub fn pairs(query: &str) -> HashMap<String, String> {
 pub fn query_of(url: &str) -> HashMap<String, String> {
     pairs(url.split_once('?').expect("query が在る").1)
 }
+
+/// 偽の capture-ledger に届いた要求 1 つ。
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub method: String,
+    /// path と、付いていれば `?…`（届いた字のまま）。
+    pub target: String,
+    pub headers: HashMap<String, String>,
+    pub body: String,
+}
+
+impl Asked {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+}
+
+/// 偽の capture-ledger の答え。
+#[derive(Clone)]
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(status: StatusCode, body: &serde_json::Value) -> Self {
+        Self {
+            status,
+            headers: vec![("content-type", "application/json; charset=utf-8".to_owned())],
+            body: body.to_string().into_bytes(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct LedgerShared {
+    asked: Mutex<Vec<Asked>>,
+    /// 次の答え（無ければ、200 の `{"ok":true}`）。
+    reply: Mutex<Option<Reply>>,
+    /// この token（`Bearer` の後ろ）の要求には、401 で答える。
+    stale: Mutex<Option<String>>,
+}
+
+/// 偽の capture-ledger。127.0.0.1 の空いた port に立て、どの道にも答え、届いた要求を控える。
+pub struct FakeLedger {
+    pub origin: String,
+    shared: Arc<LedgerShared>,
+}
+
+impl FakeLedger {
+    pub async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("空いた port を取れる");
+        let origin = format!("http://{}", listener.local_addr().expect("取れた所"));
+        let shared = Arc::new(LedgerShared::default());
+        let routes = Router::new().fallback(ledger).with_state(shared.clone());
+        tokio::spawn(async move {
+            axum::serve(listener, routes)
+                .await
+                .expect("偽の capture-ledger が動く");
+        });
+        Self { origin, shared }
+    }
+
+    pub fn reply(&self, reply: Reply) {
+        *self.shared.reply.lock().unwrap() = Some(reply);
+    }
+
+    /// `access` の token の要求には、401 で答える（期限切れ・鍵の替わりの形）。
+    pub fn reject(&self, access: &str) {
+        *self.shared.stale.lock().unwrap() = Some(access.to_owned());
+    }
+
+    pub fn asked(&self) -> Vec<Asked> {
+        self.shared.asked.lock().unwrap().clone()
+    }
+}
+
+async fn ledger(
+    State(shared): State<Arc<LedgerShared>>,
+    request: axum::http::Request<axum::body::Body>,
+) -> axum::response::Response {
+    let (parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, 8 * 1024 * 1024)
+        .await
+        .expect("本文を読める");
+    let headers: HashMap<String, String> = parts
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    let target = parts.uri.path_and_query().map_or_else(
+        || parts.uri.path().to_owned(),
+        |target| target.as_str().to_owned(),
+    );
+    let bearer = headers.get("authorization").cloned().unwrap_or_default();
+    shared.asked.lock().unwrap().push(Asked {
+        method: parts.method.to_string(),
+        target,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    });
+    let stale = shared.stale.lock().unwrap().clone();
+    let reply = if stale.is_some_and(|stale| bearer == format!("Bearer {stale}")) {
+        Reply::json(
+            StatusCode::UNAUTHORIZED,
+            &serde_json::json!({ "error": "token expired" }),
+        )
+    } else {
+        shared
+            .reply
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Reply::json(StatusCode::OK, &serde_json::json!({ "ok": true })))
+    };
+    let mut response = axum::response::Response::new(axum::body::Body::from(reply.body));
+    *response.status_mut() = reply.status;
+    for (name, value) in reply.headers {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static(name),
+            axum::http::HeaderValue::from_str(&value).expect("見出しに書ける"),
+        );
+    }
+    response
+}

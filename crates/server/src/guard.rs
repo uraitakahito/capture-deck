@@ -2,7 +2,7 @@
 //!
 //! 1. [`stamp`]: どの答えにも、型の推し量りを止める header などを付ける（断った答えにも付く）。
 //! 2. [`guard`]: `Host` で断り、読む method（`GET`・`HEAD`）のほかを断る。`HEAD` は `GET` と同じに答え、本文を捨てる
-//!    （サインインの道は、`GET` だけ）。
+//!    （サインインの道は、`GET` だけ。中継の道 `/api/…` の method は、中継が自分で決める）。
 //!
 //! `Host` で断った要求は、記録に 1 行残す（問い合わせごとの行は出さない）。
 use axum::body::Body;
@@ -34,6 +34,10 @@ pub async fn guard(State(port): State<u16>, mut request: Request, next: Next) ->
             "refused"
         );
         return refusal(StatusCode::FORBIDDEN, "not the deck host");
+    }
+    // 中継の道（`/api/…`）の method は、中継が自分で決める（書く道の POST・包んだ WACZ の HEAD は、そのまま上流へ運ぶ）。
+    if request.uri().path().starts_with("/api/") {
+        return next.run(request).await;
     }
     // サインインの道は、GET だけ。HEAD を GET として通すと、本文を捨てるだけの要求が、サインインの途中を作り、
     // 戻ってきた state を使い切り、サインアウトさせる。
