@@ -506,6 +506,14 @@ pub fn filter_long_url(lang: Lang) -> &'static str {
     )
 }
 
+/// 空間で選んだページの、置かれた所（深さ・起点からの歩数・子の数）。
+pub fn page_place(lang: Lang, depth: u8, steps: usize, children: usize) -> String {
+    match lang {
+        Lang::Ja => format!("深さ {depth} · 起点から {steps} 歩 · 子 {children}"),
+        Lang::En => format!("depth {depth} · {steps} steps from the seed · {children} children"),
+    }
+}
+
 /// 上の帯の、動きを出すかの切り替えの名。
 pub fn motion(lang: Lang) -> &'static str {
     t(lang, "動き", "Motion")

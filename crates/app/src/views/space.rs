@@ -5,10 +5,10 @@
 //!
 //! egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
 use capture_deck_core::crawl::{Crawl, PageState};
-use capture_deck_core::space::{Camera, LENS, reach, tiers};
+use capture_deck_core::space::{self, Camera, LENS, pick, reach, tiers};
 use egui::{Align2, Area, Frame, Id, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
-use super::{Data, page_color, state_color};
+use super::{Data, page_color, state_color, tag_state, tag_text};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -19,9 +19,22 @@ const TURN_SECONDS: f32 = 90.0;
 const IDLE_SECONDS: f64 = 4.0;
 /// 枠のうち、点を置くのに使う割合（残りは、隅のカードと、余白）。
 const MARGIN: f32 = 0.82;
+/// 指から、点に届く半径（画面の点）。
+const PICK_REACH: f32 = 14.0;
+/// いつもラベルを出す起点の数の上限（起点が多いクロールで、字で埋めない）。
+const ROOT_TAGS: usize = 6;
 
-/// 空間のカメラの様子（人が動かした分）。
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// 空間で、人がした事。
+#[derive(Default)]
+pub struct SpaceActs {
+    /// 左上のカードで選んだクロールの番号（前・次）。
+    pub chosen: Option<usize>,
+    /// 「表で開く」を押した。
+    pub table: bool,
+}
+
+/// 空間の様子（人が動かしたカメラと、選んだページ）。
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpaceState {
     /// 縦の軸の回りの角と、見下ろす角（ラジアン）。
     pub yaw: f32,
@@ -30,6 +43,8 @@ pub struct SpaceState {
     pub zoom: f32,
     /// 最後に触った時刻（画面が起きてからの秒）。
     pub touched: Option<f64>,
+    /// 選んだページの鍵（[`capture_deck_core::crawl::Page::key`]）。
+    pub picked: Option<String>,
 }
 
 impl Default for SpaceState {
@@ -39,6 +54,7 @@ impl Default for SpaceState {
             pitch: 0.42,
             zoom: 1.0,
             touched: None,
+            picked: None,
         }
     }
 }
@@ -69,7 +85,7 @@ pub fn show(
     data: &Data,
     state: &mut SpaceState,
     motion: bool,
-) {
+) -> SpaceActs {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
     let time = ui.input(|input| input.time);
@@ -168,25 +184,62 @@ pub fn show(
         offset += 1.0;
     }
 
-    // 点を写し、奥から順に描く。
+    // 点を写す。
     let seen: Vec<Option<(Pos2, f32)>> = points.iter().map(|point| to_screen(*point)).collect();
+
+    // 寄せた点（指から届く内で、いちばん近い。同じ近さなら、手前）。
+    let hovered = response.hover_pos().and_then(|pointer| {
+        let flat: Vec<_> = seen
+            .iter()
+            .map(|seen| seen.map(|(at, depth)| ([at.x, at.y], depth)))
+            .collect();
+        pick(&flat, [pointer.x, pointer.y], PICK_REACH)
+    });
+    // 押して選ぶ（点の無い所を押すと、選びを解く）。Esc でも、解く。引いて回した時は、選びを替えない。
+    if response.clicked() {
+        state.picked = hovered.map(|index| data.pages[index].key.clone());
+    }
+    if state.picked.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {
+        state.picked = None;
+    }
+    // 選んだページの番号（読み直しで、ページの並びが替わっても、鍵で引く。無くなっていたら、選びを解く）。
+    let picked = state
+        .picked
+        .as_ref()
+        .and_then(|key| data.pages.iter().position(|page| page.key == *key));
+    if picked.is_none() {
+        state.picked = None;
+    }
+    // 選んだページから、起点までの道（道の上の点の番号）。
+    let trail = picked.map_or_else(Vec::new, |index| space::trail(&data.parents, index));
+    let on_trail = |index: usize| trail.contains(&index);
+
+    // 親子の線（親は、正した番号で引く）。選んだページが在れば、起点までの道と、子への線を明るく、ほかを暗く。
     for (index, page) in data.pages.iter().enumerate() {
-        // 親は、正した番号で引く。
         let (Some(parent), Some((at, depth))) = (data.parents[index], seen[index]) else {
             continue;
         };
-        if let Some((from, _)) = seen[parent] {
-            let near = (camera.distance / depth).clamp(0.4, 1.6);
-            let dim = match page.state {
-                PageState::Pending | PageState::Skipped => 0.25,
-                PageState::Captured | PageState::Failed => 0.55,
-            };
-            painter.line_segment(
-                [from, at],
-                Stroke::new(near, palette.ok.gamma_multiply(dim * near.min(1.0))),
-            );
-        }
+        let Some((from, _)) = seen[parent] else {
+            continue;
+        };
+        let near = (camera.distance / depth).clamp(0.4, 1.6);
+        let dim = match page.state {
+            PageState::Pending | PageState::Skipped => 0.25,
+            PageState::Captured | PageState::Failed => 0.55,
+        };
+        let stroke = match picked {
+            // 道の上の線。
+            Some(_) if on_trail(index) && on_trail(parent) => Stroke::new(near + 1.2, palette.fg),
+            // 選んだページから、子への線。
+            Some(chosen) if parent == chosen => {
+                Stroke::new(near + 0.4, palette.accent.gamma_multiply(0.9))
+            }
+            Some(_) => Stroke::new(near, palette.ok.gamma_multiply(dim * near.min(1.0) * 0.45)),
+            None => Stroke::new(near, palette.ok.gamma_multiply(dim * near.min(1.0))),
+        };
+        painter.line_segment([from, at], stroke);
     }
+    // 奥から順に描く。
     let mut order: Vec<usize> = (0..points.len())
         .filter(|index| seen[*index].is_some())
         .collect();
@@ -212,36 +265,141 @@ pub fn show(
         sparks.add(at, reach * near, color, strength * near.min(1.0));
     }
     sparks.paint(&painter);
-    for index in order {
-        let Some((at, depth)) = seen[index] else {
-            continue;
-        };
-        let page = &data.pages[index];
+    let radius_of = |index: usize, depth: f32| -> f32 {
         let near = (camera.distance / depth).clamp(0.4, 1.8);
         let root = data.parents[index].is_none();
-        let radius = match (root, page.state) {
+        match (root, data.pages[index].state) {
             (true, _) => 8.0,
             (_, PageState::Failed) => 5.0,
             (_, PageState::Captured) => 4.0,
             (_, PageState::Pending | PageState::Skipped) => 2.6,
-        } * near;
-        let color = match (root, page.state) {
+        }
+        *near
+    };
+    let color_of = |index: usize| {
+        let page = &data.pages[index];
+        match (data.parents[index].is_none(), page.state) {
             (true, _) => palette.fg,
             (_, PageState::Failed) => palette.accent,
             (_, state) => page_color(palette, state),
+        }
+    };
+    for index in order {
+        let Some((at, depth)) = seen[index] else {
+            continue;
         };
-        painter.circle_filled(at, radius, color.gamma_multiply(near.min(1.0)));
+        let near = (camera.distance / depth).clamp(0.4, 1.8);
+        // 選んだページが在る時は、道の上でない点を、少し暗くする。
+        let fade = if picked.is_some() && !on_trail(index) {
+            0.55
+        } else {
+            1.0
+        };
+        painter.circle_filled(
+            at,
+            radius_of(index, depth),
+            color_of(index).gamma_multiply(near.min(1.0) * fade),
+        );
     }
+    // 輪と、ラベル: 選んだページ（太い輪）・寄せた点（細い輪）・起点（いつも）。字は、起点 → 選んだ → 寄せた、の順に
+    // 描く（後の物が、上に出る）。
+    let mut tags: Vec<usize> = (0..data.pages.len())
+        .filter(|index| data.parents[*index].is_none())
+        .take(ROOT_TAGS)
+        .collect();
+    tags.extend(picked);
+    tags.extend(hovered.filter(|index| Some(*index) != picked));
+    for index in tags {
+        let Some((at, depth)) = seen[index] else {
+            continue;
+        };
+        let color = match data.pages[index].state {
+            // 待ちの色（枠の線の色）は、字には暗い。
+            PageState::Pending if data.parents[index].is_some() => palette.mute,
+            _ => color_of(index),
+        };
+        let radius = radius_of(index, depth);
+        if Some(index) == picked {
+            painter.circle_stroke(at, radius + 5.0, Stroke::new(2.0, palette.fg));
+        } else if Some(index) == hovered {
+            painter.circle_stroke(at, radius + 3.0, Stroke::new(1.0, color));
+        }
+        tag(
+            &painter,
+            rect,
+            at,
+            palette,
+            color,
+            tag_text(lang, &data.pages[index]),
+        );
+    }
+
     // 動きを出す間は、描き直しを頼み続ける（回る）。切っている間は、人が触った時だけ描き直す（egui が、入力で起こす）。
     if motion {
         ui.ctx().request_repaint();
     }
 
-    // 四隅のカード。
-    if let Some(crawl) = data.watched() {
+    // 四隅のカード。左上: 見ているクロール（前・次へ替えられる）。
+    let mut acts = SpaceActs::default();
+    if let (Some(crawl), Some(index)) = (data.watched(), data.watched_index()) {
         card(ui, "space-crawl", Align2::LEFT_TOP, rect, palette, |ui| {
             crawl_card(ui, lang, palette, crawl);
+            ui.horizontal(|ui| {
+                // 一覧は、新しい順。前（新しい方）と、次（古い方）。
+                let newer = ui.add_enabled(
+                    index > 0,
+                    egui::Button::new(t(lang, "◀ 新しい方", "◀ Newer")).small(),
+                );
+                if newer.clicked() {
+                    acts.chosen = Some(index - 1);
+                }
+                let older = ui.add_enabled(
+                    index + 1 < data.crawls.len(),
+                    egui::Button::new(t(lang, "古い方 ▶", "Older ▶")).small(),
+                );
+                if older.clicked() {
+                    acts.chosen = Some(index + 1);
+                }
+                if ui
+                    .small_button(t(lang, "表で開く", "Open in the table"))
+                    .clicked()
+                {
+                    acts.table = true;
+                }
+            });
         });
+    }
+    // 右上: 選んだページ。
+    if let Some(index) = picked {
+        let page = &data.pages[index];
+        let children = data
+            .parents
+            .iter()
+            .filter(|parent| **parent == Some(index))
+            .count();
+        let mut unpick = false;
+        card(ui, "space-page", Align2::RIGHT_TOP, rect, palette, |ui| {
+            ui.label(RichText::new("PAGE").color(palette.accent).small());
+            ui.label(RichText::new(page.path.as_str()).monospace());
+            ui.label(RichText::new(tag_state(lang, page)).color(color_of(index)));
+            ui.label(
+                RichText::new(text::page_place(
+                    lang,
+                    page.depth,
+                    trail.len().saturating_sub(1),
+                    children,
+                ))
+                .color(palette.mute)
+                .small(),
+            );
+            unpick = ui
+                .small_button(t(lang, "選びを解く", "Clear the selection"))
+                .clicked();
+        });
+        if unpick {
+            state.picked = None;
+            ui.ctx().request_repaint();
+        }
     }
     card(
         ui,
@@ -265,8 +423,8 @@ pub fn show(
             ui.label(
                 RichText::new(t(
                     lang,
-                    "引いて回す・輪で寄る・矢印と + − でも",
-                    "Drag to turn, scroll to zoom, or use arrows and + −",
+                    "引いて回す・輪で寄る・点を押して選ぶ・矢印と + − でも",
+                    "Drag to turn, scroll to zoom, click a dot to select, or use arrows and + −",
                 ))
                 .color(palette.mute)
                 .small(),
@@ -279,10 +437,43 @@ pub fn show(
     if reset {
         *state = SpaceState {
             touched: Some(time),
+            picked: state.picked.take(),
             ..SpaceState::default()
         };
         ui.ctx().request_repaint();
     }
+    acts
+}
+
+/// 点の右上に、枠付きのラベルを描く（枠からはみ出す時は、内へ寄せる）。
+fn tag(
+    painter: &egui::Painter,
+    rect: Rect,
+    at: Pos2,
+    palette: &Palette,
+    color: egui::Color32,
+    label: String,
+) {
+    let galley = painter.layout_no_wrap(label, egui::FontId::monospace(11.0), color);
+    let mut anchor = at + vec2(12.0, -12.0 - galley.size().y);
+    anchor.x = anchor
+        .x
+        .min(rect.right() - galley.size().x - 6.0)
+        .max(rect.left() + 6.0);
+    anchor.y = anchor.y.max(rect.top() + 6.0);
+    let frame = Rect::from_min_size(anchor, galley.size()).expand(4.0);
+    painter.line_segment(
+        [at, egui::pos2(frame.left(), frame.bottom())],
+        Stroke::new(1.0, color),
+    );
+    painter.rect_filled(frame, 0.0, palette.bg.gamma_multiply(0.9));
+    painter.rect_stroke(
+        frame,
+        0.0,
+        Stroke::new(1.0, color),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(anchor, galley, color);
 }
 
 /// 走っているクロールのカード。

@@ -560,6 +560,11 @@ impl App {
         query
     }
 
+    /// 空間で、`index` 番目のページの点を押して選んだのと同じ事をする。
+    pub fn pick_page(&mut self, index: usize) {
+        self.space.picked = self.data.pages.get(index).map(|page| page.key.clone());
+    }
+
     /// 端末の好みが「動きを減らす」かを渡す（外の層が、起きた時に 1 度）。
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced = reduced;
@@ -1503,6 +1508,7 @@ impl App {
                     self.space.yaw, self.space.pitch, self.space.zoom
                 ),
             ),
+            ("picked", self.space.picked.clone().unwrap_or_default()),
             (
                 "validation",
                 match &self.checking {
@@ -1708,7 +1714,13 @@ impl App {
                 }
                 View::Space => {
                     let state = &mut self.space;
-                    views::space::show(ui, self.lang, palette, &self.data, state, motion);
+                    let acts =
+                        views::space::show(ui, self.lang, palette, &self.data, state, motion);
+                    pressed = acts.chosen;
+                    // 「表で開く」: 同じクロールのまま、見せ方を表に替える（上の帯で、表を選んだのと同じ）。
+                    if acts.table {
+                        chosen = View::Table;
+                    }
                 }
             },
             None => {
