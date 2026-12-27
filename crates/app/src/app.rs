@@ -159,6 +159,8 @@ pub struct App {
     path: String,
     /// path から引いた画面。知らない path なら無い。
     screen: Option<Screen>,
+    /// URL の `?…` のうち、画面を移っても残す対（`sample=<数>`。無ければ空）。
+    keep: String,
     view: View,
     /// 見た目を当てた見せ方（替わったら、当て直す）。
     styled: Option<View>,
@@ -202,6 +204,7 @@ impl App {
             lang,
             path: path.to_owned(),
             screen: None,
+            keep: sample_size(search).map_or_else(String::new, |pages| format!("sample={pages}")),
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
             effects: Vec::new(),
@@ -242,23 +245,39 @@ impl App {
         self.show(Screen::parse(path));
     }
 
-    /// 画面を替える（URL は触らない）。クロール 1 つの画面なら、そのクロールを、見るクロールにする。
+    /// 画面を替える（URL は触らない）。URL と、画面の様子を合わせる:
+    /// - クロール 1 つの画面なら、そのクロールを、見るクロールにする。クロールの一覧なら、選びを解く。
+    /// - 表だけが持つ画面なら、見せ方を表にする（そこから別の画面へ移っても、表のまま）。
     fn show(&mut self, screen: Option<Screen>) {
-        if let Some(Screen::Crawl(id)) = &screen {
-            self.data.follow(id.clone());
+        match &screen {
+            Some(Screen::Crawl(id)) => self.data.follow(id.clone()),
+            Some(Screen::Crawls) => self.data.unfollow(),
+            Some(screen) if screen.table_only() => self.view = View::Table,
+            _ => {}
         }
         self.screen = screen;
     }
 
     /// 画面 `screen` へ移る: 画面を替え、ブラウザの URL を進める（履歴を増やす）。
+    ///
+    /// クロールの一覧へ移る時に、人が選んだクロールが在れば、そのクロールの画面へ移る（選んだ物を保ち、URL にも書く）。
     fn go(&mut self, screen: Screen) {
+        let screen = match (screen, self.data.chosen()) {
+            (Screen::Crawls, Some(key)) if is_id(key) => Screen::Crawl(key.to_owned()),
+            (screen, _) => screen,
+        };
+        self.show(Some(screen.clone()));
         self.path = screen.path();
-        self.effects.push(Effect::Visit(format!(
-            "{}{}",
-            self.path,
-            self.view.search()
-        )));
-        self.show(Some(screen));
+        self.effects
+            .push(Effect::Visit(format!("{}{}", self.path, self.query())));
+    }
+
+    /// 今の URL の `?…`（見せ方と、残す対）。
+    fn query(&self) -> String {
+        match self.keep.as_str() {
+            "" => self.view.search(),
+            keep => format!("{}&{keep}", self.view.search()),
+        }
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -468,7 +487,16 @@ impl App {
                 self.say(Tone::Ok, text::start_done(lang, short(&id).as_deref()));
                 self.prompt.line.clear();
                 if let Some(id) = id {
-                    self.data.follow(id);
+                    // 始めたクロールを、見るクロールにする。URL にも書く（id が URL に書ける形の時。履歴は増やさない）。
+                    self.data.follow(id.clone());
+                    if is_id(&id) && matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_)))
+                    {
+                        let screen = Screen::Crawl(id);
+                        self.path = screen.path();
+                        self.effects
+                            .push(Effect::Url(format!("{}{}", self.path, self.query())));
+                        self.screen = Some(screen);
+                    }
                 }
                 // 一覧を、間を待たずに訊き直す。
                 self.crawls_asked = None;
@@ -615,7 +643,7 @@ impl App {
             return;
         }
         self.sent_to_sign_in = true;
-        let here = format!("{}{}", self.path, self.view.search());
+        let here = format!("{}{}", self.path, self.query());
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }
@@ -765,15 +793,15 @@ impl App {
             // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。選んだクロールを、URL にも書く
             // （履歴は増やさない。id が URL に書ける形の時だけ）。
             self.data.choose(index);
-            if let Some(key) = self.data.watched().map(|crawl| crawl.key.clone())
-                && is_id(&key)
-            {
-                let screen = Screen::Crawl(key);
-                self.path = screen.path();
-                self.effects
-                    .push(Effect::Url(format!("{}{}", self.path, self.view.search())));
-                self.screen = Some(screen);
-            }
+            // id が URL に書ける形でない時は、クロールの一覧の URL に戻す（前に選んだクロールの URL を残さない）。
+            let screen = match self.data.watched() {
+                Some(crawl) if is_id(&crawl.key) => Screen::Crawl(crawl.key.clone()),
+                _ => Screen::Crawls,
+            };
+            self.path = screen.path();
+            self.effects
+                .push(Effect::Url(format!("{}{}", self.path, self.query())));
+            self.screen = Some(screen);
             ui.ctx().request_repaint();
         }
         if let Some(screen) = wanted {
@@ -788,7 +816,7 @@ impl App {
                 self.go(Screen::Crawls);
             } else {
                 self.effects
-                    .push(Effect::Url(format!("{}{}", self.path, chosen.search())));
+                    .push(Effect::Url(format!("{}{}", self.path, self.query())));
             }
             // 色の組が替わるので、すぐ描き直す。
             ui.ctx().request_repaint();

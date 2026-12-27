@@ -82,6 +82,11 @@ impl Screen {
                 archive,
                 profile: Profile::Spec,
             }),
+            // 既定の profile を、名で書いた形も受ける（capture-workbench と同じ。[`Screen::path`] は、名を書かない形を返す）。
+            ["check", archive, "spec"] => id(archive).map(|archive| Self::Check {
+                archive,
+                profile: Profile::Spec,
+            }),
             ["check", archive, "browserhive"] => id(archive).map(|archive| Self::Check {
                 archive,
                 profile: Profile::Browserhive,
@@ -269,7 +274,8 @@ mod tests {
             "/archives/",
             "/check",
             "/check/",
-            "/check/a/spec",
+            "/check/a/other",
+            "/check/a/spec/",
             "/check/a/browserhive/",
             long.as_str(),
         ] {
@@ -288,6 +294,14 @@ mod tests {
         for screen in every() {
             assert_eq!(Screen::parse(&screen.path()), Some(screen.clone()));
         }
+        // 既定の profile を、名で書いた path も、同じ画面を開く。
+        assert_eq!(
+            Screen::parse(&format!("/check/{ID}/spec")),
+            Some(Screen::Check {
+                archive: ID.to_owned(),
+                profile: Profile::Spec
+            })
+        );
         // 既定の profile は、path に書かない。
         assert_eq!(
             Screen::Check {

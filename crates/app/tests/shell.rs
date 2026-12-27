@@ -982,6 +982,12 @@ fn コマンドの行で_クロールを始める() {
         serde_json::json!({ "crawlId": STARTED }).to_string(),
     )));
     assert_eq!(app.status()["start"], "idle");
+    // 始めたクロールを、URL にも書く。
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Url(format!("/crawls/{STARTED}?view=deck"))]
+    );
+    assert_eq!(app.status()["screen"], "crawl");
     app.tick(0.1);
     assert!(app.take_effects().contains(&Effect::Ask(Ask::Crawls)));
     // 始めたクロールが一覧に現れたら、それを見る（頭でなくても）。
@@ -1392,4 +1398,95 @@ fn クロール_1_つの_url_を開いて_見せ方を切り替えても_同じ�
             .contains(&Effect::Url(format!("/crawls/{key}?view=table")))
     );
     assert_eq!(harness.state().status()["screen"], "crawl");
+}
+
+#[test]
+fn 表だけの画面を_卓の_url_で開いても_タブで移った先は_表のまま() {
+    // /start?view=deck は、表で開く。そこからクロールのタブで移っても、卓へ飛ばない。
+    let mut harness = opened("/start", "?view=deck");
+    assert_eq!(harness.state().view(), View::Table);
+    harness.get_by_label("クロール").click();
+    harness.run_steps(3);
+    let status = harness.state().status();
+    assert_eq!(
+        (status["screen"].as_str(), status["view"].as_str()),
+        ("crawls", "table")
+    );
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Visit("/crawls?view=table".to_owned())]
+    );
+}
+
+#[test]
+fn タブで移っても_url_と見るクロールは合う() {
+    // クロールを選んで、アーカイブへ移り、クロールへ戻る: 選んだクロールのまま、URL も、そのクロール。
+    let mut harness = opened("/crawls", "?view=table");
+    harness.get_by_label("7c1e09f1").click();
+    harness.run_steps(3);
+    harness.get_by_label("アーカイブ").click();
+    harness.run_steps(3);
+    harness.state_mut().take_effects();
+    harness.get_by_label("クロール").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Visit("/crawls/7c1e09f1?view=table".to_owned())]
+    );
+    assert_eq!(harness.state().status()["screen"], "crawl");
+    harness.get_by_label("DETAIL / 7c1e09f1");
+
+    // クロールの一覧の URL（選んでいない形）を開いたら、選びを解く（いちばん新しいクロールを見る）。
+    harness.state_mut().open("/crawls", "?view=table");
+    harness.run_steps(3);
+    harness.get_by_label("DETAIL / 7c1e0a42");
+    assert_eq!(harness.state().status()["watched"], "7c1e0a42");
+}
+
+#[test]
+fn url_に書けない_id_のクロールを選んだら_一覧の_url_に戻す() {
+    let mut body: serde_json::Value = serde_json::from_str(&crawls_json(3)).unwrap();
+    body["crawls"][2]["crawlId"] = serde_json::json!("x.y/z");
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(body.to_string())));
+    let mut harness = harness(app);
+    harness.get_by_label("00000001").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["screen"], "crawl");
+    harness.state_mut().take_effects();
+    // id が URL に書ける形でないクロール: 見るクロールは替わるが、URL は、前のクロールを指さない。
+    harness.get_by_label("x.y/z").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["watched"], "x.y/z");
+    assert_eq!(harness.state().status()["screen"], "crawls");
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Url("/crawls?view=table".to_owned()))
+    );
+}
+
+#[test]
+fn url_を書き直しても_作り物の数の引数は残す() {
+    let mut harness = opened("/crawls", "?view=table&sample=300");
+    assert_eq!(harness.state().status()["pages"], "300");
+    harness.get_by_label("7c1e09f1").click();
+    harness.run_steps(3);
+    harness.get_by_label("卓").click();
+    harness.run_steps(3);
+    harness.get_by_label("表").click();
+    harness.run_steps(3);
+    harness.get_by_label("アーカイブ").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [
+            Effect::Url("/crawls/7c1e09f1?view=table&sample=300".to_owned()),
+            Effect::Url("/crawls/7c1e09f1?view=deck&sample=300".to_owned()),
+            Effect::Url("/crawls/7c1e09f1?view=table&sample=300".to_owned()),
+            Effect::Visit("/archives?view=table&sample=300".to_owned()),
+        ]
+    );
 }
