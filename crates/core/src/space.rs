@@ -6,21 +6,6 @@ use crate::ring::Spot;
 /// 空間の中の場所（x は右、y は上、z は奥。輪 1 つぶんの幅が 1）。
 pub type Point = [f32; 3];
 
-/// 輪の上の点（`spots`）を、空間に置く。答えは同じ並び。
-///
-/// 輪は床（x と z）に寝かせる。高さ（y）は、番号から決まる散らし（-0.5〜0.5）に、輪の番号を掛けた物: 起点は床の上で、
-/// 外の輪ほど上下に散る。同じ並びには、いつも同じ答えを返す。
-pub fn lift(spots: &[Spot]) -> Vec<Point> {
-    spots
-        .iter()
-        .enumerate()
-        .map(|(index, spot)| {
-            let [x, z] = spot.flat();
-            [x, scatter(index) * f32::from(spot.ring) * 0.6, z]
-        })
-        .collect()
-}
-
 /// 層の間（深さが 1 つ増えるごとに、下がる高さ）。
 pub const TIER_GAP: f32 = 0.8;
 
@@ -109,7 +94,11 @@ impl Camera {
     /// 見下ろす角の限り（ラジアン）。真横より少し下から、ほぼ真上まで。
     pub const PITCH: (f32, f32) = (-0.25, 1.35);
     /// 寄る・引く限り（枠に収まる離れ [`Camera::fitting`] に掛ける数）。
-    pub const ZOOM: (f32, f32) = (0.25, 2.5);
+    ///
+    /// 寄る限りは、目が、点を包む球の外に留まる数にする: 枠に収まる離れは、いちばん小さくても（`margin` が 1 の時）
+    /// 半径の `sqrt(1 + (2 × LENS)²)` ≈ 3.35 倍なので、0.4 を掛けても、半径の 1.34 倍より近づかない。球の内まで
+    /// 寄ると、手前の点が画面の外へ大きく飛び、目の後ろの点と、そこへの線が消えて、絵が崩れる。
+    pub const ZOOM: (f32, f32) = (0.4, 2.5);
 
     /// 原点が中心・半径 `radius` の球が、どの向きから見ても、枠に収まる、いちばん近い離れ。`margin` は、短い辺の
     /// うち、使う割合（1 で、枠いっぱい）。
@@ -160,27 +149,6 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn 起点は床の上で_外の輪ほど散る() {
-        let spots: Vec<_> = (0..40u8)
-            .map(|i| Spot {
-                angle: f32::from(i) * 0.3,
-                ring: i % 4,
-                radius: f32::from(i % 4),
-            })
-            .collect();
-        let points = lift(&spots);
-        for (spot, point) in spots.iter().zip(&points) {
-            let [x, z] = spot.flat();
-            assert_eq!([point[0], point[2]], [x, z]);
-            assert!(point[1].abs() <= 0.3 * f32::from(spot.ring) + 1e-6);
-            if spot.ring == 0 {
-                assert_eq!(point[1], 0.0);
-            }
-        }
-        assert_eq!(lift(&spots), points);
-    }
 
     #[test]
     fn 真ん中の点は_画面の真ん中に写る() {
@@ -352,6 +320,48 @@ mod tests {
         assert_eq!(camera.zoom(0.01, 10.0).distance, 10.0 * Camera::ZOOM.0);
         assert_eq!(camera.zoom(100.0, 10.0).distance, 10.0 * Camera::ZOOM.1);
         assert_eq!(camera.zoom(0.5, 10.0).yaw, 6.0);
+    }
+
+    #[test]
+    fn いちばん寄っても_みなの点が目の前に在る() {
+        // 半径 `radius` の球の上の点を、いろいろな向きに置く（上下の極も）。
+        let on_sphere = |radius: f32| -> Vec<Point> {
+            let mut points = vec![[0.0, radius, 0.0], [0.0, -radius, 0.0]];
+            for ring in 1..6u8 {
+                let tilt = f32::from(ring) / 6.0 * std::f32::consts::PI;
+                for step in 0..12u8 {
+                    let turn = f32::from(step) / 12.0 * std::f32::consts::TAU;
+                    points.push([
+                        radius * tilt.sin() * turn.cos(),
+                        radius * tilt.cos(),
+                        radius * tilt.sin() * turn.sin(),
+                    ]);
+                }
+            }
+            points
+        };
+        for radius in [0.5f32, 3.0, 40.0] {
+            for margin in [0.5f32, 0.82, 1.0] {
+                let home = Camera::fitting(radius, margin);
+                for pitch in [Camera::PITCH.0, 0.42, Camera::PITCH.1] {
+                    for step in 0..8u8 {
+                        let camera = Camera {
+                            yaw: f32::from(step) / 8.0 * std::f32::consts::TAU,
+                            pitch,
+                            distance: home,
+                        }
+                        // 限りまで寄る。
+                        .zoom(0.0, home);
+                        assert!((camera.distance - home * Camera::ZOOM.0).abs() < 1e-4);
+                        for point in on_sphere(radius) {
+                            let (_, depth) = camera.project(point).expect("目の前に在る");
+                            // 目は、球の外（いちばん手前の点でも、半径の 3 割より奥）。
+                            assert!(depth > radius * 0.3, "{radius} {margin} {depth}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

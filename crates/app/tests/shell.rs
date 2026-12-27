@@ -2817,3 +2817,97 @@ fn 日の境と時刻は_渡した端末の暦で() {
     });
     harness(app).get_by_label("12-27 09:13+09:00");
 }
+
+/// [`harness`] の別の名（試験の中で、`harness` という名の変数を持っている時に呼ぶ）。
+fn harness_of(app: App) -> Harness<'static, App> {
+    harness(app)
+}
+
+#[test]
+fn 動きの設定は_url_と端末の好みで決まり_上の帯で切り替える() {
+    // 既定は、動きを出す。上の帯で切ると、URL に書く。
+    let mut harness = opened("/crawls", "?view=space");
+    assert_eq!(harness.state().status()["motion"], "on");
+    harness.get_by_label("動き").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["motion"], "off");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=space&motion=off".to_owned())]
+    );
+    // もう 1 度押すと、端末の好みと同じに戻るので、URL から消える。
+    harness.get_by_label("動き").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["motion"], "on");
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=space".to_owned())]
+    );
+
+    // URL の motion=off で開く。画面を移っても、残す。
+    let mut moving = opened("/crawls", "?view=table&motion=off");
+    assert_eq!(moving.state().status()["motion"], "off");
+    moving.get_by_label("アーカイブ").click();
+    moving.run_steps(3);
+    assert_eq!(
+        moving.state_mut().take_effects(),
+        [Effect::Visit("/archives?view=table&motion=off".to_owned())]
+    );
+
+    // 端末の好みが「動きを減らす」: 初めから切れている。入れると、URL に motion=on と書く。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.set_reduced_motion(true);
+    assert_eq!(app.status()["motion"], "off");
+    let mut reduced = harness_of(app);
+    reduced.get_by_label("動き").click();
+    reduced.run_steps(3);
+    assert_eq!(reduced.state().status()["motion"], "on");
+    assert_eq!(
+        reduced.state_mut().take_effects(),
+        [Effect::Url("/crawls?view=deck&motion=on".to_owned())]
+    );
+    // 端末の好みより、URL が勝つ。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck&motion=on");
+    app.set_reduced_motion(true);
+    assert_eq!(app.status()["motion"], "on");
+}
+
+#[test]
+fn 空間のカメラは_指を置かなくても_キーで動かせ_寄りは限りで止まる() {
+    // 動きを切って開く（自動の回りで、角が替わらないように）。指は、どこにも置いていない。
+    let mut harness = opened("/crawls", "?view=space&motion=off");
+    assert_eq!(harness.state().status()["camera"], "0.60 0.42 1.00");
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.72 0.42 1.00");
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 1.00");
+    // 寄り続けても、点を包む球の外で止まる。引き続けても、限りで止まる。
+    for _ in 0..12 {
+        harness.key_press(egui::Key::Plus);
+        harness.run_steps(2);
+    }
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 0.40");
+    for _ in 0..24 {
+        harness.key_press(egui::Key::Minus);
+        harness.run_steps(2);
+    }
+    assert_eq!(harness.state().status()["camera"], "0.72 0.50 2.50");
+    // 0 で、初めの向きと寄りに戻す。
+    harness.key_press(egui::Key::Num0);
+    harness.run_steps(2);
+    assert_eq!(harness.state().status()["camera"], "0.60 0.42 1.00");
+}
+
+#[test]
+fn 動きを切ると_空間は_描き直しを頼み続けない() {
+    // 切っている時は、描き直しの頼みが収まる。
+    assert!(
+        opened("/crawls", "?view=space&motion=off")
+            .try_run()
+            .is_ok()
+    );
+    // 出している時は、回り続けるので、収まらない。
+    assert!(opened("/crawls", "?view=space").try_run().is_err());
+}

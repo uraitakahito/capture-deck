@@ -451,10 +451,17 @@ mod tests {
         let mut prompt = Prompt::default();
         let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt, true);
         });
         egui::__run_test_ui(|ui| {
-            space::show(ui, Lang::Ja, palette, &data);
+            space::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &mut space::SpaceState::default(),
+                true,
+            );
         });
     }
 
@@ -541,10 +548,17 @@ mod tests {
         let mut prompt = Prompt::default();
         let feed = Feed::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt);
+            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt, true);
         });
         egui::__run_test_ui(|ui| {
-            space::show(ui, Lang::Ja, palette, &data);
+            space::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &mut space::SpaceState::default(),
+                true,
+            );
         });
         egui::__run_test_ui(|ui| {
             table::show(

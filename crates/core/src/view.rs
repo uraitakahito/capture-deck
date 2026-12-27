@@ -48,6 +48,20 @@ impl View {
     }
 }
 
+/// URL の `?…` の `motion=`（動きを出すか。`on` か `off`）。無い・知らない字なら `None`（端末の好みに従う）。
+/// 同じ名が 2 度在れば、初めの物を読む。
+pub fn motion_from_search(search: &str) -> Option<bool> {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("motion="))
+        .and_then(|value| match value {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +103,17 @@ mod tests {
         ] {
             assert_eq!(View::from_search(search), None, "{search}");
         }
+    }
+
+    #[test]
+    fn url_の引数から_動きを出すかを読む() {
+        assert_eq!(motion_from_search("?view=space&motion=off"), Some(false));
+        assert_eq!(motion_from_search("motion=on&view=deck"), Some(true));
+        // 無い・知らない字は、決めない（端末の好みに従う）。
+        for search in ["", "?view=space", "?motion=", "?motion=yes", "?emotion=off"] {
+            assert_eq!(motion_from_search(search), None, "{search}");
+        }
+        // 同じ名が 2 度在れば、初めの物。
+        assert_eq!(motion_from_search("?motion=off&motion=on"), Some(false));
     }
 }
