@@ -14,9 +14,10 @@
 //! - 上流へ運ぶ見出しは、`Idempotency-Key`（`POST /api/crawls` だけ）と `Accept-Language`（`ja`・`en` ちょうどの時だけ）。
 //!   ほかは運ばない（cookie も）。
 //! - 上流の答えから通す見出しは、決まった物だけ（[`PASS_TEXT`]・[`PASS_BYTES`]）。
+//! - 読む道の行き先の形を絞る（[`routes::is_read_target`]。`..` と `%` を持つ行き先を、上流へ送らずに断る。
+//!   capture-workbench も、v0.80.1 から同じ形で断る）。
 //!
-//! 違える所は 2 つ: 読む道の行き先の形を絞る（[`routes::is_read_target`]）事と、答えを、どの道でも byte のまま流す事
-//! （字として読み直さない。見出しの絞りは、道の種類で分ける）。
+//! 違える所は 1 つ: 答えを、どの道でも byte のまま流す事（字として読み直さない。見出しの絞りは、道の種類で分ける）。
 pub mod routes;
 
 use axum::body::{Body, Bytes};

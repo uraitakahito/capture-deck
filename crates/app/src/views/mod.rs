@@ -93,6 +93,8 @@ pub struct Panes<'a> {
     pub archives: ArchivesPane<'a>,
     pub archive: ArchivePane<'a>,
     pub check: CheckPane<'a>,
+    /// その時刻の、端末の暦の UTC からのずれ（分。クロールの一覧の「始めた時刻」に使う）。
+    pub offset: fn(i64) -> i32,
 }
 
 /// 表の「検証」の画面に渡す物。
@@ -583,6 +585,7 @@ mod tests {
                         asking: false,
                         said: None,
                     },
+                    offset: |_| 0,
                 },
             );
         });

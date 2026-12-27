@@ -1617,6 +1617,7 @@ impl App {
                         archives: listing,
                         archive: one,
                         check: validation,
+                        offset: self.calendar.offset,
                     };
                     let acts =
                         views::table::show(ui, self.lang, palette, &self.data, screen, panes);

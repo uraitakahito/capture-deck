@@ -626,6 +626,18 @@ async fn 断る要求は_同じ状態で断り_上流へ送らない() {
         }
     }
 
+    // 読む道の行き先に `..`（符号にした物も）: どちらも、上流へ送らずに、同じ答えで断る（capture-workbench は v0.80.1 から。
+    // その前は、畳んで上流へ送っていた）。
+    let signed_in = With {
+        cookie: true,
+        ..With::default()
+    };
+    for target in ["/api/crawls/../../healthz", "/api/crawls/%2e%2e/healthz"] {
+        let got = same(&sides, Method::GET, target, signed_in).await;
+        assert_eq!(got.status, StatusCode::BAD_REQUEST, "{target}");
+        assert_eq!(got.json()["error"], "bad path", "{target}");
+    }
+
     // よその Host 宛て。
     let with = With {
         cookie: true,
@@ -918,18 +930,7 @@ async fn わざと違える所() {
         StatusCode::FORBIDDEN
     );
 
-    // 3. 読む道の行き先の形: `..` を持つ行き先を、workbench は畳んで上流へ送り、この server は送らずに断る。
-    let before = deck.ledger.asked().len();
-    let escaped = deck.get("/api/crawls/../../healthz").await;
-    assert_eq!(escaped.status, StatusCode::BAD_REQUEST);
-    assert_eq!(deck.ledger.asked().len(), before);
-    workbench.get("/api/crawls/../../healthz").await;
-    assert_eq!(
-        workbench.ledger.asked().last().expect("送った").target,
-        "/healthz"
-    );
-
-    // 4. 検証を頼む POST: workbench は `Origin` を見ず、この server は、自分のページからの物だけを受ける。
+    // 3. 検証を頼む POST: workbench は `Origin` を見ず、この server は、自分のページからの物だけを受ける。
     for side in [workbench, deck] {
         side.ledger.reply(Reply::json(
             StatusCode::OK,
@@ -949,26 +950,26 @@ async fn わざと違える所() {
         StatusCode::FORBIDDEN
     );
 
-    // 5. 断る時の `Allow`: workbench はいつも GET、この server は、その行き先が受ける method。
+    // 4. 断る時の `Allow`: workbench はいつも GET、この server は、その行き先が受ける method。
     let (_, workbench_headers) = workbench.raw(Method::PUT, "/api/crawls", PAGE).await;
     let (_, deck_headers) = deck.raw(Method::PUT, "/api/crawls", PAGE).await;
     assert_eq!(workbench_headers["allow"], "GET");
     assert_eq!(deck_headers["allow"], "GET, POST");
 
-    // 6. 字の答えの `Cache-Control`: workbench は付けず、この server は、いつも `no-store`（権限で閉じた中身を、
+    // 5. 字の答えの `Cache-Control`: workbench は付けず、この server は、いつも `no-store`（権限で閉じた中身を、
     //    ブラウザの cache に残さない）。
     let (_, workbench_headers) = workbench.raw(Method::GET, "/api/crawls", signed_in).await;
     let (_, deck_headers) = deck.raw(Method::GET, "/api/crawls", signed_in).await;
     assert!(workbench_headers.get("cache-control").is_none());
     assert_eq!(deck_headers["cache-control"], "no-store");
 
-    // 7. byte の道（絵）に、決めた形でない query: workbench は字の道として流し（上流の `sandbox` の印が落ちる）、
+    // 6. byte の道（絵）に、決めた形でない query: workbench は字の道として流し（上流の `sandbox` の印が落ちる）、
     //    この server は断る。
     let odd_shot = format!("/api/archives/{ID}/screenshots/after-load?v=1");
     assert_eq!(workbench.get(&odd_shot).await.status, StatusCode::OK);
     assert_eq!(deck.get(&odd_shot).await.status, StatusCode::BAD_REQUEST);
 
-    // 8. WACZ の道の数: workbench は、負の数も 0 も、検証の daemon へ渡す。この server は、署名をもらう前に断る。
+    // 7. WACZ の道の数: workbench は、負の数も 0 も、検証の daemon へ渡す。この server は、署名をもらう前に断る。
     for target in [
         format!("/wacz/{ID}/line?path=a&n=-1"),
         format!("/wacz/{ID}/lines?path=a&from=0&count=0"),
@@ -984,6 +985,22 @@ async fn わざと違える所() {
             "{target}"
         );
     }
+
+    // 8. 画面の path: capture-workbench は、頭の語が画面の物なら、どの path にも画面を返す（画面の中で、読めない id を
+    //    断る）。この server は、画面が読める形の path にだけ返す（id は、英数字と `-`）。
+    let page = With {
+        cookie: true,
+        headers: &NAVIGATE,
+        ..With::default()
+    };
+    assert_eq!(
+        workbench.ask(Method::GET, "/crawls/a.b", page).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        deck.ask(Method::GET, "/crawls/a.b", page).await.status,
+        StatusCode::NOT_FOUND
+    );
 
     // 9. 取り直しで、IdP の側が誤った時（5xx）: workbench はセッションを消す（次も 401）。この server は 502 で答え、
     //    セッションを残す（IdP が戻れば、続けられる）。セッションを壊すので、最後に見る。
