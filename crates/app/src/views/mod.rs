@@ -5,7 +5,7 @@ pub mod table;
 
 use std::collections::VecDeque;
 
-use capture_deck_core::crawl::{Crawl, CrawlState, Page, PageState};
+use capture_deck_core::crawl::{Crawl, CrawlState, Page, PageState, StateKind};
 use capture_deck_core::events::Event;
 use capture_deck_core::ring::{self, Spot};
 use egui::Color32;
@@ -64,8 +64,25 @@ pub struct Prompt {
 pub struct TableActs {
     /// クロールの一覧の行で押して選んだクロールの番号。
     pub chosen: Option<usize>,
-    /// タブで選んだ、移る先の画面。
+    /// タブ・行の link で選んだ、移る先の画面。
     pub go: Option<capture_deck_core::screen::Screen>,
+    /// ページの表の「続きを読む」を押した。
+    pub more: bool,
+}
+
+/// 表のクロールの画面の右の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
+#[derive(Clone, Copy, Default)]
+pub struct CrawlPane<'a> {
+    /// 一覧に無い欄（まだ読めていなければ、無い）。
+    pub detail: Option<&'a capture_deck_core::ledger::Detail>,
+    /// ページの表（読めた分）。
+    pub rows: &'a [capture_deck_core::ledger::Row],
+    /// 続きが在る。
+    pub more: bool,
+    /// 読んでいる途中。
+    pub loading: bool,
+    /// 今の時刻（UNIX のミリ秒。かかった時間の「今まで」に使う）。
+    pub now_ms: Option<i64>,
 }
 
 /// 卓で、人がした事。
@@ -277,16 +294,11 @@ pub fn density(pages: usize) -> f32 {
 
 /// クロールの様子の色。
 pub fn state_color(palette: &Palette, state: CrawlState) -> Color32 {
-    match state {
+    match state.kind() {
         // 緑は、頼んだ物がみな取れた時だけ。打ち切り・リンクなし・取れない物ありは、気を付ける色。
-        CrawlState::Running
-        | CrawlState::CompletedWithFailures
-        | CrawlState::NoLinks
-        | CrawlState::MaxDepth
-        | CrawlState::MaxPages
-        | CrawlState::Stopped => palette.warn,
-        CrawlState::Completed | CrawlState::SinglePage => palette.ok,
-        CrawlState::Failed => palette.bad,
+        StateKind::Run | StateKind::Warn => palette.warn,
+        StateKind::Ok => palette.ok,
+        StateKind::Bad => palette.bad,
     }
 }
 
@@ -438,6 +450,7 @@ mod tests {
                 palette,
                 &data,
                 &capture_deck_core::screen::Screen::Crawls,
+                CrawlPane::default(),
             );
         });
     }

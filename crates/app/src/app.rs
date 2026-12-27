@@ -18,7 +18,7 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
-use crate::views::{self, Data, Feed, Prompt, Tone};
+use crate::views::{self, CrawlPane, Data, Feed, Prompt, Tone};
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -56,6 +56,13 @@ pub enum Ask {
     Links(String),
     /// この人が、クロールを始めてよいか（`GET /api/me`）。
     Me,
+    /// クロール 1 つの、一覧に無い欄（`GET /api/crawls/{id}`）。持つのは、クロールの id の全体。
+    Crawl(String),
+    /// クロール 1 つのページの表（`GET /api/crawls/{id}/pages`）。`after` は、続きの印（無ければ、頭から）。
+    Rows {
+        crawl: String,
+        after: Option<String>,
+    },
 }
 
 /// server の答え。本文は、読んだ字のまま渡す（読むのは画面）。
@@ -72,6 +79,16 @@ pub enum Answer {
     },
     /// [`Ask::Me`] の答え。
     Me(Result<String, Refusal>),
+    /// [`Ask::Crawl`] の答え。`crawl` は、訊いたクロールの id の全体。
+    Crawl {
+        crawl: String,
+        result: Result<String, Refusal>,
+    },
+    /// [`Ask::Rows`] の答え。
+    Rows {
+        crawl: String,
+        result: Result<String, Refusal>,
+    },
     /// [`Effect::Start`] の答え。
     Started(Result<String, Refusal>),
 }
@@ -131,6 +148,32 @@ struct LinksAsked {
 /// 延び、16 倍（80 秒）で止まる（ずっと読めないクロールに、5 秒おきに訊き続けない）。
 const LINKS_BACKOFF_STEPS: u32 = 4;
 
+/// ページの表を、1 度に読む行の数（capture-ledger の既定）。「続きを読む」で、この数ずつ増やす。
+pub const ROWS_PAGE: usize = 100;
+
+/// 表のクロールの画面で開いている、クロール 1 つの詳細とページの表。
+#[derive(Default)]
+struct Opened {
+    /// クロールの id の全体。
+    crawl: String,
+    detail: Option<ledger::Detail>,
+    /// 読めたページの表（頭から）と、続きの印。
+    rows: Vec<ledger::Row>,
+    next: Option<String>,
+    /// 頭から読み直している途中の行（読み終えたら、`rows` と入れ替える。途中で表を空にしない）。
+    filling: Option<Vec<ledger::Row>>,
+    /// 読み直しで、読む行の数（今、出している数。少なくとも [`ROWS_PAGE`]）。
+    want: usize,
+    /// 最後に訊いた時刻と、答えを待っている物。
+    asked_at: f64,
+    waiting_detail: bool,
+    waiting_rows: bool,
+    /// 終わった後の形を、読めたか（終わってから訊いた答えを、詳細もページも読めた）。
+    settled: bool,
+    /// 訊いた時、そのクロールは走っていたか。
+    running: bool,
+}
+
 /// server に訊けなかった訳。訊いた物ごとに持つ（片方が通っても、もう片方の訳を消さない）。
 #[derive(Default)]
 struct Troubles {
@@ -140,6 +183,8 @@ struct Troubles {
     crawls: Option<Trouble>,
     /// 見ているクロールのリンクの構成を訊けなかった。
     links: Option<Trouble>,
+    /// 開いているクロールの詳細・ページの表を訊けなかった。
+    opened: Option<Trouble>,
 }
 
 impl Troubles {
@@ -149,6 +194,7 @@ impl Troubles {
             .as_ref()
             .or(self.crawls.as_ref())
             .or(self.links.as_ref())
+            .or(self.opened.as_ref())
     }
 }
 
@@ -192,6 +238,10 @@ pub struct App {
     /// クロールの一覧の答えを、まだ待っている。
     crawls_waiting: bool,
     links_asked: Option<LinksAsked>,
+    /// 表のクロールの画面で開いている、クロール 1 つの詳細とページの表。
+    opened: Opened,
+    /// 今の時刻（UNIX のミリ秒。外の層が渡す。かかった時間の「今まで」に使う）。
+    wall_ms: Option<i64>,
 }
 
 impl App {
@@ -225,6 +275,8 @@ impl App {
             crawls_asked: None,
             crawls_waiting: false,
             links_asked: None,
+            opened: Opened::default(),
+            wall_ms: None,
         }
         .opened(path)
     }
@@ -397,7 +449,158 @@ impl App {
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
             }
             Answer::Started(result) => self.started(result),
+            Answer::Crawl { crawl, result } => {
+                if self.opened.crawl != crawl || !self.opened.waiting_detail {
+                    return;
+                }
+                self.opened.waiting_detail = false;
+                match result.map(|body| ledger::detail(&body)) {
+                    Ok(Ok(detail)) => {
+                        self.opened.detail = Some(detail);
+                        self.troubles.opened = None;
+                    }
+                    Ok(Err(error)) => {
+                        self.opened.settled = false;
+                        self.troubles.opened = Some(Trouble::Unreadable(error.0));
+                    }
+                    Err(refusal) => {
+                        self.opened.settled = false;
+                        if let Some(trouble) = self.refused(refusal) {
+                            self.troubles.opened = Some(trouble);
+                        }
+                    }
+                }
+            }
+            Answer::Rows { crawl, result } => {
+                if self.opened.crawl != crawl || !self.opened.waiting_rows {
+                    return;
+                }
+                match result.map(|body| ledger::rows(&body)) {
+                    Ok(Ok(page)) => self.take_rows(page),
+                    Ok(Err(error)) => {
+                        self.stop_rows();
+                        self.troubles.opened = Some(Trouble::Unreadable(error.0));
+                    }
+                    Err(refusal) => {
+                        self.stop_rows();
+                        if let Some(trouble) = self.refused(refusal) {
+                            self.troubles.opened = Some(trouble);
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    /// 今の時刻を渡す（外の層が、描く前に）。`unix_ms` は、UNIX のミリ秒。
+    pub fn set_wall(&mut self, unix_ms: i64) {
+        self.wall_ms = Some(unix_ms);
+    }
+
+    /// ページの表の 1 ページぶんを受ける。頭から読み直している途中なら、溜めて、足りなければ続きを訊き、読み終えたら
+    /// 入れ替える。「続きを読む」の答えなら、後ろに足す。
+    fn take_rows(&mut self, page: ledger::Rows) {
+        let opened = &mut self.opened;
+        match opened.filling.take() {
+            Some(mut filling) => {
+                filling.extend(page.rows);
+                match page.next {
+                    Some(after) if filling.len() < opened.want => {
+                        opened.filling = Some(filling);
+                        self.effects.push(Effect::Ask(Ask::Rows {
+                            crawl: opened.crawl.clone(),
+                            after: Some(after),
+                        }));
+                        return;
+                    }
+                    next => {
+                        opened.rows = filling;
+                        opened.next = next;
+                    }
+                }
+            }
+            None => {
+                opened.rows.extend(page.rows);
+                opened.next = page.next;
+            }
+        }
+        opened.waiting_rows = false;
+        self.troubles.opened = None;
+    }
+
+    /// ページの表の読みを、途中でやめる（訊けなかった・読めなかった）。前に読めた行は、残す。
+    fn stop_rows(&mut self) {
+        self.opened.filling = None;
+        self.opened.waiting_rows = false;
+        self.opened.settled = false;
+    }
+
+    /// 開いているクロールのページの表の、続きを読む（「続きを読む」を押した）。
+    fn more_rows(&mut self) {
+        let opened = &mut self.opened;
+        if opened.waiting_rows {
+            return;
+        }
+        if let Some(after) = opened.next.clone() {
+            opened.want = opened.rows.len() + ROWS_PAGE;
+            opened.waiting_rows = true;
+            self.effects.push(Effect::Ask(Ask::Rows {
+                crawl: opened.crawl.clone(),
+                after: Some(after),
+            }));
+        }
+    }
+
+    /// 表のクロールの画面で開くクロール（見ているクロール）。本物のデータで、id が server に訊ける形の時だけ。
+    fn opening(&self) -> Option<&capture_deck_core::crawl::Crawl> {
+        let on_crawls = matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_)));
+        if !on_crawls || self.shown_view() != View::Table || !self.data.live {
+            return None;
+        }
+        self.data.watched().filter(|crawl| is_id(&crawl.key))
+    }
+
+    /// 開いているクロールの詳細とページの表を、次に訊く時刻。訊かない時は、無い。
+    ///
+    /// - 開くクロールが替わった: すぐ（前のクロールの物は捨てる）。
+    /// - 走っている・終わった後の形を、まだ読めていない: 前に訊いてから [`LINKS_PACE`] 秒の後（答えを待つ間は、訊かない）。
+    fn opened_due(&self) -> Option<f64> {
+        let crawl = self.opening()?;
+        if self.opened.crawl != crawl.key {
+            return Some(self.now);
+        }
+        let waiting = self.opened.waiting_detail || self.opened.waiting_rows;
+        let running = crawl.state == CrawlState::Running;
+        (!waiting && (running || !self.opened.settled)).then_some(self.opened.asked_at + LINKS_PACE)
+    }
+
+    /// 開いているクロールの詳細と、ページの表を頭から、訊く。
+    fn ask_opened(&mut self) {
+        let Some(crawl) = self.opening() else {
+            return;
+        };
+        let (key, running) = (crawl.key.clone(), crawl.state == CrawlState::Running);
+        if self.opened.crawl != key {
+            self.opened = Opened {
+                crawl: key.clone(),
+                ..Opened::default()
+            };
+            self.troubles.opened = None;
+        }
+        let opened = &mut self.opened;
+        opened.asked_at = self.now;
+        opened.running = running;
+        // 終わってから訊いた答えを、みな読めたら、終わった後の形が取れた（読めなければ、答えの所で倒す）。
+        opened.settled = !running;
+        opened.waiting_detail = true;
+        opened.waiting_rows = true;
+        opened.want = opened.rows.len().max(ROWS_PAGE);
+        opened.filling = Some(Vec::new());
+        self.effects.push(Effect::Ask(Ask::Crawl(key.clone())));
+        self.effects.push(Effect::Ask(Ask::Rows {
+            crawl: key,
+            after: None,
+        }));
     }
 
     /// 鍵の種を渡す（外の層が、起きた時に 1 度）。推し当てられない字（乱数の UUID など）を渡す。
@@ -562,6 +765,11 @@ impl App {
             Some(_) => self.ask_links(),
             None => {}
         }
+        match self.opened_due() {
+            Some(due) if due > now => wait_until(due),
+            Some(_) => self.ask_opened(),
+            None => {}
+        }
         next
     }
 
@@ -580,6 +788,10 @@ impl App {
     ///   前に訊いてから [`LINKS_PACE`] 秒の後（終わった後に、続けて読めない時は、間を 2 倍ずつ、80 秒まで延ばす）。
     /// - 終わっていて、終わった後の形を読めている: 訊かない。
     fn links_due(&self) -> Option<f64> {
+        // リンクの構成を描くのは、卓と空間だけ（表を見ている間は、訊かない）。
+        if self.shown_view() == View::Table {
+            return None;
+        }
         let crawl = self.data.watched().filter(|_| self.data.live)?;
         if !is_id(&crawl.key) {
             return None;
@@ -688,6 +900,7 @@ impl App {
                     .unwrap_or_default(),
             ),
             ("events", self.feed.len().to_string()),
+            ("rows", self.opened.rows.len().to_string()),
             (
                 "start",
                 if self.prompt.busy { "sending" } else { "idle" }.to_owned(),
@@ -757,12 +970,31 @@ impl App {
         let mut pressed = None;
         let mut entered = false;
         let mut wanted = None;
+        let mut more = false;
         CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
-                    let acts = views::table::show(ui, self.lang, palette, &self.data, screen);
+                    // 開いているクロールが、見ているクロールの時だけ、読めた物を渡す。
+                    let watched = self.data.watched().map(|crawl| crawl.key.as_str());
+                    let opened = &self.opened;
+                    let pane = if watched == Some(opened.crawl.as_str()) {
+                        CrawlPane {
+                            detail: opened.detail.as_ref(),
+                            rows: &opened.rows,
+                            more: opened.next.is_some(),
+                            loading: opened.waiting_rows,
+                            now_ms: self.wall_ms,
+                        }
+                    } else {
+                        CrawlPane {
+                            now_ms: self.wall_ms,
+                            ..CrawlPane::default()
+                        }
+                    };
+                    let acts = views::table::show(ui, self.lang, palette, &self.data, screen, pane);
                     pressed = acts.chosen;
                     wanted = acts.go;
+                    more = acts.more;
                 }
                 View::Deck => {
                     let acts = views::deck::show(
@@ -803,6 +1035,9 @@ impl App {
                 .push(Effect::Url(format!("{}{}", self.path, self.query())));
             self.screen = Some(screen);
             ui.ctx().request_repaint();
+        }
+        if more {
+            self.more_rows();
         }
         if let Some(screen) = wanted {
             self.go(screen);

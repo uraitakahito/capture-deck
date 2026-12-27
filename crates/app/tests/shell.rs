@@ -2,7 +2,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use capture_deck_app::{
-    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang, Refusal, theme,
+    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang, ROWS_PAGE,
+    Refusal, theme,
 };
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
@@ -596,7 +597,8 @@ fn 訊けない形の_id_のクロールは_リンクの構成を訊かない() 
 
 #[test]
 fn 本物のページは_卓と空間に描ける_千を超えても() {
-    for search in ["?view=deck", "?view=space", "?view=table"] {
+    // リンクの構成を描くのは、卓と空間（表は、ページの表を、別に読む）。
+    for search in ["?view=deck", "?view=space"] {
         let mut app = App::new(Lang::Ja, "/crawls", search);
         app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
         app.tell(Answer::Crawls(Ok(crawls_json(3))));
@@ -1489,4 +1491,290 @@ fn url_を書き直しても_作り物の数の引数は残す() {
             Effect::Visit("/archives?view=table&sample=300".to_owned()),
         ]
     );
+}
+
+/// capture-ledger の、クロール 1 つの答え（作り物）。
+fn detail_json(at: usize) -> String {
+    serde_json::json!({
+        "crawlId": crawl_key(at),
+        "seeds": ["https://example.com/"],
+        "error": null,
+        "maxPages": 30,
+        "rules": [{ "follow": "scope:site" }],
+    })
+    .to_string()
+}
+
+/// capture-ledger の、ページの表の答え（作り物）。`from` 以上 `to` 未満の番号の行と、続きの印。
+fn rows_json(from: usize, to: usize, next: Option<&str>) -> String {
+    let pages: Vec<_> = (from..to)
+        .map(|at| {
+            let captured = at % 3 != 2;
+            serde_json::json!({
+                "id": at.to_string(),
+                "url": format!("https://example.com/page-{at}"),
+                "depth": 1,
+                "state": if captured { "captured" } else { "failed" },
+                "reason": if captured { serde_json::Value::Null } else { serde_json::json!("timeout") },
+                "archiveId": if captured {
+                    serde_json::json!(format!("{at:08x}-0a0a-4000-8000-00000000000a"))
+                } else {
+                    serde_json::Value::Null
+                },
+                "capturedAt": if captured { serde_json::json!("2026-12-27T00:13:05.123Z") } else { serde_json::Value::Null },
+                "logCounts": null,
+            })
+        })
+        .collect();
+    serde_json::json!({ "pages": pages, "next": next }).to_string()
+}
+
+/// 表で、本物のクロールの一覧（`count` 件）を見ている画面。積んだ頼みは、取り出してある。
+fn table_live(count: usize) -> App {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(count))));
+    app.take_effects();
+    app
+}
+
+/// 開いているクロールへの頼み（詳細と、ページの表の頭）。
+fn opening(at: usize) -> [Effect; 2] {
+    [
+        Effect::Ask(Ask::Crawl(crawl_key(at))),
+        Effect::Ask(Ask::Rows {
+            crawl: crawl_key(at),
+            after: None,
+        }),
+    ]
+}
+
+fn rows_after(at: usize, after: &str) -> Effect {
+    Effect::Ask(Ask::Rows {
+        crawl: crawl_key(at),
+        after: Some(after.to_owned()),
+    })
+}
+
+#[test]
+fn 表でクロールを開くと_詳細とページの表を読んで出す() {
+    let mut app = table_live(2);
+    // 表では、リンクの構成でなく、開いているクロールの詳細と、ページの表を訊く。
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), opening(0));
+    assert_eq!(app.status()["rows"], "0");
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, ROWS_PAGE, Some("100"))),
+    });
+    assert_eq!(app.status()["rows"], "100");
+    // 今の時刻を渡すと、かかった時間が出る（始めてから 12.3 秒）。
+    app.set_wall(1_798_330_397_423);
+
+    let mut harness = harness(app);
+    harness.get_by_label("ページの数の上限 30");
+    harness.get_by_label("follow: scope:site");
+    harness.get_by_label("https://example.com/page-0");
+    assert_eq!(harness.query_all_by_label("12s").count(), 2);
+    harness.state_mut().take_effects();
+
+    // 続きを読む: 続きの印を付けて訊き、後ろに足す。
+    harness.get_by_label("続きを読む").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state_mut().take_effects(), [rows_after(0, "100")]);
+    harness.state_mut().tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(100, 150, None)),
+    });
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["rows"], "150");
+    // 続きが無ければ、ボタンは出ない。
+    assert!(harness.query_by_label("続きを読む").is_none());
+
+    // 行の link から、そのアーカイブと、検証へ移る。
+    harness
+        .get_all_by_label("検証")
+        .next()
+        .expect("検証の link")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["screen"], "check");
+    assert!(harness.state_mut().take_effects().contains(&Effect::Visit(
+        "/check/00000000-0a0a-4000-8000-00000000000a?view=table".to_owned()
+    )));
+}
+
+#[test]
+fn 走っている間は_開いているクロールを読み直し_出している行の数だけ読む() {
+    let mut app = table_live(1);
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 100, Some("100"))),
+    });
+    // 5 秒たつまでは、訊かない。
+    app.tick(1.0 + LINKS_PACE - 0.1);
+    assert!(!app.take_effects().contains(&opening(0)[0]));
+    // 5 秒たった: 詳細と、ページの表を頭から。
+    app.tick(1.0 + LINKS_PACE);
+    let asked = app.take_effects();
+    assert!(asked.contains(&opening(0)[0]) && asked.contains(&opening(0)[1]));
+    // 答えを待つ間は、重ねて訊かない。読み直している途中も、前の行を出したまま。
+    app.tick(1.0 + LINKS_PACE * 3.0);
+    assert!(!app.take_effects().contains(&opening(0)[0]));
+    assert_eq!(app.status()["rows"], "100");
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    // 頭の 100 行で、出していた数に足りたので、続きは訊かない。
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 100, Some("100"))),
+    });
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["rows"], "100");
+}
+
+#[test]
+fn 終わったクロールは_読めたら読み直さず_読めなければ訊き直す() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.take_effects();
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), opening(0));
+    // ページの表を読めなかった: 訳を出し、5 秒の後に訊き直す。
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Err(Refusal::Status {
+            status: 502,
+            body: "{}".to_owned(),
+        }),
+    });
+    app.tick(1.0 + LINKS_PACE);
+    let asked = app.take_effects();
+    assert!(asked.contains(&opening(0)[0]) && asked.contains(&opening(0)[1]));
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 3, None)),
+    });
+    assert_eq!(app.status()["rows"], "3");
+    // 読めた: もう訊かない。
+    for now in [100.0, 200.0] {
+        app.tick(now);
+        assert!(!app.take_effects().contains(&opening(0)[0]), "{now}");
+    }
+    // サインインが切れた、と server が言えば、サインインへ移る。
+    let mut app = table_live(1);
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Err(signed_out()),
+    });
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Fcrawls%3Fview%3Dtable".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn 開くクロールを替えたら_前の物を捨てて訊き_前の答えは捨てる() {
+    let mut harness = harness({
+        let mut app = table_live(3);
+        app.tick(1.0);
+        app.tell(Answer::Crawl {
+            crawl: crawl_key(0),
+            result: Ok(detail_json(0)),
+        });
+        app.tell(Answer::Rows {
+            crawl: crawl_key(0),
+            result: Ok(rows_json(0, 5, None)),
+        });
+        app.take_effects();
+        app
+    });
+    assert_eq!(harness.state().status()["rows"], "5");
+    harness.get_by_label("00000002").click();
+    harness.run_steps(3);
+    // 前のクロールの行は捨て、選んだクロールを訊く。
+    assert_eq!(harness.state().status()["rows"], "0");
+    let asked = harness.state_mut().take_effects();
+    assert!(asked.contains(&opening(2)[0]) && asked.contains(&opening(2)[1]));
+    // 前のクロールの答えが、後から届いても、捨てる。
+    harness.state_mut().tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 9, None)),
+    });
+    assert_eq!(harness.state().status()["rows"], "0");
+    harness.state_mut().tell(Answer::Rows {
+        crawl: crawl_key(2),
+        result: Ok(rows_json(0, 2, None)),
+    });
+    assert_eq!(harness.state().status()["rows"], "2");
+    // 卓・空間を見ている間は、ページの表を訊かない（リンクの構成を訊く）。
+    let mut app = watching(1);
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), [Effect::Ask(Ask::Links(crawl_key(0)))]);
+}
+
+#[test]
+fn 読み直しで_出している行が多ければ_続きも読んでから入れ替える() {
+    let mut app = table_live(1);
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 100, Some("100"))),
+    });
+    app.tell(Answer::Crawl {
+        crawl: crawl_key(0),
+        result: Ok(detail_json(0)),
+    });
+    // 続きを読んで、150 行を出している。
+    let mut harness = harness(app);
+    harness.get_by_label("続きを読む").click();
+    harness.run_steps(3);
+    harness.state_mut().take_effects();
+    harness.state_mut().tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(100, 150, Some("150"))),
+    });
+    let app = harness.state_mut();
+    assert_eq!(app.status()["rows"], "150");
+    // 読み直し: 頭の 100 行では足りないので、続きも訊く。読み終えるまで、前の 150 行を出したまま。
+    app.tick(100.0);
+    app.take_effects();
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(0, 100, Some("100"))),
+    });
+    assert_eq!(app.take_effects(), [rows_after(0, "100")]);
+    assert_eq!(app.status()["rows"], "150");
+    app.tell(Answer::Rows {
+        crawl: crawl_key(0),
+        result: Ok(rows_json(100, 160, Some("160"))),
+    });
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["rows"], "160");
 }

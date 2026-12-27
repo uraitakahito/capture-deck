@@ -5,14 +5,21 @@
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
-use capture_deck_core::screen::Screen;
+use capture_deck_core::screen::{Profile, Screen};
 
-use super::{Data, TableActs, state_color};
+use super::{CrawlPane, Data, TableActs, page_color, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
 /// 表を描く。`screen` は、今の画面。答えは、人がした事（タブで選んだ画面・行の id を押して選んだクロール）。
-pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, screen: &Screen) -> TableActs {
+pub fn show(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    data: &Data,
+    screen: &Screen,
+    pane: CrawlPane<'_>,
+) -> TableActs {
     let mut acts = TableActs::default();
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
     Panel::top("table-tabs").show(ui, |ui| {
@@ -44,7 +51,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, screen: &Sc
         });
     });
     match screen {
-        Screen::Crawls | Screen::Crawl(_) => acts.chosen = crawls(ui, lang, palette, data),
+        Screen::Crawls | Screen::Crawl(_) => crawls(ui, lang, palette, data, pane, &mut acts),
         Screen::Start | Screen::Archives | Screen::Archive(_) | Screen::Check { .. } => {
             ui.label(RichText::new(text::coming(lang)).color(palette.mute));
         }
@@ -52,55 +59,92 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, screen: &Sc
     acts
 }
 
-/// クロールの画面: 一覧と、選んだクロールの様子。答えは、行の id を押して選んだクロールの番号（押していなければ無い）。
-fn crawls(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) -> Option<usize> {
+/// クロールの画面: 一覧と、選んだクロールの様子。人がした事（行の id を押して選んだクロール・行の link・「続きを読む」）
+/// を、`acts` に書く。
+fn crawls(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    data: &Data,
+    pane: CrawlPane<'_>,
+    acts: &mut TableActs,
+) {
     let selected = data.watched_index();
-    let mut pressed = None;
     Panel::right("table-detail")
-        .default_size(320.0)
+        .default_size(440.0)
         .show(ui, |ui| {
             if let Some(crawl) = data.watched() {
-                detail(ui, lang, palette, data, crawl, data.pages_loaded());
+                detail(ui, lang, palette, data, crawl, pane, acts);
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
     ScrollArea::both().show(ui, |ui| {
         Grid::new("table-crawls")
             .striped(true)
-            .num_columns(6)
+            .num_columns(9)
             .spacing([18.0, 8.0])
             .show(ui, |ui| {
                 for head in [
-                    "ID",
-                    t(lang, "起点", "Origin"),
                     t(lang, "状態", "State"),
+                    "ID",
+                    t(lang, "始めた人", "Started by"),
+                    t(lang, "起点", "Origin"),
                     t(lang, "ページ", "Pages"),
                     t(lang, "リンク", "Links"),
+                    "WACZ",
+                    t(lang, "時間", "Took"),
                     t(lang, "始めた時刻", "Started"),
                 ] {
                     ui.label(RichText::new(head).color(palette.mute).small());
                 }
                 ui.end_row();
                 for (index, crawl) in data.crawls.iter().enumerate() {
-                    if ui
-                        .selectable_label(Some(index) == selected, crawl.id.as_str())
-                        .clicked()
-                    {
-                        pressed = Some(index);
-                    }
-                    ui.label(crawl.origin.as_str());
                     ui.label(
                         RichText::new(text::crawl_state(lang, crawl.state))
                             .color(state_color(palette, crawl.state)),
                     );
+                    if ui
+                        .selectable_label(Some(index) == selected, crawl.id.as_str())
+                        .clicked()
+                    {
+                        acts.chosen = Some(index);
+                    }
+                    ui.label(who_text(crawl));
+                    ui.label(crawl.origin.as_str());
                     ui.label(pages_text(crawl));
-                    ui.label(links_text(crawl));
+                    // リンクの数が、段ごとに足した延べの時は、印を付ける（別の段で同じ URL が出ると、2 度数える）。
+                    let links = crawl.links_text();
+                    if crawl.listing.links_summed {
+                        ui.label(format!("{links} *")).on_hover_text(t(
+                            lang,
+                            "段ごとに足した延べ（同じ URL を、2 度数えている事が在る）",
+                            "Summed per step (the same URL may be counted twice)",
+                        ));
+                    } else {
+                        ui.label(links);
+                    }
+                    ui.label(match crawl.listing.wacz {
+                        0 => "−".to_owned(),
+                        wacz => wacz.to_string(),
+                    });
+                    let took = pane.now_ms.and_then(|now| crawl.took(now));
+                    ui.label(took.unwrap_or_else(|| "−".to_owned()));
                     ui.label(crawl.started.as_str());
                     ui.end_row();
                 }
             });
     });
-    pressed
+}
+
+/// 始めた人の字: 「名 / 組織」。どちらかが無ければ、在る方だけ。両方無ければ `−`。
+fn who_text(crawl: &Crawl) -> String {
+    let listing = &crawl.listing;
+    match (listing.who.is_empty(), listing.org.is_empty()) {
+        (false, false) => format!("{} / {}", listing.who, listing.org),
+        (false, true) => listing.who.clone(),
+        (true, false) => listing.org.clone(),
+        (true, true) => "−".to_owned(),
+    }
 }
 
 /// ページの数の字。走っている間は「済んだ数 / 全部」、終わった物は取れた数。
@@ -111,22 +155,19 @@ fn pages_text(crawl: &Crawl) -> String {
     }
 }
 
-/// リンクの数の字。1 枚も辿らなかった物は「−」。
-fn links_text(crawl: &Crawl) -> String {
-    match crawl.links {
-        0 => "−".to_owned(),
-        links => links.to_string(),
-    }
-}
+/// ページの表の 1 行の高さ（見えている行だけを描くために、決めておく）。
+const ROW_HEIGHT: f32 = 20.0;
 
-/// 選んだクロールの様子。`with_pages` なら、ページの並び（取れなかったページ）も出す。
+/// 選んだクロールの様子。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の
+/// データでは、作り物のページから、取れなかったページを出す。
 fn detail(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     data: &Data,
     crawl: &Crawl,
-    with_pages: bool,
+    pane: CrawlPane<'_>,
+    acts: &mut TableActs,
 ) {
     ui.label(
         RichText::new(format!("DETAIL / {}", crawl.id))
@@ -180,7 +221,11 @@ fn detail(
                 crawl.total()
             )),
     );
-    if !with_pages {
+    if data.live {
+        live_detail(ui, lang, palette, pane, acts);
+        return;
+    }
+    if !data.pages_loaded() {
         return;
     }
     ui.separator();
@@ -194,4 +239,106 @@ fn detail(
             ui.label(RichText::new(label).color(palette.bad));
         }
     }
+}
+
+/// 本物のクロールの、一覧に無い欄と、ページの表。
+fn live_detail(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    pane: CrawlPane<'_>,
+    acts: &mut TableActs,
+) {
+    if let Some(detail) = pane.detail {
+        if let Some(error) = &detail.error {
+            ui.label(RichText::new(error).color(palette.bad));
+        }
+        if let Some(max_pages) = detail.max_pages {
+            ui.label(
+                RichText::new(format!(
+                    "{} {max_pages}",
+                    t(lang, "ページの数の上限", "Page limit")
+                ))
+                .color(palette.mute)
+                .small(),
+            );
+        }
+        if !detail.rules.is_empty() {
+            ui.label(
+                RichText::new(t(lang, "辿る規則", "Rules"))
+                    .color(palette.mute)
+                    .small(),
+            );
+            for (action, pattern) in &detail.rules {
+                ui.label(
+                    RichText::new(format!("{action}: {pattern}"))
+                        .monospace()
+                        .small(),
+                );
+            }
+        }
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t(lang, "ページの表", "Page rows")).color(palette.mute));
+        ui.label(RichText::new(pane.rows.len().to_string()).color(palette.fg));
+        if pane.loading {
+            ui.label(
+                RichText::new(t(lang, "読んでいる…", "Loading…"))
+                    .color(palette.mute)
+                    .small(),
+            );
+        } else if pane.more
+            && ui
+                .small_button(t(lang, "続きを読む", "Load more"))
+                .clicked()
+        {
+            acts.more = true;
+        }
+    });
+    // 見えている行だけを描く（続きを読むと、数百行になる）。
+    ScrollArea::vertical()
+        .id_salt("table-pages")
+        .auto_shrink(false)
+        .show_rows(ui, ROW_HEIGHT, pane.rows.len(), |ui, range| {
+            for row in &pane.rows[range] {
+                ui.horizontal(|ui| {
+                    ui.set_height(ROW_HEIGHT);
+                    let state = match row.state {
+                        PageState::Captured => t(lang, "取れた", "captured"),
+                        PageState::Failed => t(lang, "取れず", "failed"),
+                        PageState::Pending => t(lang, "待ち", "pending"),
+                        PageState::Skipped => t(lang, "取らない", "skipped"),
+                    };
+                    let color = match row.state {
+                        // 待ちの色（枠の線の色）は、字には暗い。
+                        PageState::Pending => palette.mute,
+                        state => page_color(palette, state),
+                    };
+                    ui.label(RichText::new(state).color(color).small());
+                    if let Some(archive) = &row.archive {
+                        let open = RichText::new(t(lang, "開く", "open")).small();
+                        if ui.link(open).clicked() {
+                            acts.go = Some(Screen::Archive(archive.clone()));
+                        }
+                        let check = RichText::new(t(lang, "検証", "check")).small();
+                        if ui.link(check).clicked() {
+                            acts.go = Some(Screen::Check {
+                                archive: archive.clone(),
+                                profile: Profile::Spec,
+                            });
+                        }
+                    }
+                    if let Some(reason) = &row.reason {
+                        ui.label(RichText::new(reason).color(color).small());
+                    }
+                    if row.errors > 0 || row.warnings > 0 {
+                        let counts = format!("error {} · warn {}", row.errors, row.warnings);
+                        ui.label(RichText::new(counts).color(palette.warn).small());
+                    }
+                    ui.add(egui::Label::new(RichText::new(&row.url).small()).truncate())
+                        .on_hover_text(&row.url);
+                });
+            }
+        });
 }

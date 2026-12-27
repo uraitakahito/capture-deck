@@ -8,6 +8,7 @@ mod views;
 mod web;
 
 pub use app::{
-    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Refusal, Trouble,
+    Answer, App, Ask, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, ROWS_PAGE, Refusal,
+    Trouble,
 };
 pub use text::Lang;
