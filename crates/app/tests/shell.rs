@@ -5,6 +5,7 @@ use capture_deck_app::{
     Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Effect, LINKS_PACE, Lang,
     ROWS_PAGE, Refusal, theme,
 };
+use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
@@ -1267,11 +1268,22 @@ fn url_の_path_で_画面を開く_表だけの画面は_表で開く() {
         let status = harness.state().status();
         assert_eq!(status["screen"], screen, "{path}");
         assert_eq!(status["view"], view, "{path}");
-        if screen == "start" {
+        match screen {
             // 新しいクロールは、欄と、始めるボタンを出す。
-            harness.get_by_label("クロールを始める");
-        } else if view == "table" {
-            harness.get_by_label("この画面は、まだ作っている途中");
+            "start" => {
+                harness.get_by_label("クロールを始める");
+            }
+            // アーカイブは、絞りの欄を出す。アーカイブ 1 つは、一覧へ戻る link を出す。
+            "archives" => {
+                harness.get_by_label("絞る");
+            }
+            "archive" => {
+                harness.get_by_label("← アーカイブの一覧へ");
+            }
+            "check" => {
+                harness.get_by_label("この画面は、まだ作っている途中");
+            }
+            _ => {}
         }
         if view == "table" {
             harness.get_by_label("新しいクロール");
@@ -2147,4 +2159,310 @@ fn サインインしていない時は_確かめず_始めずに_訳を出す()
     assert_eq!(app.status()["check"], "none");
     app.press_start();
     assert_eq!(starts(&mut app), []);
+}
+
+/// capture-ledger の、アーカイブの一覧の答え（作り物）。`from` 番から `to` 番の前まで。`next` は、続きの印の id。
+fn archives_json(from: usize, to: usize, next: Option<&str>) -> String {
+    let archives: Vec<_> = (from..to).map(archive_item).collect();
+    let next =
+        next.map(|id| serde_json::json!({ "before": "2026-12-20T01:02:03.456Z", "beforeId": id }));
+    serde_json::json!({ "archives": archives, "next": next }).to_string()
+}
+
+fn archive_key(at: usize) -> String {
+    format!("{at:08x}-7b2f-4000-8000-000000000004")
+}
+
+fn archive_item(at: usize) -> serde_json::Value {
+    serde_json::json!({
+        "id": archive_key(at),
+        "taskId": format!("task-{at}"),
+        "sourceUrl": format!("https://example.com/archived-{at}"),
+        "labels": ["docs"],
+        "waczComplete": if at == 1 { serde_json::Value::Null } else { serde_json::json!(at != 2) },
+        "capturedAt": "2026-12-27T00:13:05.123Z",
+        "objectKey": format!("archives/{at}.wacz"),
+        "screenshot": if at == 0 { serde_json::json!({ "at": "after-load" }) } else { serde_json::Value::Null },
+    })
+}
+
+/// 表の「アーカイブ」を開いた画面（サインインして、始めてよいと分かっている）。
+fn archives_open(search: &str) -> App {
+    let mut app = App::new(Lang::Ja, "/archives", search);
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":true}"#.to_owned()
+    )));
+    app.take_effects();
+    app
+}
+
+/// 積んだ頼みのうち、アーカイブへの頼み（一覧と、1 つ）。
+fn archive_asks(app: &mut App) -> Vec<Effect> {
+    app.take_effects()
+        .into_iter()
+        .filter(|effect| matches!(effect, Effect::Ask(Ask::Archives(_) | Ask::Archive(_))))
+        .collect()
+}
+
+fn asks_archives(target: &str) -> Effect {
+    Effect::Ask(Ask::Archives(target.to_owned()))
+}
+
+#[test]
+fn アーカイブを開くと_一覧を訊いて出し_続きを読める() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    assert_eq!(archive_asks(&mut app), [asks_archives("/api/archives")]);
+    // 答えを待つ間は、もう 1 度訊かない。
+    app.tick(2.0);
+    assert_eq!(archive_asks(&mut app), []);
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 50, Some(&archive_key(49)))),
+    });
+    assert_eq!(app.status()["archives"], "50");
+
+    let mut harness = harness(app);
+    harness.get_by_label("https://example.com/archived-0");
+    // 完全かが分からない行（null）は「−」。不完全とは別。
+    assert_eq!(harness.query_all_by_label("不完全").count(), 1);
+    harness.state_mut().take_effects();
+    // 続きを読む: 続きの印を付けて訊き、後ろに足す（重なった行は、1 つにする）。
+    harness.get_by_label("続きを読む").click();
+    harness.run_steps(3);
+    let more = format!(
+        "/api/archives?before=2026-12-20T01%3A02%3A03.456Z&beforeId={}",
+        archive_key(49)
+    );
+    assert_eq!(archive_asks(harness.state_mut()), [asks_archives(&more)]);
+    harness.state_mut().tell(Answer::Archives {
+        target: more,
+        result: Ok(archives_json(49, 70, None)),
+    });
+    assert_eq!(harness.state().status()["archives"], "70");
+    harness.run_steps(3);
+    // 続きが無くなったら、ボタンを出さない。
+    assert!(harness.query_by_label("続きを読む").is_none());
+
+    // 読み直す: 頭から読み直す（続きで読んだ行は、捨てる）。
+    harness.get_by_label("読み直す").click();
+    harness.run_steps(3);
+    assert_eq!(
+        archive_asks(harness.state_mut()),
+        [asks_archives("/api/archives")]
+    );
+    harness.state_mut().tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 3, None)),
+    });
+    assert_eq!(harness.state().status()["archives"], "3");
+}
+
+#[test]
+fn url_の条件で絞り_capture_ledger_へ_その条件で訊く() {
+    let mut app =
+        archives_open("?view=table&url=example.com&since=2026-12-01&until=2026-12-27&complete=no");
+    app.tick(1.0);
+    // 「まで」は、次の日の 0 時（含まない）。暦を渡さなければ、UTC。
+    let target = "/api/archives?url=example.com&since=2026-12-01T00%3A00%3A00.000Z&until=2026-12-28T00%3A00%3A00.000Z&complete=no";
+    assert_eq!(archive_asks(&mut app), [asks_archives(target)]);
+    app.tell(Answer::Archives {
+        target: target.to_owned(),
+        result: Ok(archives_json(0, 0, None)),
+    });
+    let harness = harness(app);
+    harness.get_by_label("条件に当たるアーカイブは無い");
+    harness.get_by_label("条件を消す");
+}
+
+#[test]
+fn 絞ると_url_を進め_前の行を捨てて訊き直し_前の答えは捨てる() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    app.take_effects();
+    // 答えが届く前に、絞った。
+    app.filter(Conditions {
+        url: "  example.org ".to_owned(),
+        complete: Some(Complete::Yes),
+        ..Conditions::default()
+    });
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Visit(
+            "/archives?view=table&url=example.org&complete=yes".to_owned()
+        )]
+    );
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 5, None)),
+    });
+    assert_eq!(app.status()["archives"], "0");
+    app.tick(2.0);
+    let target = "/api/archives?url=example.org&complete=yes";
+    assert_eq!(archive_asks(&mut app), [asks_archives(target)]);
+    app.tell(Answer::Archives {
+        target: target.to_owned(),
+        result: Ok(archives_json(0, 2, None)),
+    });
+    assert_eq!(app.status()["archives"], "2");
+
+    // 同じ条件でもう 1 度絞っても、URL は進めない（読み直すだけ）。
+    app.filter(Conditions {
+        url: "example.org".to_owned(),
+        complete: Some(Complete::Yes),
+        ..Conditions::default()
+    });
+    assert_eq!(app.take_effects(), []);
+    app.tick(3.0);
+    assert_eq!(archive_asks(&mut app), [asks_archives(target)]);
+
+    // 「戻る」で、条件の無い URL に戻ったら、条件を解いて訊き直す。
+    app.open("/archives", "?view=table");
+    app.tick(4.0);
+    assert_eq!(archive_asks(&mut app), [asks_archives("/api/archives")]);
+}
+
+#[test]
+fn 読めない日の欄では_絞らずに_訳を出す() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    app.take_effects();
+    app.filter(Conditions {
+        since: "2026-02-30".to_owned(),
+        ..Conditions::default()
+    });
+    assert_eq!(app.take_effects(), []);
+    harness(app).get_by_label("日は、YYYY-MM-DD の形で、暦に在る日を書く: 「2026-02-30」");
+}
+
+#[test]
+fn アーカイブの一覧を訊けない時は_訳を出し_前の行を残す() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 4, None)),
+    });
+    let mut harness = harness(app);
+    harness.get_by_label("読み直す").click();
+    harness.run_steps(3);
+    harness.state_mut().tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Err(Refusal::Status {
+            status: 502,
+            body: String::new(),
+        }),
+    });
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["archives"], "4");
+    harness.get_by_label("server が 502 で答えた");
+}
+
+#[test]
+fn アーカイブ_1_つを開くと_訊いて出し_絵と検証へ行ける() {
+    let id = archive_key(0);
+    let mut app = App::new(Lang::Ja, &format!("/archives/{id}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.take_effects();
+    app.tick(1.0);
+    assert_eq!(
+        archive_asks(&mut app),
+        [Effect::Ask(Ask::Archive(id.clone()))]
+    );
+    app.tell(Answer::Archive {
+        id: id.clone(),
+        result: Ok(serde_json::json!({ "archive": archive_item(0) }).to_string()),
+    });
+
+    let mut harness = harness(app);
+    harness.get_by_label("ARCHIVE / 00000000");
+    harness.get_by_label("https://example.com/archived-0");
+    harness.get_by_label("archives/0.wacz");
+    harness.state_mut().take_effects();
+    // 絵は、新しいタブで開く。
+    harness.get_by_label("絵を新しいタブで開く").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Open(format!(
+                "/api/archives/{id}/screenshots/after-load"
+            )))
+    );
+    // 検証の画面へ移る。
+    harness.get_by_label("検証する").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Visit(format!("/check/{id}?view=table")))
+    );
+    assert_eq!(harness.state().status()["screen"], "check");
+}
+
+#[test]
+fn 一覧から開いたアーカイブは_答えの前に_読めている行を出し_一覧へ戻ると条件を保つ() {
+    let mut app = archives_open("?view=table&complete=yes");
+    app.tick(1.0);
+    app.tell(Answer::Archives {
+        target: "/api/archives?complete=yes".to_owned(),
+        result: Ok(archives_json(3, 4, None)),
+    });
+    let mut harness = harness(app);
+    harness.state_mut().take_effects();
+    harness.get_by_label("開く").click();
+    harness.run_steps(3);
+    let id = archive_key(3);
+    let effects = harness.state_mut().take_effects();
+    assert!(effects.contains(&Effect::Visit(format!("/archives/{id}?view=table"))));
+    assert!(effects.contains(&Effect::Ask(Ask::Archive(id.clone()))));
+    // 訊いた答えが届く前に、一覧で読めた行を出す。
+    harness.get_by_label("https://example.com/archived-3");
+    // 一覧へ戻ると、条件の付いた URL へ戻り、頭から読み直す。
+    harness.get_by_label("← アーカイブの一覧へ").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert!(effects.contains(&Effect::Visit(
+        "/archives?view=table&complete=yes".to_owned()
+    )));
+    assert!(effects.contains(&asks_archives("/api/archives?complete=yes")));
+}
+
+#[test]
+fn クロールを始められない人には_絞りと続きを出さない() {
+    let mut app = archives_open("?view=table");
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":false}"#.to_owned()
+    )));
+    app.tick(1.0);
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 50, Some(&archive_key(49)))),
+    });
+    let harness = harness(app);
+    assert!(harness.query_by_label("絞る").is_none());
+    assert!(harness.query_by_label("続きを読む").is_none());
+    harness.get_by_label("読み直す");
+}
+
+#[test]
+fn サインインの戻り先に_絞りの条件を残す() {
+    let mut app = archives_open("?view=table&complete=unknown");
+    app.tick(1.0);
+    app.take_effects();
+    app.tell(Answer::Archives {
+        target: "/api/archives?complete=unknown".to_owned(),
+        result: Err(signed_out()),
+    });
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Farchives%3Fview%3Dtable%26complete%3Dunknown".to_owned()
+        )]
+    );
 }

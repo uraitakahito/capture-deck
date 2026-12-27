@@ -396,6 +396,33 @@ pub fn check_bad(lang: Lang) -> &'static str {
     )
 }
 
+/// アーカイブの画面: サインインしていない（作り物のデータ）。
+pub fn archives_sample(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "アーカイブは、サインインして、capture-ledger から読む（作り物のデータには無い）",
+        "Archives are read from capture-ledger after signing in (the sample data has none)",
+    )
+}
+
+/// アーカイブの絞り: 日の欄を読めない。
+pub fn filter_bad_day(lang: Lang, day: &str) -> String {
+    let day: String = day.chars().take(20).collect();
+    match lang {
+        Lang::Ja => format!("日は、YYYY-MM-DD の形で、暦に在る日を書く: 「{day}」"),
+        Lang::En => format!("Write a real calendar day as YYYY-MM-DD: \"{day}\""),
+    }
+}
+
+/// アーカイブの絞り: URL の字が長すぎる。
+pub fn filter_long_url(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "URL に含む字は、2048 字まで",
+        "The URL filter can be up to 2048 characters",
+    )
+}
+
 /// まだ作っていない画面の知らせ。
 pub fn coming(lang: Lang) -> &'static str {
     t(

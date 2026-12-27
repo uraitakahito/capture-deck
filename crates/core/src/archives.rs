@@ -193,6 +193,12 @@ pub fn utc_midnight(day: &str, after: i64) -> Option<String> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = era * 146_097 + day_of_era - 719_468 + after;
 
+    let (year, month, day) = civil_of(days);
+    Some(format!("{year:04}-{month:02}-{day:02}T00:00:00.000Z"))
+}
+
+/// 1970-01-01 からの日数を、年・月・日にする。
+fn civil_of(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);
@@ -206,8 +212,31 @@ pub fn utc_midnight(day: &str, after: i64) -> Option<String> {
     } else {
         month_index - 9
     };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    Some(format!("{year:04}-{month:02}-{day:02}T00:00:00.000Z"))
+    (year_of_era + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// 時刻（UNIX のミリ秒）を、端末の暦で、一覧に出す形にする（`12-27 09:13+09:00`。UTC なら `12-27 00:13Z`）。
+/// `offset_minutes` は、その時刻の、端末の暦の UTC からのずれ（東が正。分）。
+///
+/// 絞りの日の境が端末の暦なので、表の時刻も、端末の暦で出す（絞った日と、表の日付が揃う）。
+pub fn local_clock(at_ms: i64, offset_minutes: i32) -> String {
+    let minutes = at_ms.div_euclid(60_000) + i64::from(offset_minutes);
+    let (_, month, day) = civil_of(minutes.div_euclid(1440));
+    let of_day = minutes.rem_euclid(1440);
+    let zone = match offset_minutes {
+        0 => "Z".to_owned(),
+        offset => format!(
+            "{}{:02}:{:02}",
+            if offset < 0 { '-' } else { '+' },
+            offset.abs() / 60,
+            offset.abs() % 60
+        ),
+    };
+    format!(
+        "{month:02}-{day:02} {:02}:{:02}{zone}",
+        of_day / 60,
+        of_day % 60
+    )
 }
 
 /// query の対の字を読む（`application/x-www-form-urlencoded`: `+` は空白、`%XX` は byte。UTF-8 でない byte は、
@@ -484,6 +513,19 @@ mod tests {
             );
         }
         assert_eq!(utc_midnight("2026-02-30", 0), None);
+    }
+
+    #[test]
+    fn 時刻を_端末の暦の字にする() {
+        // 2026-12-27T00:13:05.123Z
+        let at = 1_798_330_385_123;
+        assert_eq!(local_clock(at, 0), "12-27 00:13Z");
+        assert_eq!(local_clock(at, 540), "12-27 09:13+09:00");
+        assert_eq!(local_clock(at, -300), "12-26 19:13-05:00");
+        assert_eq!(local_clock(at, 345), "12-27 05:58+05:45");
+        // 年をまたぐ・1970 より前。
+        assert_eq!(local_clock(1_798_761_540_000, 540), "01-01 08:59+09:00");
+        assert_eq!(local_clock(-60_000, 0), "12-31 23:59Z");
     }
 
     fn item(at: usize) -> Value {

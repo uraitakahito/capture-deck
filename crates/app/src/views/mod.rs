@@ -1,4 +1,5 @@
 //! 3 つの見せ方。どれも、同じデータ（[`Data`]）を描く。
+pub mod archives;
 pub mod deck;
 pub mod space;
 pub mod start;
@@ -71,6 +72,51 @@ pub struct TableActs {
     pub more: bool,
     /// 「新しいクロール」の「クロールを始める」を押した。
     pub start: bool,
+    /// アーカイブの一覧で、「絞る」・「条件を消す」・「読み直す」・「続きを読む」を押した。
+    pub filter: bool,
+    pub clear: bool,
+    pub reload: bool,
+    pub more_archives: bool,
+    /// アーカイブ 1 つの画面で、絵を開くボタンを押した（アーカイブの id）。
+    pub shot: Option<String>,
+}
+
+/// 表の画面に渡す物（画面ごとの枠）。
+pub struct Panes<'a> {
+    pub crawl: CrawlPane<'a>,
+    pub start: StartPane<'a>,
+    pub archives: ArchivesPane<'a>,
+    pub archive: ArchivePane<'a>,
+}
+
+/// 表の「アーカイブ」の一覧に渡す物。
+pub struct ArchivesPane<'a> {
+    /// 絞りの欄（画面が、字を書き替える）。
+    pub draft: &'a mut capture_deck_core::archives::Conditions,
+    /// 条件を掛けている。
+    pub filtered: bool,
+    /// 読めた行。
+    pub rows: &'a [capture_deck_core::archives::Archive],
+    /// 続きが在る。
+    pub more: bool,
+    /// 読んでいる途中。
+    pub loading: bool,
+    /// 訳（欄を読めない・訊けなかった）。
+    pub said: Option<&'a str>,
+    /// クロールを始められない人（絞りと続きを使えない）。
+    pub viewer: bool,
+    /// その時刻の、端末の暦の UTC からのずれ（分）。
+    pub offset: fn(i64) -> i32,
+}
+
+/// 表の、アーカイブ 1 つの画面に渡す物。
+#[derive(Clone, Copy)]
+pub struct ArchivePane<'a> {
+    /// 読めた物（まだなら、無い）。
+    pub archive: Option<&'a capture_deck_core::archives::Archive>,
+    pub loading: bool,
+    pub said: Option<&'a str>,
+    pub offset: fn(i64) -> i32,
 }
 
 /// 起点と規則の確かめの様子。
@@ -482,13 +528,31 @@ mod tests {
                 palette,
                 &data,
                 &capture_deck_core::screen::Screen::Crawls,
-                CrawlPane::default(),
-                StartPane {
-                    form: &mut capture_deck_core::command::Form::default(),
-                    check: &Check::None,
-                    busy: false,
-                    allowed: None,
-                    said: None,
+                Panes {
+                    crawl: CrawlPane::default(),
+                    start: StartPane {
+                        form: &mut capture_deck_core::command::Form::default(),
+                        check: &Check::None,
+                        busy: false,
+                        allowed: None,
+                        said: None,
+                    },
+                    archives: ArchivesPane {
+                        draft: &mut capture_deck_core::archives::Conditions::default(),
+                        filtered: false,
+                        rows: &[],
+                        more: false,
+                        loading: false,
+                        said: None,
+                        viewer: false,
+                        offset: |_| 0,
+                    },
+                    archive: ArchivePane {
+                        archive: None,
+                        loading: false,
+                        said: None,
+                        offset: |_| 0,
+                    },
                 },
             );
         });
