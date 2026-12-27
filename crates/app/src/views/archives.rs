@@ -49,20 +49,28 @@ pub fn list(
     } else {
         let draft = pane.draft;
         ui.horizontal(|ui| {
-            ui.label(mute(t(lang, "URL に含む字", "URL contains")));
-            ui.add(TextEdit::singleline(&mut draft.url).desired_width(260.0));
-            ui.label(mute(t(lang, "この日から", "From")));
+            // 欄は、前の字（ラベル）を、自分の名にする（読み上げの道具が、何の欄かを言える）。
+            let label = ui.label(mute(t(lang, "URL に含む字", "URL contains")));
+            ui.add(
+                TextEdit::singleline(&mut draft.url)
+                    .hint_text("example.com/docs")
+                    .desired_width(260.0),
+            )
+            .labelled_by(label.id);
+            let label = ui.label(mute(t(lang, "この日から", "From")));
             ui.add(
                 TextEdit::singleline(&mut draft.since)
                     .hint_text("YYYY-MM-DD")
                     .desired_width(90.0),
-            );
-            ui.label(mute(t(lang, "この日まで", "Until")));
+            )
+            .labelled_by(label.id);
+            let label = ui.label(mute(t(lang, "この日まで", "Until")));
             ui.add(
                 TextEdit::singleline(&mut draft.until)
                     .hint_text("YYYY-MM-DD")
                     .desired_width(90.0),
-            );
+            )
+            .labelled_by(label.id);
         });
         ui.horizontal(|ui| {
             ui.label(mute(t(lang, "WACZ", "WACZ")));
