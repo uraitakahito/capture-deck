@@ -304,6 +304,7 @@ dependencies = [
  "egui_kittest",
  "log",
  "naga",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -312,6 +313,9 @@ dependencies = [
 [[package]]
 name = "capture-deck-core"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "cc"

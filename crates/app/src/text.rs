@@ -1,5 +1,7 @@
-//! 画面の字（日本語と英語）。段 0 は字が少ないので、表に直に持つ。
+//! 画面の字（日本語と英語）。字が少ないので、表に直に持つ。
 use capture_deck_core::view::View;
+
+use crate::app::Trouble;
 
 /// 画面の言語。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +18,14 @@ impl Lang {
             "ja" => Some(Self::Ja),
             "en" => Some(Self::En),
             _ => None,
+        }
+    }
+
+    /// 言語の名（`ja`・`en`）。server への頼みの `Accept-Language` に書く（capture-ledger が、誤りの文をこの言語で返す）。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
         }
     }
 }
@@ -52,6 +62,35 @@ pub fn t(lang: Lang, ja: &'static str, en: &'static str) -> &'static str {
     match lang {
         Lang::Ja => ja,
         Lang::En => en,
+    }
+}
+
+/// 見えているクロールが、capture-ledger の本物である事の知らせ。ページ（リンクの構成）は、まだ読んでいない。
+pub fn live_note(lang: Lang, crawls: usize) -> String {
+    match lang {
+        Lang::Ja => format!("capture-ledger のクロール {crawls} 件（ページは、まだ読んでいない）"),
+        Lang::En => format!("{crawls} crawls from capture-ledger (pages are not loaded yet)"),
+    }
+}
+
+/// サインアウトの link。
+pub fn sign_out(lang: Lang) -> &'static str {
+    t(lang, "サインアウト", "Sign out")
+}
+
+/// server に訊けなかった時の知らせ。
+pub fn trouble(lang: Lang, trouble: &Trouble) -> String {
+    match (lang, trouble) {
+        (Lang::Ja, Trouble::SignedOut) => "サインインが切れた".to_owned(),
+        (Lang::En, Trouble::SignedOut) => "Signed out".to_owned(),
+        (Lang::Ja, Trouble::Status(status)) => format!("server が {status} で答えた"),
+        (Lang::En, Trouble::Status(status)) => format!("The server answered {status}"),
+        (Lang::Ja, Trouble::Unreachable) => "server に届かない".to_owned(),
+        (Lang::En, Trouble::Unreachable) => "Cannot reach the server".to_owned(),
+        (Lang::Ja, Trouble::Unreadable(what)) => format!("server の答えを読めない（{what}）"),
+        (Lang::En, Trouble::Unreadable(what)) => {
+            format!("Cannot read the server's answer ({what})")
+        }
     }
 }
 

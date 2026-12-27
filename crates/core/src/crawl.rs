@@ -1,7 +1,6 @@
 //! クロールと、その中のページの型（画面が描く形）。
 //!
-//! 段 0 では、作り物のデータ（[`crate::sample`]）だけがこの型を作る。capture-ledger の答えから作る道は、
-//! サインインと中継の段の後に足す。
+//! この型を作るのは、作り物のデータ（[`crate::sample`]）と、capture-ledger の答えを読む所（[`crate::ledger`]）。
 
 /// クロールの今の様子。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

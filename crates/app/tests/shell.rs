@@ -1,7 +1,7 @@
 //! 殻（上の帯と、見せ方の切り替え）と、3 つの見せ方の骨を、部品を名で引いて見る。
 #![cfg(not(target_arch = "wasm32"))]
 
-use capture_deck_app::{App, Effect, Lang, theme};
+use capture_deck_app::{Answer, App, Ask, Effect, Lang, Trouble, theme};
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -179,4 +179,143 @@ fn 様子は_画面と見せ方の名を持つ() {
     let status = harness.state().status();
     assert_eq!(status["screen"], "crawls");
     assert_eq!(status["view"], "table");
+}
+
+/// サインインしている人の `/healthz` の答え。
+const SIGNED_IN: &str = r#"{"ok":true,"signIn":"on","signedIn":{"user":"alice","groups":["acme"]},"writeLimit":1048576}"#;
+
+/// capture-ledger のクロールの一覧の答え（作り物。画面が読まない欄も持つ）。
+fn crawls_json(count: usize) -> String {
+    let crawls: Vec<_> = (0..count)
+        .map(|at| {
+            serde_json::json!({
+                "crawlId": format!("{at:08x}-6a1e-4000-8000-000000000003"),
+                "seeds": [format!("https://example.com/site-{at}/")],
+                "state": if at == 0 { "running" } else { "succeeded" },
+                "maxDepth": 2,
+                "pagesCaptured": 10 + at,
+                "pagesFailed": 0,
+                "pagesDiscovered": 40,
+                "startedAt": "2026-12-27T00:13:05.123Z",
+                "requestedByName": "alice",
+            })
+        })
+        .collect();
+    serde_json::json!({ "crawls": crawls }).to_string()
+}
+
+#[test]
+fn サインインの設定が無い_server_では_作り物のデータのまま() {
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    assert_eq!(app.status()["session"], "checking");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["session"], "off");
+    assert_eq!(app.status()["data"], "sample");
+    harness(app).get_by_label(SAMPLE_NOTE);
+}
+
+#[test]
+fn サインインしていれば_名を出し_クロールの一覧を訊いて_本物に替える() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    assert_eq!(app.take_effects(), [Effect::Ask(Ask::Crawls)]);
+    assert_eq!(app.status()["session"], "in");
+    // 一覧が届くまでは、作り物のデータ。
+    assert_eq!(app.status()["data"], "sample");
+
+    app.tell(Answer::Crawls(Ok(crawls_json(3))));
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["data"], "live");
+    assert_eq!(app.status()["crawls"], "3");
+
+    let harness = harness(app);
+    harness.get_by_label("alice");
+    harness.get_by_label("acme");
+    harness.get_by_label("サインアウト");
+    harness.get_by_label("capture-ledger のクロール 3 件（ページは、まだ読んでいない）");
+    harness.get_by_label("DETAIL / 00000000");
+    assert!(harness.query_by_label(SAMPLE_NOTE).is_none());
+}
+
+#[test]
+fn 本物のデータは_どの見せ方でも描ける_クロールが_0_件でも() {
+    for count in [0, 1, 40] {
+        for search in ["?view=table", "?view=deck", "?view=space"] {
+            let mut app = App::new(Lang::Ja, "/crawls", search);
+            app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+            app.tell(Answer::Crawls(Ok(crawls_json(count))));
+            let harness = harness(app);
+            assert_eq!(
+                harness.state().status()["crawls"],
+                count.to_string(),
+                "{search}"
+            );
+            harness.get_by_label(&format!(
+                "capture-ledger のクロール {count} 件（ページは、まだ読んでいない）"
+            ));
+        }
+    }
+}
+
+#[test]
+fn サインアウトを押すと_logout_へ移る頼みを積む() {
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.take_effects();
+    let mut harness = harness(app);
+    harness.get_by_label("サインアウト").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state_mut().take_effects(),
+        [Effect::Go("/logout".to_owned())]
+    );
+}
+
+#[test]
+fn サインインが切れていれば_今の画面を戻り先にして_サインインへ移る() {
+    // 設定は在るのに、誰でもない（セッションが切れた）。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"on","signedIn":null}"#.to_owned(),
+    )));
+    let go = [Effect::Go(
+        "/login?back=%2Fcrawls%3Fview%3Dtable".to_owned(),
+    )];
+    assert_eq!(app.take_effects(), go);
+
+    // 一覧を訊いたら 401。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.take_effects();
+    app.tell(Answer::Crawls(Err(Trouble::SignedOut)));
+    assert_eq!(app.take_effects(), go);
+}
+
+#[test]
+fn server_に訊けない時は_訳を出し_前のデータを残す() {
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Err(Trouble::Unreachable)));
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["session"], "unknown");
+    harness(app).get_by_label("server に届かない");
+
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(2))));
+    app.tell(Answer::Crawls(Err(Trouble::Status(502))));
+    assert_eq!(app.status()["data"], "live");
+    assert_eq!(app.status()["crawls"], "2");
+    harness(app).get_by_label("server が 502 で答えた");
+
+    // 読めない答え（どの欄かを言う）。
+    let mut app = App::new(Lang::Ja, "/crawls", "");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(
+        r#"{"crawls":[{"crawlId":7}]}"#.to_owned()
+    )));
+    assert_eq!(app.status()["data"], "sample");
+    harness(app).get_by_label("server の答えを読めない（crawls[0].crawlId）");
 }

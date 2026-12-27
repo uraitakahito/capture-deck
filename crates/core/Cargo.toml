@@ -9,3 +9,5 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# server の答え（JSON）を、画面の型に読む。
+serde_json = "1"

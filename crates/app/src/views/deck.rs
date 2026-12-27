@@ -51,11 +51,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, command: &m
             );
         });
     });
-    ui.label(
-        RichText::new(text::sample_note(lang))
-            .color(palette.mute)
-            .small(),
-    );
+    ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
     if let Some(crawl) = data.crawls.first() {
         ui.vertical_centered(|ui| {
             ui.heading(
