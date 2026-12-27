@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use capture_deck::auth::Auth;
 use capture_deck::auth::idp::{Idp, PATIENCE};
+use capture_deck::auth::store::Store;
 use capture_deck::config::{self, Settings};
 use capture_deck::outbound::Http;
 use capture_deck::relay::{LEDGER_PATIENCE, Ledger};
@@ -60,7 +61,24 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 sign_in.issuer,
                 sign_in.client_id
             );
-            Some(Arc::new(Auth::new(idp)))
+            match &settings.session_file {
+                Some(file) => {
+                    let store = Store::new(file.clone(), &sign_in.issuer, &sign_in.client_id);
+                    let (auth, restored) = Auth::with_store(idp, store).await;
+                    // 出すのは、場所と数だけ（中身は出さない）。
+                    tracing::info!(
+                        "session: file {} (restored {}, dropped {})",
+                        file.display(),
+                        restored.read,
+                        restored.dropped
+                    );
+                    Some(Arc::new(auth))
+                }
+                None => {
+                    tracing::info!("session: memory only");
+                    Some(Arc::new(Auth::new(idp)))
+                }
+            }
         }
         None => {
             tracing::warn!(

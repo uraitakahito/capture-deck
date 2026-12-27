@@ -10,7 +10,7 @@
 //! | PKCE | verifier は 32 byte の乱数・challenge は S256 | 同じ（[`flow::Pkce`]） |
 //! | 戻り先 | 画面の path だけ。ほかは `/` | 同じ（`capture_deck_core::screen::is_back_path`） |
 //! | セッションの id | 24 byte の乱数 | 同じ |
-//! | セッションの置き場 | メモリと、dev だけ file | メモリだけ（file は持たない） |
+//! | セッションの置き場 | メモリと、dev だけ file | 同じ（[`store`]。file は、設定 `DECK_SESSION_FILE` で場所を渡した時だけ。発行元は、いつも、この機械の中の IdP なので、「dev だけ」の見分けは要らない。相対の path は、黙ってメモリだけにせず、起きる時に断る） |
 //! | セッションの寿命と数 | 期限も上限も無い | サインインから 30 日・[`flow::MAX_SESSIONS`] 個まで（手元の 1 人の道具なので、ブラウザ数個と、サインアウトせずに閉じた分を見込んだ数。超えたら、サインインの古い物から捨てる） |
 //! | サインインの途中の数 | 上限が無い | [`flow::MAX_PENDING`] 個まで（超えたら、古い物から捨てる）。捨てる形でも、よそのページに追い出させないために、下の行で絞る |
 //! | サインインの道を叩ける要求 | GET なら、どれも | ブラウザがページを開く時の要求だけ（[`crate::signin::is_navigation`]）。絵・script・`fetch`・枠の中・先読み・WebSocket の形と、ブラウザの見出し（`Sec-Fetch-Dest`・`Sec-Fetch-Mode`）の無い要求は断り、HEAD も受けない |
@@ -28,10 +28,12 @@
 //!
 //! capture-workbench の `test/auth.test.mjs` を写した。入出力の無い所に当たる物は `flow.rs`・`http.rs` の試験に、
 //! IdP と話す物（code を token に替える・取り直す・discovery・IdP からも出る URL）は `tests/auth.rs` に在る（偽の IdP を
-//! 127.0.0.1 の空いた port に立てて、本物の HTTP で話す）。セッションを file に置く試験は、file を持たないので写さない。
+//! 127.0.0.1 の空いた port に立てて、本物の HTTP で話す）。セッションを file に置く試験は、`store.rs` の試験と、
+//! `tests/auth.rs` の「起こし直しても、サインインが切れない」に在る。
 pub mod flow;
 pub mod http;
 pub mod idp;
 pub mod service;
+pub mod store;
 
-pub use service::{Auth, Renewal, SignInError, SignedIn};
+pub use service::{Auth, Renewal, Restored, SignInError, SignedIn};

@@ -165,7 +165,7 @@ pub(crate) async fn callback(
         Ok(done) => {
             // このブラウザの前のセッションは、もう使わない（置き場に残さない）。
             if let Some(old) = session_of(&headers) {
-                auth.logout(old);
+                auth.logout(old).await;
             }
             redirect(
                 &done.back,
@@ -202,7 +202,7 @@ pub(crate) async fn logout(State(app): State<App>, headers: HeaderMap) -> Respon
         return redirect("/", gone);
     };
     if let Some(session) = session_of(&headers) {
-        auth.logout(session);
+        auth.logout(session).await;
     }
     signed_out(auth, gone).await
 }
