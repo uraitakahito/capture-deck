@@ -415,11 +415,13 @@ pub fn carry_rows(
     )
 }
 
-/// 読んだ行を継ぐ。重なった行（同じ id）は、前の方（`head`）を残す。並びは `head` → `later`。
+/// 読んだ行を継ぐ。`head` と重なった行（同じ id）は、`head` の方を残す。並びは `head` → `later`。
+/// （1 つの答えの中の重なりは、見ない。capture-workbench の `joinRows` と同じ。）
 pub fn join_rows(head: Vec<Archive>, later: Vec<Archive>) -> Vec<Archive> {
+    let count = head.len();
     let mut rows = head;
     for row in later {
-        if !rows.iter().any(|known| known.id == row.id) {
+        if !rows[..count].iter().any(|known| known.id == row.id) {
             rows.push(row);
         }
     }

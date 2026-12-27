@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use capture_deck_core::archives::{Conditions, Next, utc_midnight};
+use capture_deck_core::archives::{self, Archive, Conditions, Next, utc_midnight};
 use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::ledger;
@@ -340,4 +340,70 @@ fn アーカイブの絞りの条件は_capture_workbench_と同じ() {
     }
     // 条件の在る行が在る（比べが、空どうしでない）。
     assert!(workbench.iter().any(|said| said["conds"]["since"] != ""));
+}
+
+#[test]
+fn アーカイブの行の継ぎ方は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    // (前の頭, 新しい頭, 続きで読んだ行) の id。
+    let cases: [[&[u32]; 3]; 6] = [
+        [&[1, 2, 3], &[0, 1, 2], &[4, 5]],
+        [&[1, 2], &[1, 2, 4], &[4, 5]],
+        [&[1, 2, 3], &[1, 2, 3], &[]],
+        [&[], &[7, 8], &[8, 9]],
+        [&[5, 6, 7], &[1, 2, 3], &[8, 9]],
+        [&[3, 4], &[4, 3], &[3, 5, 5]],
+    ];
+    let script = r#"
+        const [file, cases] = process.argv.slice(1);
+        const { joinRows, carryRows } = await import(file);
+        const rows = (ids) => ids.map((id) => ({ id: String(id) }));
+        const ids = (list) => list.map((row) => row.id);
+        const said = JSON.parse(cases).map(([previous, head, later]) => ({
+          carried: ids(carryRows(rows(previous), rows(head), rows(later))),
+          joined: ids(joinRows(rows(head), rows(later))),
+        }));
+        console.log(JSON.stringify(said));
+    "#;
+    let file = format!("file://{}", dir.join("public/archives.js").display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(json!(cases).to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let workbench: Vec<Value> =
+        serde_json::from_slice(&output.stdout).expect("node の答えを読める");
+    assert_eq!(workbench.len(), cases.len());
+    let rows = |ids: &[u32]| -> Vec<Archive> {
+        let items: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": id.to_string(),
+                    "sourceUrl": "https://example.com/",
+                    "capturedAt": "2026-12-27T00:13:05.123Z",
+                })
+            })
+            .collect();
+        archives::list(&json!({ "archives": items }).to_string())
+            .expect("行を読める")
+            .rows
+    };
+    let ids = |rows: Vec<Archive>| -> Value { rows.into_iter().map(|row| row.id).collect() };
+    for ([previous, head, later], said) in cases.iter().zip(&workbench) {
+        let carried = archives::carry_rows(rows(previous), &rows(head), rows(later));
+        assert_eq!(
+            ids(carried),
+            said["carried"],
+            "{previous:?} {head:?} {later:?}"
+        );
+        let joined = archives::join_rows(rows(head), rows(later));
+        assert_eq!(ids(joined), said["joined"], "{head:?} {later:?}");
+    }
 }
