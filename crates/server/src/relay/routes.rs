@@ -2,7 +2,8 @@
 //!
 //! capture-ledger へ渡す要求は、ここで決めた形だけ。**判断は capture-ledger がする** —— ここは、中継する形を絞るだけ
 //! （起点の URL も、権限も、中身も、見ない）。形は、capture-workbench の `src/lib.mjs`（`WRITE_ROUTES`・
-//! `isScreenshotRoute`・`isPackRoute`）と同じ。読む道の path の絞り（[`is_read_target`]）は、ここで足した。
+//! `isScreenshotRoute`・`isPackRoute`・`isReadTarget`）と同じ。読む道の path の絞り（[`is_read_target`]）は、初めは、
+//! ここで足した物で、capture-workbench も、v0.80.1 から同じ形で絞る。
 //!
 //! どの関数も、受けるのは **要求の行き先の字そのまま**（path と、付いていれば `?…`。符号は解かない）。
 
