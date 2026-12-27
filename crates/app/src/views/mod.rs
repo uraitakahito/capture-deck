@@ -422,6 +422,7 @@ mod tests {
     fn broken() -> Vec<Page> {
         let page = |parent, depth, state| Page {
             path: "/".to_owned(),
+            key: "/".to_owned(),
             parent,
             depth,
             state,
@@ -476,6 +477,7 @@ mod tests {
         // 1 度の比べで、取れなかったページは、取れたページより上に出る（比べが作った順のまま）。
         let page = |path: &str, state| Page {
             path: path.to_owned(),
+            key: path.to_owned(),
             parent: None,
             depth: 1,
             state,

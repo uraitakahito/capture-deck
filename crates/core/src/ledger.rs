@@ -578,6 +578,7 @@ fn page(at: usize, item: &Value) -> Result<(String, Option<String>, Page), Unrea
         .map(str::to_owned);
     let page = Page {
         path: without_scheme(url).to_owned(),
+        key: id.clone(),
         parent: None,
         depth,
         state,
@@ -907,8 +908,10 @@ mod tests {
             link("p9", None, 0, "https://example.com/", "captured"),
         ]))
         .unwrap();
-        let page = |path: &str, parent, depth, state, reason: Option<&str>| Page {
+        // 鍵は、ページの id（出す字ではない）。
+        let page = |key: &str, path: &str, parent, depth, state, reason: Option<&str>| Page {
             path: path.to_owned(),
+            key: key.to_owned(),
             parent,
             depth,
             state,
@@ -917,17 +920,32 @@ mod tests {
         assert_eq!(
             read,
             [
-                page("example.com/", None, 0, PageState::Captured, None),
-                page("example.com/a/", Some(0), 1, PageState::Captured, None),
+                page("p9", "example.com/", None, 0, PageState::Captured, None),
                 page(
+                    "p3",
+                    "example.com/a/",
+                    Some(0),
+                    1,
+                    PageState::Captured,
+                    None
+                ),
+                page(
+                    "p4",
                     "example.com/private/",
                     Some(0),
                     1,
                     PageState::Skipped,
                     Some("robots")
                 ),
-                page("example.org/", Some(0), 1, PageState::Failed, None),
-                page("example.com/a/b", Some(1), 2, PageState::Pending, None),
+                page("p5", "example.org/", Some(0), 1, PageState::Failed, None),
+                page(
+                    "p1",
+                    "example.com/a/b",
+                    Some(1),
+                    2,
+                    PageState::Pending,
+                    None
+                ),
             ]
         );
         // 置き方の決まり（親は、自分より前）に合う。
