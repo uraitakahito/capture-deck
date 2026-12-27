@@ -419,6 +419,60 @@ fn ended(max_depth: u8, failed: u32, stop_reason: Option<&str>) -> CrawlState {
     }
 }
 
+/// 起点と規則の確かめの答え（`GET /api/crawl-rules/check`）のうち、画面が出す所。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// このまま始められるか（起点が読めて、辿る規則に当たる）。
+    pub ok: bool,
+    /// 読めない起点（URL の形でない）。
+    pub unreadable: Vec<String>,
+    /// 読めるが、辿る規則に当たらない起点。
+    pub unfollowed: Vec<String>,
+    /// 起点のサイト（読めた起点の。重ねない）。
+    pub sites: Vec<String>,
+}
+
+/// `GET /api/crawl-rules/check` の答え（`{"seeds": [...], "rules": [...], "ok": …}`）を読む。
+pub fn checked(json: &str) -> Result<Checked, Unreadable> {
+    let body: Value = serde_json::from_str(json).map_err(|_| Unreadable("check".to_owned()))?;
+    let ok = body
+        .get("ok")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| Unreadable("check.ok".to_owned()))?;
+    let seeds = body
+        .get("seeds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Unreadable("check.seeds".to_owned()))?;
+    let mut read = Checked {
+        ok,
+        ..Checked::default()
+    };
+    for (at, seed) in seeds.iter().enumerate() {
+        let missing = |name: &str| Unreadable(format!("check.seeds[{at}].{name}"));
+        let url = seed
+            .get("url")
+            .and_then(Value::as_str)
+            .ok_or_else(|| missing("url"))?;
+        let valid = seed
+            .get("valid")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| missing("valid"))?;
+        if !valid {
+            read.unreadable.push(url.to_owned());
+            continue;
+        }
+        if seed.get("followed").and_then(Value::as_bool) == Some(false) {
+            read.unfollowed.push(url.to_owned());
+        }
+        if let Some(site) = seed.get("site").and_then(Value::as_str)
+            && !read.sites.iter().any(|known| known == site)
+        {
+            read.sites.push(site.to_owned());
+        }
+    }
+    Ok(read)
+}
+
 /// `GET /api/me` の答えから、この人がクロールを始めてよいか（`canSubmit`）を読む。
 pub fn can_submit(json: &str) -> Result<bool, Unreadable> {
     serde_json::from_str::<Value>(json)
@@ -1106,5 +1160,50 @@ mod tests {
             ),
             Err(Unreadable("pages.pages[0].state".to_owned()))
         );
+    }
+
+    #[test]
+    fn 起点と規則の確かめの答えを読む() {
+        let answer = serde_json::json!({
+            "ok": false,
+            "seeds": [
+                { "url": "https://example.com/", "valid": true, "site": "example.com", "followed": true },
+                { "url": "https://www.example.com/a", "valid": true, "site": "example.com", "followed": true },
+                { "url": "https://example.org/", "valid": true, "site": "example.org", "followed": false },
+                { "url": "not a url", "valid": false },
+            ],
+            "rules": [{ "rule": 0, "action": "follow", "kind": "scope", "pattern": "same-site" }],
+        });
+        assert_eq!(
+            checked(&answer.to_string()).unwrap(),
+            Checked {
+                ok: false,
+                unreadable: vec!["not a url".to_owned()],
+                unfollowed: vec!["https://example.org/".to_owned()],
+                sites: vec!["example.com".to_owned(), "example.org".to_owned()],
+            }
+        );
+        assert_eq!(
+            checked(r#"{"ok":true,"seeds":[],"rules":[]}"#).unwrap(),
+            Checked {
+                ok: true,
+                ..Checked::default()
+            }
+        );
+        for (json, field) in [
+            ("<html>", "check"),
+            (r#"{"seeds":[]}"#, "check.ok"),
+            (r#"{"ok":true}"#, "check.seeds"),
+            (
+                r#"{"ok":true,"seeds":[{"valid":true}]}"#,
+                "check.seeds[0].url",
+            ),
+            (
+                r#"{"ok":true,"seeds":[{"url":"x"}]}"#,
+                "check.seeds[0].valid",
+            ),
+        ] {
+            assert_eq!(checked(json), Err(Unreadable(field.to_owned())), "{json}");
+        }
     }
 }

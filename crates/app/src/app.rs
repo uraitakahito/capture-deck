@@ -8,7 +8,7 @@
 //! 見ているクロールのリンクの構成は、走っている間だけ 5 秒（終わった後に、もう 1 度だけ訊いて、終わりの形を取る）。
 use std::collections::BTreeMap;
 
-use capture_deck_core::command::{self, Command, Held, Mistake};
+use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mistake, Start};
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
@@ -18,7 +18,7 @@ use egui::{CentralPanel, Panel, RichText, Ui};
 
 use crate::text::{self, Lang};
 use crate::theme;
-use crate::views::{self, CrawlPane, Data, Feed, Prompt, Tone};
+use crate::views::{self, Check, CrawlPane, Data, Feed, Prompt, StartPane, Tone};
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -66,7 +66,12 @@ pub enum Ask {
         after: Option<String>,
         turn: u32,
     },
+    /// 起点と規則の確かめ（`GET /api/crawl-rules/check?…`）。持つのは、行き先（path と `?…`）。
+    Check(String),
 }
+
+/// 「新しいクロール」の欄を打ち終えてから、起点と規則を確かめるまでの間（秒）。打つたびには訊かない。
+pub const CHECK_DELAY: f64 = 0.3;
 
 /// server の答え。本文は、読んだ字のまま渡す（読むのは画面）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +101,11 @@ pub enum Answer {
     },
     /// [`Effect::Start`] の答え。
     Started(Result<String, Refusal>),
+    /// [`Ask::Check`] の答え。`target` は、訊いた行き先。
+    Check {
+        target: String,
+        result: Result<String, Refusal>,
+    },
 }
 
 /// 外の層が、通った答えを受けられなかった形。
@@ -235,6 +245,13 @@ pub struct App {
     feed: Feed,
     /// 卓のコマンドの行。
     prompt: Prompt,
+    /// 表の「新しいクロール」の欄。
+    form: Form,
+    /// 起点と規則の確かめの様子と、それが指す行き先（欄が替わったら、確かめ直す）。
+    check: Check,
+    check_for: Option<String>,
+    /// 確かめを訊く時刻（欄を打ち終えるのを待つ）。訊いたら、無い。
+    check_due: Option<f64>,
     /// この人が、クロールを始めてよいか（まだ訊けていなければ、無い）。
     can_submit: Option<bool>,
     /// クロールを始める要求の控え（届いたか分からない間だけ持つ。同じ本文を送り直す時に、同じ鍵を使う）。
@@ -281,6 +298,10 @@ impl App {
             sent_to_sign_in: false,
             feed: Feed::default(),
             prompt: Prompt::default(),
+            form: Form::default(),
+            check: Check::None,
+            check_for: None,
+            check_due: None,
             can_submit: None,
             held: None,
             key_seed: None,
@@ -464,6 +485,23 @@ impl App {
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
             }
             Answer::Started(result) => self.started(result),
+            Answer::Check { target, result } => {
+                // 欄が替わった後に届いた、前の答えは捨てる。
+                if self.check_for.as_deref() != Some(target.as_str()) || self.check != Check::Asking
+                {
+                    return;
+                }
+                self.check = match result.map(|body| ledger::checked(&body)) {
+                    Ok(Ok(read)) => Check::Read(read),
+                    Ok(Err(error)) => {
+                        Check::Failed(text::trouble(self.lang, &Trouble::Unreadable(error.0)))
+                    }
+                    Err(refusal) => {
+                        let trouble = self.refused(refusal).unwrap_or(Trouble::SignedOut);
+                        Check::Failed(text::trouble(self.lang, &trouble))
+                    }
+                };
+            }
             Answer::Crawl {
                 crawl,
                 turn,
@@ -671,6 +709,17 @@ impl App {
         self.submit();
     }
 
+    /// 「新しいクロール」の欄に `form` を書いたのと同じ事をする（確かめを頼む時も決める）。
+    pub fn fill(&mut self, form: Form) {
+        self.form = form;
+        self.sync_check();
+    }
+
+    /// 「新しいクロール」の「クロールを始める」を押したのと同じ事をする。
+    pub fn press_start(&mut self) {
+        self.submit_form();
+    }
+
     /// コマンドの行を読んで、行う。
     ///
     /// クロールを始める要求は、**答えを待つ間は、送らない**（行も打てない）。鍵は、同じ本文を送り直す時だけ、前の
@@ -687,35 +736,70 @@ impl App {
                 self.prompt.line.clear();
                 self.say(Tone::Plain, text::usage(lang).to_owned());
             }
-            Ok(Command::Crawl(start)) => {
-                if !matches!(self.session, Session::In(_)) {
-                    let sample = self.session == Session::Off;
-                    self.say(Tone::Warn, text::start_signed_out(lang, sample).to_owned());
-                    return;
-                }
-                if self.can_submit == Some(false) {
-                    self.say(Tone::Bad, text::start_not_allowed(lang).to_owned());
-                    return;
-                }
-                let Some(seed) = &self.key_seed else {
-                    self.say(Tone::Bad, text::start_no_key(lang).to_owned());
-                    return;
-                };
-                let body = start.body();
-                let made = &mut self.keys_made;
-                let held = command::key_for(self.held.take(), &body, || {
-                    *made += 1;
-                    format!("{seed}-{made}")
-                });
-                self.effects.push(Effect::Start {
-                    body,
-                    key: held.key.clone(),
-                });
-                self.held = Some(held);
-                self.prompt.busy = true;
-                self.say(Tone::Plain, text::start_sending(lang).to_owned());
-            }
+            Ok(Command::Crawl(start)) => self.send(&start),
         }
+    }
+
+    /// 表の「新しいクロール」の「クロールを始める」を押した: 欄を読んで、要求を送る。
+    fn submit_form(&mut self) {
+        if self.prompt.busy {
+            return;
+        }
+        match self.form.start() {
+            Ok(start) => self.send(&start),
+            Err(mistake) => self.say(Tone::Bad, text::form_mistake(self.lang, &mistake)),
+        }
+    }
+
+    /// クロールを始める要求を送る（コマンドの行と、「新しいクロール」の欄が、同じ道を通る）。
+    ///
+    /// 鍵は、本文が前に送った物（届いたか分からないまま残した控え）と同じなら、同じ鍵を使う（2 本目を始めない）。
+    fn send(&mut self, start: &Start) {
+        let lang = self.lang;
+        if !matches!(self.session, Session::In(_)) {
+            let sample = self.session == Session::Off;
+            self.say(Tone::Warn, text::start_signed_out(lang, sample).to_owned());
+            return;
+        }
+        if self.can_submit == Some(false) {
+            self.say(Tone::Bad, text::start_not_allowed(lang).to_owned());
+            return;
+        }
+        let Some(seed) = &self.key_seed else {
+            self.say(Tone::Bad, text::start_no_key(lang).to_owned());
+            return;
+        };
+        let body = start.body();
+        let made = &mut self.keys_made;
+        let held = command::key_for(self.held.take(), &body, || {
+            *made += 1;
+            format!("{seed}-{made}")
+        });
+        self.effects.push(Effect::Start {
+            body,
+            key: held.key.clone(),
+        });
+        self.held = Some(held);
+        self.prompt.busy = true;
+        self.say(Tone::Plain, text::start_sending(lang).to_owned());
+    }
+
+    /// 「新しいクロール」の欄と、確かめの様子を合わせる（欄が替わったら、少し待ってから確かめ直す）。
+    fn sync_check(&mut self) {
+        // 確かめるのは、サインインしている時だけ（作り物のデータの時は、訊く先が無い）。
+        let target = self
+            .form
+            .check_target()
+            .filter(|_| matches!(self.session, Session::In(_)));
+        if target == self.check_for {
+            return;
+        }
+        (self.check, self.check_due) = match &target {
+            None => (Check::None, None),
+            Some(target) if target.len() > MAX_CHECK_TARGET => (Check::TooLong(target.len()), None),
+            Some(_) => (Check::Asking, Some(self.now + CHECK_DELAY)),
+        };
+        self.check_for = target;
     }
 
     /// クロールを始める要求の答えを受ける。
@@ -749,7 +833,12 @@ impl App {
                 if let Some(id) = id {
                     // 始めたクロールを、見るクロールにする。URL にも書く（id が URL に書ける形の時。履歴は増やさない）。
                     self.data.follow(id.clone());
-                    if is_id(&id) && matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_)))
+                    if is_id(&id) && self.screen == Some(Screen::Start) {
+                        // 「新しいクロール」から始めた: 起点の欄を空にして、始めたクロールの画面へ移る（履歴を増やす）。
+                        self.form.seeds.clear();
+                        self.go(Screen::Crawl(id));
+                    } else if is_id(&id)
+                        && matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_)))
                     {
                         let screen = Screen::Crawl(id);
                         self.path = screen.path();
@@ -825,6 +914,16 @@ impl App {
         match self.opened_due() {
             Some(due) if due > now => wait_until(due),
             Some(_) => self.ask_opened(),
+            None => {}
+        }
+        match self.check_due {
+            Some(due) if due > now => wait_until(due),
+            Some(_) => {
+                self.check_due = None;
+                if let Some(target) = self.check_for.clone() {
+                    self.effects.push(Effect::Ask(Ask::Check(target)));
+                }
+            }
             None => {}
         }
         next
@@ -963,6 +1062,18 @@ impl App {
                 "start",
                 if self.prompt.busy { "sending" } else { "idle" }.to_owned(),
             ),
+            (
+                "check",
+                match &self.check {
+                    Check::None => "none",
+                    Check::Asking => "asking",
+                    Check::TooLong(_) => "too-long",
+                    Check::Failed(_) => "failed",
+                    Check::Read(read) if read.ok => "ok",
+                    Check::Read(_) => "bad",
+                }
+                .to_owned(),
+            ),
         ])
     }
 
@@ -1029,6 +1140,7 @@ impl App {
         let mut entered = false;
         let mut wanted = None;
         let mut more = false;
+        let mut start = false;
         CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
@@ -1049,10 +1161,20 @@ impl App {
                             ..CrawlPane::default()
                         }
                     };
-                    let acts = views::table::show(ui, self.lang, palette, &self.data, screen, pane);
+                    let starting = StartPane {
+                        form: &mut self.form,
+                        check: &self.check,
+                        busy: self.prompt.busy,
+                        allowed: self.can_submit,
+                        said: self.prompt.said.as_ref(),
+                    };
+                    let acts = views::table::show(
+                        ui, self.lang, palette, &self.data, screen, pane, starting,
+                    );
                     pressed = acts.chosen;
                     wanted = acts.go;
                     more = acts.more;
+                    start = acts.start;
                 }
                 View::Deck => {
                     let acts = views::deck::show(
@@ -1096,6 +1218,18 @@ impl App {
         }
         if more {
             self.more_rows();
+        }
+        if start {
+            self.submit_form();
+            ui.ctx().request_repaint();
+        }
+        if self.screen == Some(Screen::Start) {
+            // 欄が替わっていたら、確かめを頼む時を決める（次の回の時計が、その時に訊く）。
+            let before = self.check_due;
+            self.sync_check();
+            if self.check_due != before {
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(screen) = wanted {
             self.go(screen);

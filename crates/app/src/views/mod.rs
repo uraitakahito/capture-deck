@@ -1,6 +1,7 @@
 //! 3 つの見せ方。どれも、同じデータ（[`Data`]）を描く。
 pub mod deck;
 pub mod space;
+pub mod start;
 pub mod table;
 
 use std::collections::VecDeque;
@@ -68,6 +69,37 @@ pub struct TableActs {
     pub go: Option<capture_deck_core::screen::Screen>,
     /// ページの表の「続きを読む」を押した。
     pub more: bool,
+    /// 「新しいクロール」の「クロールを始める」を押した。
+    pub start: bool,
+}
+
+/// 起点と規則の確かめの様子。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Check {
+    /// 確かめる物が無い（辿らない・起点が無い）。
+    #[default]
+    None,
+    /// 訊いている（欄を打ち終えるのを、少し待ってから訊く）。
+    Asking,
+    /// 行き先が長すぎて、訊けない（字の数）。
+    TooLong(usize),
+    /// 訊けなかった（訳）。始めるのは止めない（始める時に、capture-ledger が言う）。
+    Failed(String),
+    /// 読めた答え。
+    Read(capture_deck_core::ledger::Checked),
+}
+
+/// 表の「新しいクロール」の画面に渡す物。
+pub struct StartPane<'a> {
+    /// 欄（画面が、字を書き替える）。
+    pub form: &'a mut capture_deck_core::command::Form,
+    pub check: &'a Check,
+    /// 送って、答えを待っている。
+    pub busy: bool,
+    /// この人が、始めてよいか（まだ訊けていなければ、無い）。
+    pub allowed: Option<bool>,
+    /// 知らせ（読めなかった訳・server の答え）。
+    pub said: Option<&'a (Tone, String)>,
 }
 
 /// 表のクロールの画面の右の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
@@ -451,6 +483,13 @@ mod tests {
                 &data,
                 &capture_deck_core::screen::Screen::Crawls,
                 CrawlPane::default(),
+                StartPane {
+                    form: &mut capture_deck_core::command::Form::default(),
+                    check: &Check::None,
+                    busy: false,
+                    allowed: None,
+                    said: None,
+                },
             );
         });
     }

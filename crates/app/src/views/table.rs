@@ -7,7 +7,7 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
-use super::{CrawlPane, Data, TableActs, page_color, state_color};
+use super::{CrawlPane, Data, StartPane, TableActs, page_color, start, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -19,6 +19,7 @@ pub fn show(
     data: &Data,
     screen: &Screen,
     pane: CrawlPane<'_>,
+    starting: StartPane<'_>,
 ) -> TableActs {
     let mut acts = TableActs::default();
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
@@ -52,7 +53,8 @@ pub fn show(
     });
     match screen {
         Screen::Crawls | Screen::Crawl(_) => crawls(ui, lang, palette, data, pane, &mut acts),
-        Screen::Start | Screen::Archives | Screen::Archive(_) | Screen::Check { .. } => {
+        Screen::Start => start::show(ui, lang, palette, starting, &mut acts),
+        Screen::Archives | Screen::Archive(_) | Screen::Check { .. } => {
             ui.label(RichText::new(text::coming(lang)).color(palette.mute));
         }
     }
