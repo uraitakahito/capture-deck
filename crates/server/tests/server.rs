@@ -17,7 +17,11 @@ async fn send(method: Method, path: &str, headers: &[(&str, &str)]) -> Response<
         request = request.header(*name, *value);
     }
     let request = request.body(Body::empty()).expect("要求を組める");
-    app(&Config { port: PORT })
+    let config = Config {
+        port: PORT,
+        auth: None,
+    };
+    app(&config)
         .oneshot(request)
         .await
         .expect("router は誤りを返さない")
@@ -230,7 +234,8 @@ async fn 知らない_path_は_404() {
         "/static/no.js",
         "/static/../Cargo.toml",
         "/api/crawls",
-        "/login",
+        "/login/",
+        "/callback/x",
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");

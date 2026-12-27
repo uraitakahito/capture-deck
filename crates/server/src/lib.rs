@@ -1,19 +1,30 @@
-//! capture-deck の server。画面を配る。
+//! capture-deck の server。画面を配り、人をサインインさせる。
 //!
-//! 段 0 の骨: 画面（HTML と、それが読む物）と `/healthz` だけを持つ。サインイン・capture-ledger への中継・書く道は、
-//! 次の段で足す。どの道の前にも、守りの層（`guard`）を掛ける。
+//! 持つ道: 画面（HTML と、それが読む物）・`/healthz`・サインインの道（`/login`・`/callback`・`/logout`。[`signin`]）。
+//! capture-ledger への中継と書く道は、まだ無い。どの道の前にも、守りの層（`guard`）を掛ける。
+//!
+//! サインインの設定（[`config`]）が在れば、画面は、サインインした人にだけ配る（していなければ、`/login` へ回す）。
+//! 無ければ、今までどおり誰にでも配る。
 pub mod auth;
 pub mod config;
 mod guard;
 pub mod outbound;
+pub mod signin;
 mod web;
 
+use std::sync::Arc;
+
 use axum::Router;
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use capture_deck_core::screen::Screen;
 use tower_http::compression::CompressionLayer;
+
+use crate::auth::Auth;
+use crate::auth::http::{Who, who_of};
 
 /// この server の版（`Cargo.toml` の workspace の版）。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -30,16 +41,32 @@ pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval';
 style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; \
 base-uri 'none'; form-action 'none'";
 
-/// 守りの層の設定。
-#[derive(Clone, Debug)]
+/// server の設定。
+#[derive(Clone)]
 pub struct Config {
     /// 待ち受けている port。`Host` を、これと照らす。
     pub port: u16,
+    /// サインインのまとめ役。無ければ、サインイン無しで動く。
+    pub auth: Option<Arc<Auth>>,
+}
+
+/// 道が持つ物。
+#[derive(Clone)]
+pub(crate) struct App {
+    pub(crate) auth: Option<Arc<Auth>>,
 }
 
 /// 動かす Router。
 pub fn app(config: &Config) -> Router {
-    let routes = Router::new().route("/healthz", get(healthz)).fallback(page);
+    let routes = Router::new()
+        .route("/healthz", get(healthz))
+        .route("/login", get(signin::login))
+        .route("/callback", get(signin::callback))
+        .route("/logout", get(signin::logout))
+        .fallback(page)
+        .with_state(App {
+            auth: config.auth.clone(),
+        });
     protect(routes, config)
 }
 
@@ -73,19 +100,39 @@ fn json(status: StatusCode, body: &serde_json::Value) -> Response {
         .into_response()
 }
 
-/// `GET /healthz`: この server が生きているかと、埋め込んだ画面の種類。
-async fn healthz() -> Response {
+/// `GET /healthz`: この server が生きているか・埋め込んだ画面の種類・サインインの設定が在るか（`signIn`）・この要求の人
+/// （`signedIn`。サインインしていなければ `null`）。**token は返さない**（返すのは、名と組織だけ）。
+async fn healthz(State(app): State<App>, headers: HeaderMap) -> Response {
+    let who = signed_in(&app, &headers);
     json(
         StatusCode::OK,
         &serde_json::json!({
             "ok": true,
             "version": VERSION,
             "web": web::KIND,
+            "signIn": if app.auth.is_some() { "on" } else { "off" },
+            "signedIn": who.map(|who| serde_json::json!({ "user": who.user, "groups": who.groups })),
         }),
     )
 }
 
+/// この要求の人（サインインしていなければ `None`）。
+fn signed_in(app: &App, headers: &HeaderMap) -> Option<Who> {
+    let tokens = app.auth.as_ref()?.tokens(signin::session_of(headers)?)?;
+    Some(who_of(tokens.access.expose()))
+}
+
 /// ほかの道: 画面と、画面が読む物。どれでもなければ 404。
-async fn page(uri: Uri, headers: HeaderMap) -> Response {
+///
+/// 画面（HTML）は、サインインの設定が在れば、サインインした人にだけ配る。していなければ、今の path を戻り先に付けて
+/// `/login` へ回す。画面が読む物（`/static/…`）は、誰にでも配る（中身は、この repo に在る公開の物だけ）。
+async fn page(State(app): State<App>, uri: Uri, headers: HeaderMap) -> Response {
+    let gated = app.auth.is_some() && Screen::parse(uri.path()).is_some();
+    if gated && signed_in(&app, &headers).is_none() {
+        let href = uri
+            .path_and_query()
+            .map_or(uri.path(), |href| href.as_str());
+        return signin::redirect(&signin::login_href(href), None);
+    }
     web::serve(uri.path(), &headers).unwrap_or_else(|| refusal(StatusCode::NOT_FOUND, "not found"))
 }

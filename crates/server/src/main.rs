@@ -3,8 +3,12 @@
 //! - 記録は stdout だけ（data も file も持たない）。
 //! - 止める合図（SIGTERM・SIGINT）で新しい問い合わせを断り、走っている物を終えてから閉じる。
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use capture_deck::auth::Auth;
+use capture_deck::auth::idp::{Idp, PATIENCE};
 use capture_deck::config::{self, Settings};
+use capture_deck::outbound::Http;
 use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
@@ -39,8 +43,33 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // 待ち受けた所を出す（port を 0 にして空いた port を取らせた時も、取れた port が読める）。
     let listen = listener.local_addr()?;
     tracing::info!("capture-deck {} listen={listen}", capture_deck::VERSION);
+    let auth = match &settings.sign_in {
+        Some(sign_in) => {
+            // IdP に登録した戻り先と、1 字も違わない形にする。
+            let redirect_uri = format!("http://127.0.0.1:{}/callback", listen.port());
+            let idp = Idp::new(
+                &sign_in.issuer,
+                &sign_in.client_id,
+                &redirect_uri,
+                Http::new(PATIENCE),
+            )?;
+            tracing::info!(
+                "sign-in: issuer={} client={} redirect_uri={redirect_uri}",
+                sign_in.issuer,
+                sign_in.client_id
+            );
+            Some(Arc::new(Auth::new(idp)))
+        }
+        None => {
+            tracing::warn!(
+                "sign-in is off: DECK_OIDC_ISSUER and DECK_OIDC_CLIENT_ID are not set; the screen is served to anyone on this machine"
+            );
+            None
+        }
+    };
     let config = capture_deck::Config {
         port: listen.port(),
+        auth,
     };
     axum::serve(listener, capture_deck::app(&config))
         .with_graceful_shutdown(async move {

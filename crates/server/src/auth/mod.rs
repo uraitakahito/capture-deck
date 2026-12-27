@@ -1,7 +1,7 @@
 //! 人の名乗りの芯 —— IdP のサインイン（authorization code と PKCE）の途中と、その token を持つセッション。
 //!
 //! 入出力の無い芯（[`flow`]・[`http`]。時計と乱数は、呼ぶ側が渡す）と、IdP と話す所（[`idp`]）と、その 2 つを束ねる
-//! まとめ役（[`service`]）。道への継ぎは、まだ無い。
+//! まとめ役（[`service`]）。道（`/login`・`/callback`・`/logout`）は [`crate::signin`] に在り、まとめ役を呼ぶだけ。
 //! 手本は capture-workbench の `src/auth.mjs`。同じ決まりを写し、変えた所は下の表のとおり。
 //!
 //! | 決まり | capture-workbench | ここ |
@@ -12,7 +12,9 @@
 //! | セッションの id | 24 byte の乱数 | 同じ |
 //! | セッションの置き場 | メモリと、dev だけ file | メモリだけ（file は持たない） |
 //! | セッションの寿命と数 | 期限も上限も無い | サインインから 30 日・[`flow::MAX_SESSIONS`] 個まで（手元の 1 人の道具なので、ブラウザ数個と、サインアウトせずに閉じた分を見込んだ数。超えたら、サインインの古い物から捨てる） |
-//! | サインインの途中の数 | 上限が無い | [`flow::MAX_PENDING`] 個まで |
+//! | サインインの途中の数 | 上限が無い | [`flow::MAX_PENDING`] 個まで（超えたら、古い物から捨てる）。捨てる形でも、よそのページに追い出させないために、下の行で絞る |
+//! | サインインの道を叩ける要求 | GET なら、どれも | ブラウザがページを開く時の要求だけ（[`crate::signin::is_navigation`]）。絵・script・`fetch`・枠の中・先読み・WebSocket の形と、ブラウザの見出し（`Sec-Fetch-Dest`・`Sec-Fetch-Mode`）の無い要求は断り、HEAD も受けない |
+//! | 新しくサインインした時の、前のセッション | 残る | そのブラウザの前のセッション（cookie の物）を消す |
 //! | cookie の名 | `workbench_session` | [`http::SESSION_COOKIE`]（127.0.0.1 の cookie は port をまたいで届くので、名を分ける） |
 //! | IdP の行き先 | どこでも | この機械の中の http だけ（発行元も、discovery の言う行き先も。host は `127.0.0.1` か `[::1]` の字だけで、`localhost` も受けない。[`crate::outbound`]） |
 //! | IdP の答えに待つ長さと大きさ | 上限が無い | [`idp::PATIENCE`] と 256 KiB |
