@@ -202,7 +202,8 @@ fn crawls_json(count: usize) -> String {
                 "pagesFailed": 0,
                 "pagesDiscovered": 40,
                 "startedAt": "2026-12-27T00:13:05.123Z",
-                "requestedByName": "alice",
+                // 始めた人は、サインインしている人（alice）と、別の名にする（表の一覧にも、名が出る）。
+                "requestedByName": "bob",
             })
         })
         .collect();
@@ -1549,6 +1550,14 @@ fn opening(at: usize) -> [Effect; 2] {
     ]
 }
 
+/// 積んだ頼みのうち、ページの表への頼み（描く間に、時が進んで積まれる、ほかの読み直しは見ない）。
+fn rows_asks(app: &mut App) -> Vec<Effect> {
+    app.take_effects()
+        .into_iter()
+        .filter(|effect| matches!(effect, Effect::Ask(Ask::Rows { .. })))
+        .collect()
+}
+
 fn rows_after(at: usize, after: &str) -> Effect {
     Effect::Ask(Ask::Rows {
         crawl: crawl_key(at),
@@ -1585,7 +1594,7 @@ fn 表でクロールを開くと_詳細とページの表を読んで出す() {
     // 続きを読む: 続きの印を付けて訊き、後ろに足す。
     harness.get_by_label("続きを読む").click();
     harness.run_steps(3);
-    assert_eq!(harness.state_mut().take_effects(), [rows_after(0, "100")]);
+    assert_eq!(rows_asks(harness.state_mut()), [rows_after(0, "100")]);
     harness.state_mut().tell(Answer::Rows {
         crawl: crawl_key(0),
         result: Ok(rows_json(100, 150, None)),
