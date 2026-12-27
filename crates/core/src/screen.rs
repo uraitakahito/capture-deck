@@ -3,30 +3,106 @@
 //! server は、ここに在る path にだけ画面の HTML を返す。画面は、同じ表で開く物を決める。両方が同じ表を読むので、
 //! 片方だけが知っている path は作れない。
 
-/// 画面。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// URL と API に書く id の長さの上限（capture-ledger の id は、36 字の UUID）。
+pub const MAX_ID: usize = 64;
+
+/// URL と API に書いてよい id の形か: 英数字と `-` だけで、1 字以上 [`MAX_ID`] 字まで。
+///
+/// capture-ledger の id（クロール・アーカイブ）は UUID。違う形の字は、画面の path にも、server に訊く行き先にも
+/// 組まない（`.`・`/`・`%` を持つ字で、別の道を指させない）。
+pub fn is_id(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_ID
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// 検証の profile（どの決まりで検証するか）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    /// WACZ と WARC の仕様（既定。path には書かない）。
+    #[default]
+    Spec,
+    /// BrowserHive の決まり。
+    Browserhive,
+}
+
+impl Profile {
+    /// 名（path の終わりと、検証の頼みに書く字）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spec => "spec",
+            Self::Browserhive => "browserhive",
+        }
+    }
+}
+
+/// 画面。URL の形は、capture-workbench の同じ画面と合わせてある（アーカイブ 1 つの画面だけ、こちらで決めた）。
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// クロールの一覧。
+    /// クロールの一覧（`/crawls`。入口 `/` も）。
     Crawls,
+    /// クロール 1 つ（`/crawls/<id>`）。
+    Crawl(String),
+    /// 新しいクロール（`/start`）。
+    Start,
+    /// アーカイブの一覧（`/archives`）。
+    Archives,
+    /// アーカイブ 1 つ（`/archives/<id>`）。
+    Archive(String),
+    /// アーカイブの検証（`/check/<id>`。BrowserHive の決まりでは `/check/<id>/browserhive`）。
+    Check { archive: String, profile: Profile },
 }
 
 impl Screen {
-    /// どの画面も。
-    pub const ALL: [Self; 1] = [Self::Crawls];
+    /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
+    pub const HEADS: [&'static str; 4] = ["crawls", "start", "archives", "check"];
 
-    /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path は `None`。
+    /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
     pub fn parse(path: &str) -> Option<Self> {
-        match path {
-            "/" | "/crawls" => Some(Self::Crawls),
+        if path == "/" {
+            return Some(Self::Crawls);
+        }
+        let parts: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+        let id = |text: &str| is_id(text).then(|| text.to_owned());
+        match parts.as_slice() {
+            ["crawls"] => Some(Self::Crawls),
+            ["crawls", crawl] => id(crawl).map(Self::Crawl),
+            ["start"] => Some(Self::Start),
+            ["archives"] => Some(Self::Archives),
+            ["archives", archive] => id(archive).map(Self::Archive),
+            ["check", archive] => id(archive).map(|archive| Self::Check {
+                archive,
+                profile: Profile::Spec,
+            }),
+            ["check", archive, "browserhive"] => id(archive).map(|archive| Self::Check {
+                archive,
+                profile: Profile::Browserhive,
+            }),
             _ => None,
         }
     }
 
     /// この画面の path。
-    pub fn path(self) -> &'static str {
+    pub fn path(&self) -> String {
         match self {
-            Self::Crawls => "/crawls",
+            Self::Crawls => "/crawls".to_owned(),
+            Self::Crawl(id) => format!("/crawls/{id}"),
+            Self::Start => "/start".to_owned(),
+            Self::Archives => "/archives".to_owned(),
+            Self::Archive(id) => format!("/archives/{id}"),
+            Self::Check {
+                archive,
+                profile: Profile::Spec,
+            } => format!("/check/{archive}"),
+            Self::Check { archive, profile } => format!("/check/{archive}/{}", profile.name()),
         }
+    }
+
+    /// 表だけが持つ画面か（卓と空間は、クロールを見る画面だけを持つ。ほかの画面は、表で開く）。
+    pub fn table_only(&self) -> bool {
+        !matches!(self, Self::Crawls | Self::Crawl(_))
     }
 }
 
@@ -67,12 +143,37 @@ pub fn is_back_path(href: &str) -> bool {
 mod tests {
     use super::*;
 
+    const ID: &str = "5b0c0003-6a1e-4000-8000-000000000003";
+
+    /// どの形の画面も 1 つずつ。
+    fn every() -> Vec<Screen> {
+        vec![
+            Screen::Crawls,
+            Screen::Crawl(ID.to_owned()),
+            Screen::Start,
+            Screen::Archives,
+            Screen::Archive(ID.to_owned()),
+            Screen::Check {
+                archive: ID.to_owned(),
+                profile: Profile::Spec,
+            },
+            Screen::Check {
+                archive: ID.to_owned(),
+                profile: Profile::Browserhive,
+            },
+        ]
+    }
+
     #[test]
     fn 画面の_path_の頭の語は_server_の道の名を取らない() {
-        for screen in Screen::ALL {
-            let head = screen.path().trim_start_matches('/').split('/').next();
-            let head = head.expect("頭の語");
-            assert!(!SERVER_HEADS.contains(&head), "{}", screen.path());
+        for head in Screen::HEADS {
+            assert!(!SERVER_HEADS.contains(&head), "{head}");
+        }
+        // どの画面の path も、頭の語の一覧のどれかで始まる。
+        for screen in every() {
+            let path = screen.path();
+            let head = path.trim_start_matches('/').split('/').next();
+            assert!(Screen::HEADS.contains(&head.expect("頭の語")), "{path}");
         }
     }
 
@@ -84,6 +185,11 @@ mod tests {
             "/crawls?view=table",
             "/crawls?view=deck&q=%E6%97%A5%E6%9C%AC",
             "/?view=space",
+            "/crawls/5b0c0003-6a1e-4000-8000-000000000003?view=deck",
+            "/start",
+            "/archives?url=example.com&complete=yes",
+            "/archives/5b0c0003-6a1e-4000-8000-000000000003",
+            "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -114,6 +220,11 @@ mod tests {
             "/./crawls",
             "/%2e%2e/crawls",
             "/crawls/%2E",
+            "/crawls/a%2Fb",
+            "/archives/..%2f..%2fapi",
+            "/check/../api/crawls",
+            "/check/5b0c0003-6a1e-4000-8000-000000000003/other",
+            "/start/x",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -135,6 +246,7 @@ mod tests {
 
     #[test]
     fn 知らない_path_は_画面にしない() {
+        let long = format!("/crawls/{}", "a".repeat(MAX_ID + 1));
         for path in [
             "",
             "/crawls/",
@@ -142,15 +254,45 @@ mod tests {
             "/api/crawls",
             "/static/boot.js",
             "//crawls",
+            "/crawls/a/b",
+            "/crawls/a.b",
+            "/crawls/a_b",
+            "/crawls/a%20b",
+            "/crawls/日本",
+            "/start/",
+            "/archives/",
+            "/check",
+            "/check/",
+            "/check/a/spec",
+            "/check/a/browserhive/",
+            long.as_str(),
         ] {
             assert_eq!(Screen::parse(path), None, "{path}");
         }
+        // id は、英数字と - だけ。上限の長さまで。
+        let most = "a".repeat(MAX_ID);
+        assert_eq!(
+            Screen::parse(&format!("/crawls/{most}")),
+            Some(Screen::Crawl(most))
+        );
     }
 
     #[test]
     fn どの画面の_path_も_その画面に戻る() {
-        for screen in Screen::ALL {
-            assert_eq!(Screen::parse(screen.path()), Some(screen));
+        for screen in every() {
+            assert_eq!(Screen::parse(&screen.path()), Some(screen.clone()));
         }
+        // 既定の profile は、path に書かない。
+        assert_eq!(
+            Screen::Check {
+                archive: ID.to_owned(),
+                profile: Profile::Spec
+            }
+            .path(),
+            format!("/check/{ID}")
+        );
+        // 表だけが持つ画面。
+        let table_only: Vec<bool> = every().iter().map(Screen::table_only).collect();
+        assert_eq!(table_only, [false, false, true, true, true, true, true]);
     }
 }

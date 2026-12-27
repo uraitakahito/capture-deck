@@ -1,13 +1,59 @@
-//! 表: クロールの一覧を表で、選んだクロールの様子を右の枠で見る。
+//! 表: 上のタブで画面を選び、その下に、その画面を出す。
+//!
+//! - クロール: 一覧を表で、選んだクロールの様子を右の枠で見る。
+//! - 新しいクロール・アーカイブ・検証: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
-use super::{Data, state_color};
+use capture_deck_core::screen::Screen;
+
+use super::{Data, TableActs, state_color};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
-/// 表を描く。答えは、行の id を押して選んだクロールの番号（押していなければ無い）。
-pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) -> Option<usize> {
+/// 表を描く。`screen` は、今の画面。答えは、人がした事（タブで選んだ画面・行の id を押して選んだクロール）。
+pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, screen: &Screen) -> TableActs {
+    let mut acts = TableActs::default();
+    // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
+    Panel::top("table-tabs").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for (name, target, on) in [
+                (
+                    text::tab_crawls(lang),
+                    Screen::Crawls,
+                    matches!(screen, Screen::Crawls | Screen::Crawl(_)),
+                ),
+                (
+                    text::tab_start(lang),
+                    Screen::Start,
+                    matches!(screen, Screen::Start),
+                ),
+                (
+                    text::tab_archives(lang),
+                    Screen::Archives,
+                    matches!(
+                        screen,
+                        Screen::Archives | Screen::Archive(_) | Screen::Check { .. }
+                    ),
+                ),
+            ] {
+                if ui.selectable_label(on, name).clicked() && *screen != target {
+                    acts.go = Some(target);
+                }
+            }
+        });
+    });
+    match screen {
+        Screen::Crawls | Screen::Crawl(_) => acts.chosen = crawls(ui, lang, palette, data),
+        Screen::Start | Screen::Archives | Screen::Archive(_) | Screen::Check { .. } => {
+            ui.label(RichText::new(text::coming(lang)).color(palette.mute));
+        }
+    }
+    acts
+}
+
+/// クロールの画面: 一覧と、選んだクロールの様子。答えは、行の id を押して選んだクロールの番号（押していなければ無い）。
+fn crawls(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data) -> Option<usize> {
     let selected = data.watched_index();
     let mut pressed = None;
     Panel::right("table-detail")

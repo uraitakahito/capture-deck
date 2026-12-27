@@ -180,6 +180,15 @@ async fn サインインしていなければ_画面は_login_へ回し_戻り�
         ("/", "/login?back=%2F"),
         ("/crawls", "/login?back=%2Fcrawls"),
         ("/crawls?view=table", "/login?back=%2Fcrawls%3Fview%3Dtable"),
+        ("/start", "/login?back=%2Fstart"),
+        (
+            "/archives/5b0c0003-6a1e-4000-8000-000000000003",
+            "/login?back=%2Farchives%2F5b0c0003-6a1e-4000-8000-000000000003",
+        ),
+        (
+            "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
+            "/login?back=%2Fcheck%2F5b0c0003-6a1e-4000-8000-000000000003%2Fbrowserhive",
+        ),
     ] {
         let response = open(&deck, path, None).await;
         assert_eq!(response.status(), StatusCode::FOUND, "{path}");

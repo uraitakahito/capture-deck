@@ -289,6 +289,30 @@ pub fn start_refused(lang: Lang, status: u16, said: Option<&str>) -> String {
     }
 }
 
+/// 表のタブ: クロール。
+pub fn tab_crawls(lang: Lang) -> &'static str {
+    t(lang, "クロール", "Crawls")
+}
+
+/// 表のタブ: 新しいクロール。
+pub fn tab_start(lang: Lang) -> &'static str {
+    t(lang, "新しいクロール", "New crawl")
+}
+
+/// 表のタブ: アーカイブ。
+pub fn tab_archives(lang: Lang) -> &'static str {
+    t(lang, "アーカイブ", "Archives")
+}
+
+/// まだ作っていない画面の知らせ。
+pub fn coming(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "この画面は、まだ作っている途中",
+        "This screen is still being built",
+    )
+}
+
 /// サインアウトの link。
 pub fn sign_out(lang: Lang) -> &'static str {
     t(lang, "サインアウト", "Sign out")

@@ -153,7 +153,17 @@ async fn gzip_を受ける_head_も_縮めない長さを返す() {
 
 #[tokio::test]
 async fn 画面の_path_には_html_を_csp_付きで返す() {
-    for path in ["/", "/crawls", "/crawls?view=table"] {
+    for path in [
+        "/",
+        "/crawls",
+        "/crawls?view=table",
+        "/crawls/5b0c0003-6a1e-4000-8000-000000000003",
+        "/start",
+        "/archives?url=example.com&complete=yes",
+        "/archives/5b0c0003-6a1e-4000-8000-000000000003",
+        "/check/5b0c0003-6a1e-4000-8000-000000000003",
+        "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
+    ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         assert_eq!(
@@ -233,6 +243,12 @@ async fn 知らない_path_は_404() {
     for path in [
         "/no/such",
         "/crawls/",
+        "/crawls/a.b",
+        "/crawls/a/b",
+        "/start/x",
+        "/archives/",
+        "/check",
+        "/check/5b0c0003-6a1e-4000-8000-000000000003/other",
         "/static/",
         "/static/no.js",
         "/static/../Cargo.toml",

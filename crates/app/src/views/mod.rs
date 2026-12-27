@@ -59,6 +59,15 @@ pub struct Prompt {
     pub refocus: bool,
 }
 
+/// 表で、人がした事。
+#[derive(Default)]
+pub struct TableActs {
+    /// クロールの一覧の行で押して選んだクロールの番号。
+    pub chosen: Option<usize>,
+    /// タブで選んだ、移る先の画面。
+    pub go: Option<capture_deck_core::screen::Screen>,
+}
+
 /// 卓で、人がした事。
 #[derive(Default)]
 pub struct Acts {
@@ -408,7 +417,13 @@ mod tests {
             space::show(ui, Lang::Ja, palette, &data);
         });
         egui::__run_test_ui(|ui| {
-            table::show(ui, Lang::Ja, palette, &data);
+            table::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &capture_deck_core::screen::Screen::Crawls,
+            );
         });
     }
 }
