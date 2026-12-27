@@ -187,13 +187,22 @@ pub fn mistake(lang: Lang, mistake: &capture_deck_core::command::Mistake) -> Str
     }
 }
 
-/// 始められない: サインインしていない（作り物のデータを見ている）。
-pub fn start_signed_out(lang: Lang) -> &'static str {
-    t(
-        lang,
-        "サインインしていないので、始められない（見えているのは、作り物のデータ）",
-        "Cannot start: not signed in (this is sample data)",
-    )
+/// 始められない: サインインしていない。`sample` は、server にサインインの設定が無い時（作り物のデータを見ている）。
+/// 違えば、誰として見ているかを、まだ確かめている・確かめられなかった。
+pub fn start_signed_out(lang: Lang, sample: bool) -> &'static str {
+    if sample {
+        t(
+            lang,
+            "サインインしていないので、始められない（見えているのは、作り物のデータ）",
+            "Cannot start: not signed in (this is sample data)",
+        )
+    } else {
+        t(
+            lang,
+            "サインインを確かめられていないので、始められない",
+            "Cannot start: the sign-in is not confirmed",
+        )
+    }
 }
 
 /// 始められない: この人には、始める権限が無い。
@@ -233,13 +242,22 @@ pub fn start_done(lang: Lang, id: Option<&str>) -> String {
     }
 }
 
-/// 始めなかった: 走っているクロールが在る。`id` は、そのクロールの短い id。
+/// 始めなかった: ほかのクロールが走っている（capture-ledger は、起点に依らず、1 度に 1 本だけ走らせる）。`id` は、
+/// 走っているクロールの短い id。
 pub fn start_busy(lang: Lang, id: Option<&str>) -> String {
     match (lang, id) {
-        (Lang::Ja, Some(id)) => format!("始めなかった: 同じ起点のクロール {id} が、走っている"),
-        (Lang::Ja, None) => "始めなかった: 同じ起点のクロールが、走っている".to_owned(),
-        (Lang::En, Some(id)) => format!("Not started: crawl {id} of the same seed is running"),
-        (Lang::En, None) => "Not started: a crawl of the same seed is running".to_owned(),
+        (Lang::Ja, Some(id)) => {
+            format!("始めなかった: 別のクロール {id} が走っている（走るのは 1 本ずつ）")
+        }
+        (Lang::Ja, None) => {
+            "始めなかった: 別のクロールが走っている（走るのは 1 本ずつ）".to_owned()
+        }
+        (Lang::En, Some(id)) => {
+            format!("Not started: crawl {id} is running (one crawl runs at a time)")
+        }
+        (Lang::En, None) => {
+            "Not started: another crawl is running (one crawl runs at a time)".to_owned()
+        }
     }
 }
 

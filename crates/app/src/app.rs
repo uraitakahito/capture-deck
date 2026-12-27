@@ -364,7 +364,8 @@ impl App {
             }
             Ok(Command::Crawl(start)) => {
                 if !matches!(self.session, Session::In(_)) {
-                    self.say(Tone::Warn, text::start_signed_out(lang).to_owned());
+                    let sample = self.session == Session::Off;
+                    self.say(Tone::Warn, text::start_signed_out(lang, sample).to_owned());
                     return;
                 }
                 if self.can_submit == Some(false) {
@@ -400,6 +401,8 @@ impl App {
     ///   は、2 本目を始めない）。
     fn started(&mut self, result: Result<String, Refusal>) {
         self.prompt.busy = false;
+        // 行を、また打てるようにする。
+        self.prompt.refocus = true;
         let lang = self.lang;
         let (status, body) = match result {
             Ok(body) => (Some(202), body),
@@ -428,7 +431,11 @@ impl App {
                 let id = ledger::crawl_id(&body);
                 self.say(Tone::Warn, text::start_busy(lang, short(&id).as_deref()));
             }
-            Some(401) if ledger::asks_login(&body) => self.sign_in_again(),
+            Some(401) if ledger::asks_login(&body) => {
+                // サインインへ移る（2 度目からは、移らない）。どちらでも、行の上の「送っている」を、訳に替える。
+                self.say(Tone::Bad, text::trouble(lang, &Trouble::SignedOut));
+                self.sign_in_again();
+            }
             Some(status) if status >= 500 => {
                 self.say(Tone::Bad, text::start_unsure(lang, Some(status)));
             }
@@ -694,6 +701,9 @@ impl App {
         });
         if entered {
             self.submit();
+            // 送らなかった時（読めない命令・使い方）は、続けて打てるように、行へ戻す。送った時は、答えを受けてから戻す
+            // （待つ間に、行が字を受けない）。
+            self.prompt.refocus = !self.prompt.busy;
             ui.ctx().request_repaint();
         }
         if let Some(index) = pressed {

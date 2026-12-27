@@ -55,6 +55,8 @@ pub struct Prompt {
     pub said: Option<(Tone, String)>,
     /// 送って、答えを待っている（その間は、行を打てない。二重に送らない）。
     pub busy: bool,
+    /// 次に、打てる形で行を描く時に、行へ戻す（focus を当てる）。
+    pub refocus: bool,
 }
 
 /// 卓で、人がした事。

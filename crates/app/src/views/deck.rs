@@ -84,10 +84,14 @@ pub fn show(
                     .hint_text(hint)
                     .desired_width(f32::INFINITY),
             );
+            // 行へ戻すのは、打てる形の時だけ（待つ間は、focus を持たせない: 使えない形でも、focus の在る行は、
+            // 1 回ぶんだけ字を受けてしまう）。
+            if prompt.refocus && !prompt.busy {
+                line.request_focus();
+                prompt.refocus = false;
+            }
             if line.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                 acts.entered = true;
-                // 続けて打てるように、行に戻す。
-                line.request_focus();
             }
         });
     });

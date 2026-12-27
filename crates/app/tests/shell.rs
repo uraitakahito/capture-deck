@@ -1070,7 +1070,7 @@ fn 始める要求の答えを_知らせに出す() {
         409,
         r#"{"error":"a crawl is running","crawlId":"dddddddd-6a1e-4000-8000-000000000003"}"#,
     )))
-    .get_by_label("始めなかった: 同じ起点のクロール dddddddd が、走っている");
+    .get_by_label("始めなかった: 別のクロール dddddddd が走っている（走るのは 1 本ずつ）");
     harness(said(refused(400, r#"{"error":"seed is not allowed"}"#)))
         .get_by_label("始めなかった（400）: seed is not allowed");
     harness(said(refused(403, "<html>"))).get_by_label("始めなかった（403）");
@@ -1080,11 +1080,24 @@ fn 始める要求の答えを_知らせに出す() {
     harness(said(Err(Refusal::Unreachable))).get_by_label(
         "始まったか分からない（server に届かない）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
     );
-    // サインインが切れた、と server が言えば、サインインへ移る。
+    // サインインが切れた、と server が言えば、サインインへ移る。行の上の知らせも、訳に替わる（「送っている」のまま
+    // 残らない）。2 度目は、移らない。
     let mut app = said(Err(signed_out()));
     assert_eq!(
         app.take_effects(),
         [Effect::Go("/login?back=%2Fcrawls%3Fview%3Ddeck".to_owned())]
+    );
+    app.run("crawl https://example.com/");
+    app.take_effects();
+    app.tell(Answer::Started(Err(signed_out())));
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["start"], "idle");
+    let harness = harness(app);
+    assert_eq!(harness.query_all_by_label("サインインが切れた").count(), 2);
+    assert!(
+        harness
+            .query_by_label("クロールを始める要求を、送っている…")
+            .is_none()
     );
 }
 
@@ -1102,9 +1115,19 @@ fn 読めない命令と_始められない時は_訳を出して_送らない()
         "--depth の数が、範囲の外か、数でない: 「99」（--depth は 0〜10、--pages は 1〜10000）",
     );
 
-    // サインインしていない（作り物のデータ）。
+    // 誰として見ているかを、まだ確かめている。
     let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
     app.set_key_seed("seed".to_owned());
+    app.run("crawl https://example.com/");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label("サインインを確かめられていないので、始められない");
+
+    // server に、サインインの設定が無い（作り物のデータ）。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
     app.run("crawl https://example.com/");
     assert_eq!(starts(&mut app), []);
     harness(app)
@@ -1158,6 +1181,30 @@ fn コマンドの行に打って_enter_を押すと_送る() {
         [(
             r#"{"maxDepth":0,"seeds":["https://example.com/"]}"#.to_owned(),
             "seed-1".to_owned()
+        )]
+    );
+    // 答えを待つ間は、行は字を受けない（送った直後の 1 回も）。
+    harness.get_by_role(line).type_text("x");
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(starts(harness.state_mut()), []);
+    // 答えを受けたら、行に戻って、続けて打てる（前の行は、空になっている）。
+    harness.state_mut().tell(Answer::Started(Ok(
+        serde_json::json!({ "crawlId": STARTED }).to_string(),
+    )));
+    harness.run_steps(3);
+    harness
+        .get_by_role(line)
+        .type_text("crawl https://example.org/");
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(
+        starts(harness.state_mut()),
+        [(
+            r#"{"seeds":["https://example.org/"]}"#.to_owned(),
+            "seed-2".to_owned()
         )]
     );
 }
