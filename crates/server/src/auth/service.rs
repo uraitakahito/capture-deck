@@ -1,0 +1,184 @@
+//! サインインのまとめ役: サインインの途中とセッション（[`super::flow`]）を持ち、IdP（[`super::idp`]）と話す。
+//!
+//! 道（`/login`・`/callback`・`/logout`・中継）は、これを呼ぶだけにする。乱数は、いつも OS の物を使う。
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::flow::{Pending, Secret, Sessions, Tokens, os_random};
+use super::http::{authorize_url, logout_url};
+use super::idp::{Idp, IdpError};
+
+/// サインインできなかった訳。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignInError {
+    /// 知らない state（よそのページが作った戻り・期限切れ・2 度目）。IdP には、何も送っていない。
+    UnknownState,
+    /// 戻りに code が無い（IdP が断って戻した時など）。
+    NoCode,
+    /// code を token に替えられなかった。
+    Idp(IdpError),
+}
+
+impl std::fmt::Display for SignInError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownState => f.write_str("unknown state: sign in again"),
+            Self::NoCode => f.write_str("the IdP returned no code"),
+            Self::Idp(error) => write!(f, "could not exchange the code for a token: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SignInError {}
+
+/// サインインが済んだ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    /// セッションの id（cookie に書く字）。持つ者が、その人として通るので、字にして出す道を持たせない。
+    pub session: Secret,
+    /// 戻す先（画面の path）。
+    pub back: String,
+}
+
+/// 取り直しの結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renewal {
+    /// 新しい access token を置いた。
+    Renewed,
+    /// 使えるセッションが無い（無い・寿命を過ぎた・refresh token を持たない・IdP が断った・待つ間にサインアウトした）。
+    /// refresh token を持たない物と、IdP が断った物は、ここで消した。次は、サインインへ回す。
+    SignedOut,
+    /// IdP に届かない・IdP の側の誤り。セッションは残した（IdP が戻れば、また取り直せる）。
+    Unavailable,
+}
+
+/// サインインのまとめ役。`Debug` は持たない（置き場の中身を、字にして出す道を作らない）。
+pub struct Auth {
+    idp: Idp,
+    pending: Mutex<Pending>,
+    sessions: Mutex<Sessions>,
+    /// 取り直しを 1 つずつにする錠（[`Auth::refresh`]）。IdP の答えを待つ間も持つので、tokio の錠。
+    refreshing: tokio::sync::Mutex<()>,
+}
+
+impl Auth {
+    pub fn new(idp: Idp) -> Self {
+        Self {
+            idp,
+            pending: Mutex::default(),
+            sessions: Mutex::default(),
+            refreshing: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// サインインを始める。ブラウザを回す、IdP のサインインの画面の URL を返す。`back` は、サインインの後に戻す先
+    /// （画面の path だけを覚える。IdP へは送らない）。
+    pub async fn begin_login(&self, back: Option<&str>) -> Result<String, IdpError> {
+        // 先に discovery を読む（読めなければ、サインインの途中を残さない）。
+        let authorize = &self.idp.endpoints().await?.authorize;
+        let started = lock(&self.pending).begin(back, now(), &mut os_random);
+        Ok(authorize_url(
+            authorize,
+            self.idp.client_id(),
+            self.idp.redirect_uri(),
+            &started.state,
+            &started.challenge,
+        ))
+    }
+
+    /// IdP から戻ってきた。**state を照らしてから**、code を token に替え、セッションを作る。
+    pub async fn finish_login(
+        &self,
+        code: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<SignedIn, SignInError> {
+        let resumed = state
+            .and_then(|state| lock(&self.pending).finish(state, now()))
+            .ok_or(SignInError::UnknownState)?;
+        let code = code
+            .filter(|code| !code.is_empty())
+            .ok_or(SignInError::NoCode)?;
+        let granted = self
+            .idp
+            .exchange(code, &resumed.verifier)
+            .await
+            .map_err(SignInError::Idp)?;
+        let tokens = Tokens {
+            access: granted.access,
+            refresh: granted.refresh,
+        };
+        let session = lock(&self.sessions).create(tokens, now(), &mut os_random);
+        Ok(SignedIn {
+            session: Secret::new(session),
+            back: resumed.back,
+        })
+    }
+
+    /// セッションの token。無い・寿命を過ぎた物は `None`。
+    pub fn tokens(&self, session: &str) -> Option<Tokens> {
+        lock(&self.sessions).tokens(session, now()).cloned()
+    }
+
+    /// refresh token で取り直す。`stale` は、通らなかった（上流が 401 で断った）access token。
+    ///
+    /// **取り直しは、1 つずつ走らせる。** 並んだ要求がそろって 401 を受けると、取り直しも並ぶ。IdP が refresh token を
+    /// 入れ替える時、同じ古い refresh token の 2 つ目は断られるので、並べたままだと、通った方が置いたセッションを、
+    /// 断られた方が消しうる。順に走らせ、前の取り直しが置いた token が `stale` と違えば、IdP に訊かずに済ませる。
+    pub async fn refresh(&self, session: &str, stale: &Secret) -> Renewal {
+        let _one_at_a_time = self.refreshing.lock().await;
+        let Some(tokens) = self.tokens(session) else {
+            return Renewal::SignedOut;
+        };
+        if tokens.access != *stale {
+            // 待つ間に、前の取り直しが新しい token を置いた。
+            return Renewal::Renewed;
+        }
+        let Some(refresh) = tokens.refresh else {
+            self.logout(session);
+            return Renewal::SignedOut;
+        };
+        match self.idp.renew(&refresh).await {
+            // 待つ間にサインアウトされていたら、置かない（`renew` が、在る時だけ置く）。
+            Ok(granted) => {
+                if lock(&self.sessions).renew(session, granted.access, granted.refresh) {
+                    Renewal::Renewed
+                } else {
+                    Renewal::SignedOut
+                }
+            }
+            Err(error) if error.is_refusal() => {
+                self.logout(session);
+                Renewal::SignedOut
+            }
+            Err(_) => Renewal::Unavailable,
+        }
+    }
+
+    /// サインアウト: セッションを消す。
+    pub fn logout(&self, session: &str) {
+        lock(&self.sessions).remove(session);
+    }
+
+    /// IdP からも出るための URL。IdP の logout の行き先を作れなければ `None`。discovery をまだ読んでいなければ、
+    /// 読みに行く（起こし直した直後のサインアウトも、IdP へ回す）。
+    pub async fn logout_url(&self) -> Result<Option<String>, IdpError> {
+        let endpoints = self.idp.endpoints().await?;
+        Ok(endpoints.logout.as_deref().and_then(|endpoint| {
+            logout_url(endpoint, self.idp.client_id(), self.idp.redirect_uri())
+        }))
+    }
+}
+
+/// 今の時刻（UNIX のミリ秒）。
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 錠を取る。錠を持ったまま panic した糸が在っても、中身（置き場）は使い続ける。
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

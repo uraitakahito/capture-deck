@@ -23,10 +23,14 @@ getrandom = "0.4"
 percent-encoding = "2.3"
 # HEAD の答えの本文の大きさを見る。
 http-body = "1"
+# 外へ送る要求の本文と、受けた答えの本文（大きさの上限つき）。
+http-body-util = "0.1"
+# 外（IdP・上流）へ送る HTTP の client。送る先は loopback の http だけなので、TLS は持たない。
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 serde_json = "1"
 # 配る物の ETag（中身の SHA-256 の頭）。
 sha2 = "0.11"
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # `Accept-Encoding: gzip` の問いに gzip で返す層。
 tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
@@ -34,8 +38,6 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry"] }
 
 [dev-dependencies]
-# 答えの本文を読む。
-http-body-util = "0.1"
 # router を、待ち受けずに直に呼ぶ。
 tower = { version = "0.5", features = ["util"] }
 

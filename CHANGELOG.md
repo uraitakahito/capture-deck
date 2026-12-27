@@ -5,6 +5,7 @@
 ## Unreleased
 
 - サインインの芯（まだ、どの道にもつないでいない）: PKCE・state・戻り先の検査・セッションの置き場（メモリ。30 日と数の上限）・セッションの cookie・IdP へ回す URL。capture-workbench の決まりを写した。
+- IdP と話す所（まだ、どの道にもつないでいない）: discovery を読む・code を token に替える・refresh token で取り直す・IdP からも出る URL。送る先は、この機械の中の http だけ。
 
 ## 0.1.0
 

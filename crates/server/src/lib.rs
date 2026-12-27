@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod config;
 mod guard;
+pub mod outbound;
 mod web;
 
 use axum::Router;
