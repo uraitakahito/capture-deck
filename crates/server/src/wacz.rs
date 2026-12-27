@@ -359,8 +359,8 @@ pub(crate) async fn read(State(app): State<App>, request: Request<Body>) -> Resp
 /// - 本文の道の、通った答え: 絵の型（[`RASTER`]）だけ。ほかの型は 502（撮った中身を、文書や script として開かせない）。
 ///   `Content-Security-Policy: sandbox` を、daemon が付けていなくても付ける。
 /// - ほかの答え（JSON の道・誤りの答え）: いつも JSON として返す（daemon が別の型を言っても、その型では返さない）。
-///   本文を読み、署名付きの URL の字が混ざっていれば、消してから返す（[`scrub`]）。`Cache-Control` を daemon が
-///   付けていなければ、`no-store` を付ける。
+///   本文を読み、署名付きの URL の字が混ざっていれば、消してから返す（[`scrub`]）。`Cache-Control` は、いつも
+///   `no-store`（daemon の本文の道は、自分で `no-store` を付けて返す）。
 async fn answer_for(op: Op, answer: Response<Body>, url: &Secret) -> Response {
     let kind = answer
         .headers()
@@ -401,8 +401,8 @@ async fn answer_for(op: Op, answer: Response<Body>, url: &Secret) -> Response {
     let content_type = kept(header::CONTENT_TYPE)
         .filter(|_| json)
         .unwrap_or(HeaderValue::from_static("application/json; charset=utf-8"));
-    // 権限で閉じた archive の中身を、ブラウザの cache に残さない（daemon が別の決めを言っていれば、それに従う）。
-    let cache = kept(header::CACHE_CONTROL).unwrap_or(HeaderValue::from_static("no-store"));
+    // 権限で閉じた archive の中身を、ブラウザの cache に残さない（daemon が何と言っても。中継の字の道と同じ決め）。
+    let cache = HeaderValue::from_static("no-store");
     let mut response = Response::new(Body::from(scrub(&bytes, url.expose())));
     *response.status_mut() = parts.status;
     response
@@ -412,30 +412,41 @@ async fn answer_for(op: Op, answer: Response<Body>, url: &Secret) -> Response {
     response
 }
 
-/// JSON の答え（行・レコード・検証の報告・誤り）の本文の上限。越える答えは、通さない。
+/// JSON の答え（行・レコード・検証の報告・誤り）の本文の上限。越える答えは、通さない（502 の `validator answer too
+/// large`）。daemon は、行とレコードの数を頭打ちにするが、1 レコードを読む道（`record`）の `length` には上限が無いので、
+/// 大きいレコードの答えは、ここで断る事になる。WACZ の中身の画面を作る時に、`length` の上限か、この断りの文を決める。
 const JSON_LIMIT: usize = 32 * 1024 * 1024;
 
 /// 署名付きの URL の字を消した跡に置く字。
 const HIDDEN: &[u8] = b"(signed URL)";
 
-/// `body` から、署名付きの URL（`url`）の字を消す。URL の全体と、`?` より後ろ（署名を持つ所）を、そのままの形と、
-/// JSON の中で書き替わりうる形（`&` → `\u0026`・`/` → `\/`）で探す。
+/// `body` から、署名付きの URL（`url`）の字を消す。
+///
+/// 探す物: URL の全体・`?` より後ろの全体・**query の欄の値 1 つずつ**（署名そのものは、`X-Amz-Signature` の値。store の
+/// 誤りの答えは、値だけを書き返す事が在る。欄を並べ替えた形も、値で当たる）。どれも、16 字より短い物は探さない（ほかの
+/// 字に当たる）。それぞれを、そのままの形・`%` の符号を解いた形・JSON の中で書き替わりうる形（`&` → `\u0026`・
+/// `/` → `\/`）で探す。
 fn scrub(body: &[u8], url: &str) -> Vec<u8> {
-    let query = url.split_once('?').map(|(_, query)| query);
+    let query = url.split_once('?').map_or("", |(_, query)| query);
+    let values = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(_, value)| value);
     let mut needles: Vec<String> = Vec::new();
-    // 短すぎる字は、探さない（ほかの字に当たる）。
-    for text in [Some(url), query]
-        .into_iter()
-        .flatten()
-        .filter(|text| text.len() >= 16)
-    {
-        needles.push(text.to_owned());
-        needles.push(text.replace('&', "\\u0026"));
-        needles.push(text.replace('/', "\\/"));
-        needles.push(text.replace('&', "\\u0026").replace('/', "\\/"));
+    for text in [url, query].into_iter().chain(values) {
+        let decoded = percent_decode_str(text).decode_utf8_lossy().into_owned();
+        for form in [text.to_owned(), decoded] {
+            if form.len() < 16 {
+                continue;
+            }
+            needles.push(form.replace('&', "\\u0026"));
+            needles.push(form.replace('/', "\\/"));
+            needles.push(form.replace('&', "\\u0026").replace('/', "\\/"));
+            needles.push(form);
+        }
     }
     // 長い物から消す（全体を消す前に、その一部だけを消さない）。
-    needles.sort_by_key(|needle| std::cmp::Reverse(needle.len()));
+    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     needles.dedup();
     let mut out = body.to_vec();
     for needle in &needles {
@@ -665,6 +676,36 @@ mod tests {
         assert_eq!(
             scrub(b"see http://127.0.0.1:8333/a?x=1 and x=1", short),
             b"see (signed URL) and x=1"
+        );
+    }
+
+    #[test]
+    fn 署名の値だけ_欄の並べ替え_符号を解いた形も消す() {
+        let signature = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let credential = "AKIAEXAMPLE%2F20261227%2Fus-east-1%2Fs3%2Faws4_request";
+        let url = format!(
+            "http://127.0.0.1:8333/bucket/a.wacz?X-Amz-Credential={credential}&X-Amz-Expires=300&X-Amz-Signature={signature}"
+        );
+        for body in [
+            // store の誤りの答えが、署名の値だけを書き返した形。
+            format!("<Error><SignatureProvided>{signature}</SignatureProvided></Error>"),
+            // 欄を並べ替えた形。
+            format!("X-Amz-Signature={signature}&X-Amz-Credential={credential}"),
+            // 符号を解いた形（そのままと、JSON の中で / が書き替わった形）。
+            "credential AKIAEXAMPLE/20261227/us-east-1/s3/aws4_request".to_owned(),
+            r"credential AKIAEXAMPLE\/20261227\/us-east-1\/s3\/aws4_request".to_owned(),
+        ] {
+            let out = String::from_utf8(scrub(body.as_bytes(), &url)).unwrap();
+            assert!(
+                !out.contains(signature) && !out.contains("AKIAEXAMPLE"),
+                "{out}"
+            );
+            assert!(out.contains("(signed URL)"), "{out}");
+        }
+        // 短い値（期限の秒）は、探さない。
+        assert_eq!(
+            scrub(b"expires in 300 seconds", &url),
+            b"expires in 300 seconds"
         );
     }
 }
