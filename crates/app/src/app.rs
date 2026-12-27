@@ -111,7 +111,13 @@ struct LinksAsked {
     waiting: bool,
     /// 終わった後の形を、読めたか（終わってから訊いた答えを、読めた）。読めるまでは、訊き直す。
     settled: bool,
+    /// 続けて、訊けなかった・読めなかった回数（読めたら 0 に戻す）。
+    failures: u32,
 }
+
+/// 終わったクロールのリンクの構成を、続けて読めない時に、訊き直す間を延ばす段の上限。間は、[`LINKS_PACE`] の 2 倍ずつ
+/// 延び、16 倍（80 秒）で止まる（ずっと読めないクロールに、5 秒おきに訊き続けない）。
+const LINKS_BACKOFF_STEPS: u32 = 4;
 
 /// server に訊けなかった訳。訊いた物ごとに持つ（片方が通っても、もう片方の訳を消さない）。
 #[derive(Default)]
@@ -254,7 +260,13 @@ impl App {
                     Some(asked) if asked.crawl == crawl && asked.waiting => {
                         asked.waiting = false;
                         // 終わってから訊いた答えを読めたら、終わった後の形が取れた。
-                        asked.settled = !asked.running && matches!(read, Ok(Ok(_)));
+                        let read = matches!(read, Ok(Ok(_)));
+                        asked.settled = !asked.running && read;
+                        asked.failures = if read {
+                            0
+                        } else {
+                            asked.failures.saturating_add(1)
+                        };
                     }
                     _ => return,
                 }
@@ -335,7 +347,7 @@ impl App {
     /// - 本物のクロールを見ていて、その id が、server に訊ける形（英数字と `-`）の時だけ訊く。
     /// - まだ訊いていない・見るクロールが替わった: すぐ。
     /// - 走っている・終わった後の形を、まだ読めていない（走っていた時の答えしか無い・訊けなかった・読めなかった）:
-    ///   前に訊いてから [`LINKS_PACE`] 秒の後。
+    ///   前に訊いてから [`LINKS_PACE`] 秒の後（終わった後に、続けて読めない時は、間を 2 倍ずつ、80 秒まで延ばす）。
     /// - 終わっていて、終わった後の形を読めている: 訊かない。
     fn links_due(&self) -> Option<f64> {
         let crawl = self.data.watched().filter(|_| self.data.live)?;
@@ -345,7 +357,13 @@ impl App {
         match &self.links_asked {
             Some(asked) if asked.crawl == crawl.key => {
                 let running = crawl.state == CrawlState::Running;
-                (!asked.waiting && (running || !asked.settled)).then_some(asked.at + LINKS_PACE)
+                // 走っている間は、いつも同じ間。終わった後は、続けて読めない回数だけ、間を延ばす。
+                let pace = if running {
+                    LINKS_PACE
+                } else {
+                    LINKS_PACE * f64::from(1u32 << asked.failures.min(LINKS_BACKOFF_STEPS))
+                };
+                (!asked.waiting && (running || !asked.settled)).then_some(asked.at + pace)
             }
             _ => Some(self.now),
         }
@@ -356,16 +374,21 @@ impl App {
         let Some(crawl) = self.data.watched() else {
             return;
         };
-        // 見るクロールが替わったら、前のクロールの訳は消す。
-        if self.links_asked.as_ref().map(|asked| asked.crawl.as_str()) != Some(crawl.key.as_str()) {
-            self.troubles.links = None;
-        }
+        // 同じクロールを訊き直す時は、続けて読めなかった回数を引き継ぐ。見るクロールが替わったら、前のクロールの訳は消す。
+        let failures = match &self.links_asked {
+            Some(asked) if asked.crawl == crawl.key => asked.failures,
+            _ => {
+                self.troubles.links = None;
+                0
+            }
+        };
         self.links_asked = Some(LinksAsked {
             crawl: crawl.key.clone(),
             at: self.now,
             running: crawl.state == CrawlState::Running,
             waiting: true,
             settled: false,
+            failures,
         });
         self.effects
             .push(Effect::Ask(Ask::Links(crawl.key.clone())));

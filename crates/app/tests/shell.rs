@@ -625,18 +625,20 @@ fn 終わった後の形を読めるまでは_リンクの構成を訊き直す(
         crawl: crawl_key(0),
         result: Err(Refusal::Unreachable),
     });
-    // 走っていた時のページは残る。間を置いて、また訊く。
+    // 走っていた時のページは残る。間を置いて、また訊く（続けて読めない間は、間を 2 倍ずつ延ばす）。
     assert_eq!(app.status()["pages"], "5");
-    app.tick(10.0 + LINKS_PACE - 0.1);
+    app.tick(10.0 + LINKS_PACE * 2.0 - 0.1);
     assert!(!app.take_effects().contains(&links));
-    app.tick(10.0 + LINKS_PACE);
+    app.tick(10.0 + LINKS_PACE * 2.0);
     assert!(app.take_effects().contains(&links));
     // 次は、読めない答え。また訊く。
     app.tell(Answer::Links {
         crawl: crawl_key(0),
         result: Ok("<html>".to_owned()),
     });
-    app.tick(10.0 + LINKS_PACE * 2.0);
+    app.tick(20.0 + LINKS_PACE * 4.0 - 0.1);
+    assert!(!app.take_effects().contains(&links));
+    app.tick(20.0 + LINKS_PACE * 4.0);
     assert!(app.take_effects().contains(&links));
     // 読めた: もう訊かない。
     app.tell(Answer::Links {
@@ -660,7 +662,7 @@ fn 終わった後の形を読めるまでは_リンクの構成を訊き直す(
         crawl: crawl_key(0),
         result: Err(Refusal::Unreachable),
     });
-    app.tick(1.0 + LINKS_PACE);
+    app.tick(1.0 + LINKS_PACE * 2.0);
     assert!(app.take_effects().contains(&links));
     app.tell(Answer::Links {
         crawl: crawl_key(0),
@@ -668,6 +670,25 @@ fn 終わった後の形を読めるまでは_リンクの構成を訊き直す(
     });
     app.tick(50.0);
     assert!(!app.take_effects().contains(&links));
+
+    // ずっと読めないクロールには、間を 2 倍ずつ、80 秒まで延ばして訊く（5 秒おきに訊き続けない）。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    let mut now = 1.0;
+    app.tick(now);
+    assert!(app.take_effects().contains(&links));
+    for wait in [10.0, 20.0, 40.0, 80.0, 80.0, 80.0] {
+        app.tell(Answer::Links {
+            crawl: crawl_key(0),
+            result: Err(Refusal::Unreachable),
+        });
+        app.tick(now + wait - 0.1);
+        assert!(!app.take_effects().contains(&links), "{wait}");
+        now += wait;
+        app.tick(now);
+        assert!(app.take_effects().contains(&links), "{wait}");
+    }
 }
 
 #[test]
