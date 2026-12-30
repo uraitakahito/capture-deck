@@ -1220,6 +1220,147 @@ pub fn history_summary_refused(
     }
 }
 
+/// 数を、3 桁ずつ区切る（`2,695`）。
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Capture scripts: 見出しの下の、事実の 1 行（`behavior · 55 行 · 2,695 バイト · sha256 c9956819ffea… · 2026-10-14 取り込み`）。
+/// `date` は、取り込んだ日（端末の暦）。
+pub fn script_meta(
+    lang: Lang,
+    doc: &capture_deck_core::reading::Doc,
+    date: Option<&str>,
+) -> String {
+    let lines = grouped(capture_deck_core::reading::lines(&doc.source).len() as u64);
+    let bytes = grouped(doc.bytes);
+    let sha: String = doc.sha256.chars().take(12).collect();
+    let mut facts: Vec<String> = Vec::new();
+    facts.extend(doc.phase.clone());
+    match lang {
+        Lang::Ja => {
+            facts.push(format!("{lines} 行"));
+            facts.push(format!("{bytes} バイト"));
+        }
+        Lang::En => {
+            facts.push(format!("{lines} lines"));
+            facts.push(format!("{bytes} bytes"));
+        }
+    }
+    facts.push(format!("sha256 {sha}…"));
+    if let Some(date) = date {
+        facts.push(match lang {
+            Lang::Ja => format!("{date} 取り込み"),
+            Lang::En => format!("imported {date}"),
+        });
+    }
+    if doc.hidden {
+        facts.push(
+            t(
+                lang,
+                "中身はアーカイブに残さない",
+                "source is not kept in the archive",
+            )
+            .to_owned(),
+        );
+    }
+    facts.join(" · ")
+}
+
+/// Capture scripts: 渡す値。空は、「既定のまま」と言う（既定の値は、コードの中にしか無い）。
+pub fn script_options(lang: Lang, options: Option<&str>) -> String {
+    match (lang, options) {
+        (Lang::Ja, None) => "設定 {}（既定のまま。値はコードの中）".to_owned(),
+        (Lang::En, None) => "options {} (defaults; the values are in the code)".to_owned(),
+        (Lang::Ja, Some(json)) => format!("設定 {json}"),
+        (Lang::En, Some(json)) => format!("options {json}"),
+    }
+}
+
+/// Capture scripts: この版と、既定の顔ぶれの関係。
+pub fn script_standing(lang: Lang, standing: &capture_deck_core::reading::Standing) -> String {
+    use capture_deck_core::reading::Standing;
+    match (lang, standing) {
+        (_, Standing::Disabled) => t(
+            lang,
+            "無効（既定では走らない）",
+            "disabled (does not run by default)",
+        )
+        .to_owned(),
+        (_, Standing::Default) => t(lang, "既定で走る版", "runs by default").to_owned(),
+        (Lang::Ja, Standing::DefaultOnSites(sites)) => {
+            format!("起点に {} があれば既定で走る版", sites.join("・"))
+        }
+        (Lang::En, Standing::DefaultOnSites(sites)) => {
+            format!("runs by default when a seed is on {}", sites.join(", "))
+        }
+        (_, Standing::NotDefault) => {
+            t(lang, "既定には入っていない", "not in the defaults").to_owned()
+        }
+        (Lang::Ja, Standing::Other(version)) => format!("既定で走るのは v{version}"),
+        (Lang::En, Standing::Other(version)) => format!("v{version} is the default"),
+    }
+}
+
+/// Capture scripts: 版の link の字（既定・無効を添える）。
+pub fn script_chip(lang: Lang, version: u32, default: bool, enabled: bool) -> String {
+    match (lang, default, enabled) {
+        (Lang::Ja, true, _) => format!("v{version}（既定）"),
+        (Lang::En, true, _) => format!("v{version} (default)"),
+        (_, false, true) => format!("v{version}"),
+        (Lang::Ja, false, false) => format!("v{version}（無効）"),
+        (Lang::En, false, false) => format!("v{version} (disabled)"),
+    }
+}
+
+/// Capture scripts: その id は、登録されていない。
+pub fn script_not_registered(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Ja => format!("{id} は登録されていません。"),
+        Lang::En => format!("{id} is not registered."),
+    }
+}
+
+/// Capture scripts: その版は、登録されていない（消されている）。
+pub fn script_version_gone(lang: Lang, version: u32) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "v{version} は登録されていません（消されています）。走った物はアーカイブの behaviors/custom.jsonl（遷移の前に走る物は preload/scripts.jsonl）に在ります（変換後の JS。中身をアーカイブに残さないと頼んだ物は、指紋だけ）。"
+        ),
+        Lang::En => format!(
+            "v{version} is not registered (it was removed). What ran is in the archive's behaviors/custom.jsonl (preload/scripts.jsonl for scripts that run before navigation): the transpiled JS, or only a digest when the source was not to be kept."
+        ),
+    }
+}
+
+/// Capture scripts: URL の sha256 の頭（このクロールが走らせた物）が、登録済みの版と食い違う。
+pub fn script_sha_mismatch(lang: Lang, version: u32, ran: &str, registered: &str) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "このクロールが走らせた v{version} とは中身が違います。クロールの記録は sha256 {ran}…、登録済みの v{version} は {registered}… です。v{version} は一度消され、別の中身で登録し直されています。走った物はアーカイブの behaviors/custom.jsonl（遷移の前に走る物は preload/scripts.jsonl）に在ります。"
+        ),
+        Lang::En => format!(
+            "This is not what the crawl ran as v{version}. The crawl recorded sha256 {ran}…; the registered v{version} is {registered}…. v{version} was removed and registered again with different contents. What ran is in the archive's behaviors/custom.jsonl (preload/scripts.jsonl for scripts that run before navigation)."
+        ),
+    }
+}
+
+/// Capture scripts: 読めなかった。
+pub fn script_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("読めません: {said}"),
+        Lang::En => format!("Cannot read: {said}"),
+    }
+}
+
 /// 新しいクロール: 規則の行の、欄とボタンの説明（「2 行目を上へ移す」）。
 pub fn rule_row(lang: Lang, n: usize, what: &str) -> String {
     match lang {

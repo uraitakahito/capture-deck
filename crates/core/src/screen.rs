@@ -81,11 +81,14 @@ pub enum Screen {
         before: Option<String>,
         after: Option<String>,
     },
+    /// Capture scripts を読む（`/capture-scripts` は、一覧の頭を開く。`/capture-scripts/<id>[@<版>[~<sha の頭>]][:<行>]`
+    /// は、capture script。`/capture-scripts/types/host.d.ts[:<行>]` は、受け皿の型。[`crate::reading`]）。
+    Scripts(Option<crate::reading::Target>),
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 10] = [
+    pub const HEADS: [&'static str; 11] = [
         "crawls",
         "start",
         "archives",
@@ -96,6 +99,7 @@ impl Screen {
         "links",
         "changes",
         "history",
+        "capture-scripts",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -161,6 +165,10 @@ impl Screen {
                 };
                 Some(Self::History { url, before, after })
             }
+            ["capture-scripts"] => Some(Self::Scripts(None)),
+            ["capture-scripts", rest @ ..] => {
+                crate::reading::Target::parse(rest).map(|target| Self::Scripts(Some(target)))
+            }
             ["links", crawl] => id(crawl).map(|crawl| Self::Links { crawl, page: None }),
             // ページの id は、capture-ledger の連番の形だけ。
             ["links", crawl, page] => {
@@ -210,6 +218,8 @@ impl Screen {
                     (Some(before), Some(after)) => format!("{head}/{before}/{after}"),
                 }
             }
+            Self::Scripts(None) => "/capture-scripts".to_owned(),
+            Self::Scripts(Some(target)) => format!("/capture-scripts/{}", target.tail()),
             Self::Links { crawl, page: None } => format!("/links/{crawl}"),
             Self::Links {
                 crawl,
@@ -331,6 +341,14 @@ mod tests {
                 before: Some(ID.to_owned()),
                 after: Some(ID.to_owned()),
             },
+            Screen::Scripts(None),
+            Screen::Scripts(Some(crate::reading::Target::Types { line: Some(12) })),
+            Screen::Scripts(Some(crate::reading::Target::Script {
+                id: "autoscroll".to_owned(),
+                version: Some(2),
+                sha: Some("c9956819ff".to_owned()),
+                line: Some(7),
+            })),
         ]
     }
 
@@ -373,6 +391,10 @@ mod tests {
             "/history/https%3A%2F%2Fexample.com%2Fa%20b%2F%E6%97%A5%E6%9C%AC%3Fq%3D1",
             "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003?view=table",
             "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004",
+            "/capture-scripts",
+            "/capture-scripts/autoscroll",
+            "/capture-scripts/autoscroll@2~c9956819ff:7?view=table",
+            "/capture-scripts/types/host.d.ts:12",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -430,6 +452,11 @@ mod tests {
             "/history/https%3A%2F%2Fexample.com%2F/a.b",
             "/history/https%3A%2F%2Fexample.com%2F/a/b/c",
             "/history/https://example.com/",
+            "/capture-scripts/",
+            "/capture-scripts/a.b",
+            "/capture-scripts/a@x",
+            "/capture-scripts/types/other.d.ts",
+            "/capture-scripts/a/b",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -511,7 +538,7 @@ mod tests {
             table_only,
             [
                 false, false, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, true, true
+                true, true, true, true, true, true, true, true, true
             ]
         );
     }

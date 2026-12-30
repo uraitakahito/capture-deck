@@ -9,7 +9,7 @@ use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
     CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
-    page_color, schedules, search, start, state_color,
+    page_color, schedules, scripts, search, start, state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -66,6 +66,11 @@ pub fn show(
                     },
                     // URL の履歴は、変化の画面から開くので、変化のタブを灯す。
                     matches!(screen, Screen::Changes { .. } | Screen::History { .. }),
+                ),
+                (
+                    "Capture scripts",
+                    Screen::Scripts(None),
+                    matches!(screen, Screen::Scripts(_)),
                 ),
                 (
                     text::tab_search(lang),
@@ -150,6 +155,11 @@ pub fn show(
                 env,
                 &mut acts,
             );
+        }
+        Screen::Scripts(_) => {
+            let env = (panes.source, panes.start.allowed, panes.offset);
+            let screens = panes.screens;
+            scripts::show(ui, lang, palette, &mut screens.scripts, env, &mut acts);
         }
         Screen::History { .. } => {
             let (screens, env) = (panes.screens, (panes.source, panes.offset));

@@ -6338,3 +6338,282 @@ fn 変化の画面から_url_の履歴へ移れる() {
         "/history/https%3A%2F%2Fexample.com%2Ftop?view=table".to_owned()
     )));
 }
+
+/// Capture scripts の一覧の答え: 既定で走る autoscroll（v2）・サイト用の consent（v1）・既定では走らない off（v9）。
+fn scripts_json() -> String {
+    serde_json::json!({ "scripts": [
+        { "id": "consent", "version": 1, "sha256": "c1", "sites": ["shop.example.com"], "enabled": true },
+        { "id": "autoscroll", "version": 2, "sha256": "c9956819ffea11", "sites": [], "enabled": true },
+        { "id": "off", "version": 9, "sha256": "o9", "sites": [], "enabled": false },
+    ] })
+    .to_string()
+}
+
+/// 1 版の答え（autoscroll の `version` 版。本文は 3 行）。
+fn script_json(version: u32) -> String {
+    serde_json::json!({
+        "id": "autoscroll", "version": version, "phase": "behavior",
+        "source": "const step = 400;\nwindow.scrollBy(0, step);\n__bh.report(\"done\");\n",
+        "bytes": 2695, "sha256": "c9956819ffea11", "createdAt": "2026-10-14T03:00:00.000Z",
+        "archive": "source", "options": {}, "sites": [], "enabled": version == 2,
+    })
+    .to_string()
+}
+
+/// Capture scripts の画面の、読みの頼み（何の読みか・番号・行き先）。
+fn script_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| {
+            matches!(
+                topic,
+                Topic::Scripts | Topic::ScriptTypes | Topic::ScriptVersions | Topic::Script
+            )
+        })
+        .collect()
+}
+
+/// Capture scripts の画面を、`path` で開き、一覧と、受け皿の型（capture-ledger に無い）を読み終えた形。
+fn scripts_ready(path: &str) -> App {
+    let mut app = signed_in_at(path, ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>()[..2],
+        [
+            (Topic::Scripts, "/api/capture-scripts"),
+            (Topic::ScriptTypes, "/api/host-types"),
+        ]
+    );
+    app.tell(read_answer(Topic::Scripts, asked[0].1, Ok(scripts_json())));
+    app.tell(read_answer(
+        Topic::ScriptTypes,
+        asked[1].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    // 版の一覧を、もう訊いていれば（capture script を名指した URL）、その頼みを、戻す。
+    for (topic, turn, target) in asked.into_iter().skip(2) {
+        assert_eq!(topic, Topic::ScriptVersions);
+        assert_eq!(target, "/api/capture-scripts/autoscroll/versions");
+        app.tell(read_answer(
+            Topic::ScriptVersions,
+            turn,
+            Ok(r#"{"id":"autoscroll","versions":[{"version":3,"enabled":false,"sha256":"a3"},{"version":2,"enabled":true,"sha256":"c9956819ffea11"}]}"#.to_owned()),
+        ));
+    }
+    app
+}
+
+#[test]
+fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と本文を読む() {
+    let mut app = scripts_ready("/capture-scripts");
+    assert_eq!(app.status()["screen"], "scripts");
+    assert_eq!(app.status()["scripts"], "3");
+    // 一覧の頭（対象サイトの無い、既定で走る版）を開き、URL を、それに書き替える（履歴は増やさない）。
+    app.tick(2.0);
+    let effects = taken(&mut app);
+    assert_eq!(
+        effects[0],
+        Effect::Url("/capture-scripts/autoscroll?view=table".to_owned())
+    );
+    let asked: Vec<(Topic, u32, String)> = effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }) => Some((topic, turn, target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].0, asked[0].2.as_str()),
+        (
+            Topic::ScriptVersions,
+            "/api/capture-scripts/autoscroll/versions"
+        )
+    );
+    app.tell(read_answer(
+        Topic::ScriptVersions,
+        asked[0].1,
+        Ok(r#"{"id":"autoscroll","versions":[{"version":3,"enabled":false,"sha256":"a3"},{"version":2,"enabled":true,"sha256":"c9956819ffea11"}]}"#.to_owned()),
+    ));
+    // 版を省いた時は、一覧の行の版（既定で走る v2）を読む。
+    app.tick(3.0);
+    let doc = script_reads(&mut app);
+    assert_eq!(doc.len(), 1);
+    assert_eq!(
+        (doc[0].0, doc[0].2.as_str()),
+        (Topic::Script, "/api/capture-scripts/autoscroll/versions/2")
+    );
+    app.tell(read_answer(Topic::Script, doc[0].1, Ok(script_json(2))));
+    assert_eq!(app.status()["script"], "3");
+    let mut shown = harness(app);
+    // 左の一覧: 3 つの組と、受け皿の型（capture-ledger に無い）。
+    for said in [
+        "既定で走る",
+        "サイト用（起点がそのサイトのとき）",
+        "既定では走らない（選べば走る）",
+        "書くための型",
+        "host.d.ts（capture-ledger に無い）",
+        "consent",
+        "off",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 右: 見出し・版の link・事実の 1 行・既定との関係・本文（行の番号つき）。
+    shown.get_by_label("autoscroll v2");
+    shown.get_by_label("v2（既定）");
+    shown.get_by_label("v3（無効）");
+    shown.get_by_label(
+        "behavior · 3 行 · 2,695 バイト · sha256 c9956819ffea… · 2026-10-14 取り込み · 設定 {}（既定のまま。値はコードの中）",
+    );
+    shown.get_by_label("既定で走る版");
+    shown.get_by_label("window.scrollBy(0, step);");
+    // 行の番号を押すと、URL に、その行を書く（履歴は増やさない。読み直さない）。
+    shown.state_mut().take_effects();
+    shown.get_by_label("   2").click();
+    shown.run_steps(3);
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Url(
+            "/capture-scripts/autoscroll:2?view=table".to_owned()
+        )]
+    );
+    // 版の link で、その版へ移る（履歴に残す）。
+    shown.get_by_label("v3（無効）").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert_eq!(
+        effects[0],
+        Effect::Visit("/capture-scripts/autoscroll@3?view=table".to_owned())
+    );
+}
+
+#[test]
+fn capture_scripts_は_名指した版と行を開き_無い版_無い_id_中身の違いを_そう言う() {
+    // 版と行を名指す。sha256 の頭が、登録済みの版と合えば、何も言わない。
+    let mut app = scripts_ready("/capture-scripts/autoscroll@2~c99568:3");
+    app.tick(2.0);
+    let doc = script_reads(&mut app);
+    assert_eq!(doc[0].2, "/api/capture-scripts/autoscroll/versions/2");
+    app.tell(read_answer(Topic::Script, doc[0].1, Ok(script_json(2))));
+    let shown = harness(app);
+    shown.get_by_label("__bh.report(\"done\");");
+    assert!(shown.query_by_label_contains("中身が違います").is_none());
+    // sha256 の頭が違う（版の番号が、別の中身に使い回された）: そう言って、本文は出す。
+    let mut app = scripts_ready("/capture-scripts/autoscroll@2~abcdef");
+    app.tick(2.0);
+    let doc = script_reads(&mut app);
+    app.tell(read_answer(Topic::Script, doc[0].1, Ok(script_json(2))));
+    let shown = harness(app);
+    assert!(
+        shown
+            .query_by_label_contains("このクロールが走らせた v2 とは中身が違います。クロールの記録は sha256 abcdef…、登録済みの v2 は c9956819ffea… です。")
+            .is_some()
+    );
+    shown.get_by_label("window.scrollBy(0, step);");
+    // 版の一覧に無い版: 本文を訊かずに、そう言う。
+    let mut app = scripts_ready("/capture-scripts/autoscroll@7");
+    app.tick(2.0);
+    assert_eq!(script_reads(&mut app), []);
+    assert!(
+        harness(app)
+            .query_by_label_contains("v7 は登録されていません（消されています）。")
+            .is_some()
+    );
+    // 登録の無い id。
+    let mut app = signed_in_at("/capture-scripts/gone", ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    assert_eq!(asked[2].2, "/api/capture-scripts/gone/versions");
+    app.tell(read_answer(Topic::Scripts, asked[0].1, Ok(scripts_json())));
+    app.tell(read_answer(
+        Topic::ScriptVersions,
+        asked[2].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    harness(app).get_by_label("gone は登録されていません。");
+    // 形の違う path は、画面にしない。
+    for path in [
+        "/capture-scripts/a.b",
+        "/capture-scripts/a@x",
+        "/capture-scripts/types/x.d.ts",
+    ] {
+        assert_eq!(App::new(Lang::Ja, path, "").status()["screen"], "lost");
+    }
+}
+
+#[test]
+fn capture_scripts_は_受け皿の型を読み_見る権限が無い人に_登録が無いとは言わない() {
+    // 受け皿の型。
+    let mut app = signed_in_at("/capture-scripts/types/host.d.ts:2", ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    assert_eq!(asked.len(), 2);
+    app.tell(read_answer(Topic::Scripts, asked[0].1, Ok(scripts_json())));
+    app.tell(read_answer(
+        Topic::ScriptTypes,
+        asked[1].1,
+        Ok(r#"{"version":7,"sha256":"7777777777777777","bytes":120,"createdAt":"2026-10-14T03:00:00.000Z","source":"interface Host {}\ndeclare const __bh: Host;\n"}"#.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("host.d.ts v7");
+    shown.get_by_label("2 行 · 120 バイト · sha256 777777777777… · 2026-10-14 取り込み");
+    shown.get_by_label("declare const __bh: Host;");
+    // クロールを始められない人: 一覧は空（古い capture-ledger は 404）。「登録が無い」とは言わず、権限が無いと言う。
+    let denied = r#"{"subject":"alice","canSubmit":false}"#;
+    let mut app = signed_in_at("/capture-scripts", denied);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Scripts,
+        asked[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    app.tell(read_answer(
+        Topic::ScriptTypes,
+        asked[1].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    assert_eq!(app.status()["scripts"], "0");
+    app.tick(2.0);
+    let shown = harness(app);
+    shown.get_by_label(
+        "（capture scripts を見る権限がありません。クロールを始められる人だけが見られます）",
+    );
+    shown.get_by_label("host.d.ts（見る権限がありません）");
+    // 道の無い 404 は、読めなかった事にする。
+    let mut app = signed_in_at("/capture-scripts", ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Scripts,
+        asked[0].1,
+        refused_with(
+            404,
+            r#"{"message":"Route GET:/api/capture-scripts not found","error":"Not Found"}"#,
+        ),
+    ));
+    assert_eq!(app.status()["scripts"], "failed");
+
+    // 作り物のデータ: 一覧の頭を開いて、本文まで読む。
+    let mut app = App::new(Lang::Ja, "/capture-scripts", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    for at in 1..=4 {
+        app.tick(f64::from(at));
+    }
+    assert_eq!(app.status()["scripts"], "3");
+    assert_eq!(app.status()["script"], "11");
+    let shown = harness(app);
+    shown.get_by_label("作り物のデータ（作り物の capture scripts を出す）");
+    shown.get_by_label("autoscroll v2");
+    shown.get_by_label("host.d.ts");
+}

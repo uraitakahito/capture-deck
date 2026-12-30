@@ -577,6 +577,7 @@ impl App {
             Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
             Some(Screen::Schedules) => self.open_schedules(),
             Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
+            Some(Screen::Scripts(target)) => self.screens.scripts.open(target.clone()),
             Some(Screen::Changes { crawl, page }) => {
                 self.screens.changes.open(crawl.as_deref(), page.clone());
             }
@@ -826,6 +827,7 @@ impl App {
         self.ask_exemptions();
         self.ask_changes();
         self.ask_history();
+        self.ask_scripts();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -842,7 +844,8 @@ impl App {
         let scheduled = self.act_schedules();
         let linked = self.act_links();
         let compared = self.act_history();
-        searched || exempted || scheduled || linked || compared
+        let read = self.act_scripts();
+        searched || exempted || scheduled || linked || compared || read
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1045,6 +1048,10 @@ impl App {
                 Topic::Change => self.tell_change(turn, result),
                 Topic::History => self.tell_history(turn, result),
                 Topic::HistoryPair => self.tell_history_pair(turn, result),
+                Topic::Scripts => self.tell_scripts(turn, result),
+                Topic::ScriptTypes => self.tell_script_types(turn, result),
+                Topic::ScriptVersions => self.tell_script_versions(turn, result),
+                Topic::Script => self.tell_script(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1072,7 +1079,11 @@ impl App {
                 | Topic::Changes
                 | Topic::Change
                 | Topic::History
-                | Topic::HistoryPair => {}
+                | Topic::HistoryPair
+                | Topic::Scripts
+                | Topic::ScriptTypes
+                | Topic::ScriptVersions
+                | Topic::Script => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1715,6 +1726,7 @@ impl App {
             Some(Screen::Changes { crawl: None, .. }) => "changes",
             Some(Screen::Changes { .. }) => "change",
             Some(Screen::History { .. }) => "history",
+            Some(Screen::Scripts(_)) => "scripts",
             None => "lost",
         };
         let session = match self.session {
@@ -1824,6 +1836,32 @@ impl App {
                     reading => reading.got.as_ref().map_or_else(
                         || "none".to_owned(),
                         |detail| detail.pages.len().to_string(),
+                    ),
+                },
+            ),
+            (
+                "scripts",
+                match &self.screens.scripts.latest {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |list| list.len().to_string()),
+                },
+            ),
+            (
+                "script",
+                match &self.screens.scripts.doc {
+                    reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |doc| {
+                            capture_deck_core::reading::lines(&doc.source)
+                                .len()
+                                .to_string()
+                        },
                     ),
                 },
             ),
