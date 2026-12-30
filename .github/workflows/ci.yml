@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: uraitakahito/capture-workbench
-          ref: ce935168b9259ebe5d801042223dd3d7e5d1fab7 # v0.81.0
+          ref: e3b226f670dc4d2a34eedd1300080923f1828192 # v0.81.2
           path: .compare/capture-workbench
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

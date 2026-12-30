@@ -441,14 +441,22 @@ impl App {
 
     /// `path` と `search` の画面を開いた形にする（作った時）。
     fn opened(mut self, path: &str, search: &str) -> Self {
-        // `?pick=<数>`: 作り物のデータの、その番号のページを、空間で選んだ形で開く（写しと、見た目の確かめのため。
-        // 本物のデータは、まだ読めていないので、効かない）。
-        if let Some(index) = number_in(search, "pick=") {
-            self.pick_page(index);
-        }
         let screen = Screen::parse(path);
         self.read_conditions(screen.as_ref(), search);
         self.show(screen);
+        // `?pick=<数>`: 作り物のデータの、その番号のページを、空間で選んだ形で開く（写しと、見た目の確かめのため。
+        // 本物のデータは、まだ読めていないので、効かない）。画面を開いた後に読む（開く前に読むと、替える前の
+        // クロールのページを選んでしまう）。選ぶのは、URL の言うクロールのページを描いている時だけ: クロールの一覧
+        // （いちばん新しいクロールを見る）と、名指したクロールを、実際に見ている時。名指した id が一覧に無い時は、
+        // 一覧の頭を見ている（[`Data::follow`]）ので、選ばない。ページを描かない画面（表だけが持つ画面）でも、選ばない。
+        let shows_named = match &self.screen {
+            Some(Screen::Crawls) => true,
+            Some(Screen::Crawl(id)) => self.data.watched().is_some_and(|crawl| crawl.key == *id),
+            _ => false,
+        };
+        if shows_named && let Some(index) = number_in(search, "pick=") {
+            self.pick_page(index);
+        }
         self
     }
 
