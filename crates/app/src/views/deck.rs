@@ -135,9 +135,15 @@ fn queue_tile(
 ) -> bool {
     let host = crawl.origin.split('/').next().unwrap_or(&crawl.origin);
     let color = if watched { palette.accent } else { palette.fg };
-    let pressed = ui
-        .selectable_label(watched, RichText::new(host).color(color))
-        .clicked();
+    let tile = ui.selectable_label(watched, RichText::new(host).color(color));
+    // 選んだ時は、枠が、外へ広がりながら消える。
+    Fx::ripple(
+        ui.painter(),
+        tile.rect,
+        palette.accent,
+        fx.chose_crawl(&crawl.key),
+    );
+    let pressed = tile.clicked();
     let pages = match crawl.state {
         CrawlState::Running => format!("{}/{}", crawl.captured + crawl.failed, crawl.total()),
         _ => crawl.captured.to_string(),

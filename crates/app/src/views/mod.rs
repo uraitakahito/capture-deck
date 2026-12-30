@@ -137,6 +137,37 @@ pub struct Fx<'a> {
     pub pages: &'a Lights,
     /// 動いて、灯っているクロール（鍵は、クロールの鍵）。
     pub crawls: &'a Lights,
+    /// 人が、いま選んだ物と、選んだ時刻（選びの効果）。
+    pub chosen: Option<&'a (Chosen, f64)>,
+}
+
+/// 移り: 枠の上から下へ、光の線が 1 度走る（`through` は、進み。0 から 1）。線の後ろに、薄い尾を引く。
+pub fn sweep(ctx: &egui::Context, rect: egui::Rect, palette: &Palette, through: f32) {
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("fx-sweep"));
+    let painter = ctx.layer_painter(layer);
+    let head = rect.top() + rect.height() * through;
+    for step in 0..16u8 {
+        let at = head - f32::from(step) * 3.0;
+        if at < rect.top() {
+            break;
+        }
+        let (width, strength) = match step {
+            0 => (2.0, 0.9 - 0.5 * through),
+            step => (3.0, 0.14 * (1.0 - f32::from(step) / 16.0)),
+        };
+        painter.hline(
+            rect.x_range(),
+            at,
+            egui::Stroke::new(width, palette.accent.gamma_multiply(strength)),
+        );
+    }
+}
+
+/// 人が選んだ物（鍵で言う）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    Crawl(String),
+    Page(String),
 }
 
 impl Fx<'_> {
@@ -155,6 +186,38 @@ impl Fx<'_> {
             self.crawls.level(key, self.now)
         } else {
             0.0
+        }
+    }
+
+    /// そのクロールを、人がいま選んだ時の、効果の明るさ（1 から 0 へ。選んでいなければ 0）。
+    pub fn chose_crawl(&self, key: &str) -> f32 {
+        match self.chosen {
+            Some((Chosen::Crawl(chosen), since)) if self.motion && chosen == key => {
+                effect::lit(*since, self.now)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// そのページを、人がいま選んだ時の、効果の明るさ（1 から 0 へ。選んでいなければ 0）。
+    pub fn chose_page(&self, key: &str) -> f32 {
+        match self.chosen {
+            Some((Chosen::Page(chosen), since)) if self.motion && chosen == key => {
+                effect::lit(*since, self.now)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// 選んだ物の枠（`rect`）の外へ、広がりながら消える枠を描く（`level` は、[`Fx::chose_crawl`] の値）。
+    pub fn ripple(painter: &egui::Painter, rect: egui::Rect, color: Color32, level: f32) {
+        if level > 0.0 {
+            painter.rect_stroke(
+                rect.expand(2.0 + 10.0 * (1.0 - level)),
+                2.0,
+                egui::Stroke::new(1.5, color.gamma_multiply(level)),
+                egui::StrokeKind::Outside,
+            );
         }
     }
 
@@ -559,6 +622,7 @@ mod tests {
             motion: true,
             pages: lights,
             crawls: lights,
+            chosen: None,
         }
     }
 

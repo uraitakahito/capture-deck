@@ -26,8 +26,8 @@ use self::screens::{Screens, Source};
 use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{
-    self, ArchivePane, ArchivesPane, Check, CheckPane, CrawlPane, Data, Feed, Fx, Panes, Prompt,
-    StartPane, Tone,
+    self, ArchivePane, ArchivesPane, Check, CheckPane, Chosen, CrawlPane, Data, Feed, Fx, Panes,
+    Prompt, StartPane, Tone,
 };
 
 /// 許しの文の一覧の URL（server が配る）。
@@ -386,6 +386,11 @@ pub struct App {
     /// 効果: 結末が決まって、灯っているページと、動いて、灯っているクロール（動きを切っている間は、灯さない）。
     lit_pages: Lights,
     lit_crawls: Lights,
+    /// 効果: 前に描いた場面（[`App::scene`]）と、移り（場面が替わった時に、1 度走る線）が始まった時刻。
+    scene: Option<(View, &'static str)>,
+    swept: Option<f64>,
+    /// 効果: 人が、いま選んだ物と、選んだ時刻。
+    chosen: Option<(Chosen, f64)>,
     /// 卓のコマンドの行。
     prompt: Prompt,
     /// 表の「新しいクロール」の欄。
@@ -461,6 +466,9 @@ impl App {
             feed: Feed::default(),
             lit_pages: Lights::default(),
             lit_crawls: Lights::default(),
+            scene: None,
+            swept: None,
+            chosen: None,
             prompt: Prompt::default(),
             form: Form::default(),
             check: Check::None,
@@ -714,17 +722,32 @@ impl App {
                 .any(|crawl| crawl.state == CrawlState::Running)
     }
 
-    /// 効果のために、次に描くまでの間（秒）。灯っている物が在る間は、続けて描く（0）。脈だけなら、[`effect::PULSE_PACE`]
+    /// 効果のために、次に描くまでの間（秒）。灯っている物・移り・選びの効果が在る間は、続けて描く（0）。脈だけなら、[`effect::PULSE_PACE`]
     /// おき（毎回は、描かない）。動く効果が無ければ、`None`（描き直しを、頼まない）。動きを切っている時は、灯っている
     /// 物を消す。答えで灯した物は、ここで渡された時刻に灯る。
     pub fn effect_wait(&mut self, now: f64) -> Option<f64> {
         if !self.motion() {
             self.lit_pages.clear();
             self.lit_crawls.clear();
+            (self.swept, self.chosen) = (None, None);
             return None;
         }
+        // 終わった移りと、落ち着いた選びの効果を、片付ける。
+        if self
+            .swept
+            .is_some_and(|since| effect::through(since, effect::SWEEP_SECONDS, now).is_none())
+        {
+            self.swept = None;
+        }
+        if self
+            .chosen
+            .as_ref()
+            .is_some_and(|(_, since)| now - since >= effect::LIT_SECONDS)
+        {
+            self.chosen = None;
+        }
         let (pages, crawls) = (self.lit_pages.any(now), self.lit_crawls.any(now));
-        if pages || crawls {
+        if pages || crawls || self.swept.is_some() || self.chosen.is_some() {
             Some(0.0)
         } else {
             self.pulsing().then_some(effect::PULSE_PACE)
@@ -1869,8 +1892,9 @@ impl App {
     }
 
     /// 画面の様子（`<body>` の `data-` に書く。ブラウザの試験が読む）。
-    pub fn status(&self) -> BTreeMap<&'static str, String> {
-        let screen = match &self.screen {
+    /// 今の画面の名（画面の様子の欄 `screen` の値）。
+    fn screen_name(&self) -> &'static str {
+        match &self.screen {
             Some(Screen::Crawls) => "crawls",
             Some(Screen::Crawl(_)) => "crawl",
             Some(Screen::Start) => "start",
@@ -1888,7 +1912,21 @@ impl App {
             Some(Screen::Wacz { .. }) => "wacz",
             Some(Screen::Trace { .. }) => "trace",
             None => "lost",
+        }
+    }
+
+    /// 移りを見分ける、今の場面（見せ方と、画面の名。クロールの一覧と 1 つ・変化の一覧と 1 回は、同じ場面）。
+    fn scene(&self) -> (View, &'static str) {
+        let screen = match self.screen_name() {
+            "crawl" => "crawls",
+            "change" => "changes",
+            name => name,
         };
+        (self.shown_view(), screen)
+    }
+
+    pub fn status(&self) -> BTreeMap<&'static str, String> {
+        let screen = self.screen_name();
         let session = match self.session {
             Session::Checking => "checking",
             Session::Off => "off",
@@ -1933,6 +1971,20 @@ impl App {
             (
                 "pulse",
                 if self.pulsing() { "on" } else { "off" }.to_owned(),
+            ),
+            // 効果: 移り（場面が替わった時の線）が走っているかと、選びの効果が出ている物（クロールか、ページ）。
+            (
+                "sweep",
+                if self.swept.is_some() { "on" } else { "off" }.to_owned(),
+            ),
+            (
+                "chosen",
+                match &self.chosen {
+                    Some((Chosen::Crawl(_), _)) => "crawl",
+                    Some((Chosen::Page(_), _)) => "page",
+                    None => "",
+                }
+                .to_owned(),
             ),
             // 空間のカメラ: 縦の軸の回りの角・見下ろす角・寄り（枠に収まる離れに掛ける数）。
             (
@@ -2171,8 +2223,17 @@ impl App {
     /// 描く。時も進める（訊き直す時が来たら、頼みを積み、次の時に描き直しを頼む）。
     pub fn ui(&mut self, ui: &mut Ui) {
         let now = ui.input(|input| input.time);
+        let asks = self.tick(now);
+        // 見せ方か、画面が替わった: 移りを始める（初めの描きと、動きを切っている時は、始めない）。
+        let scene = self.scene();
+        if self.scene != Some(scene) {
+            if self.scene.is_some() && self.motion() {
+                self.swept = Some(now);
+            }
+            self.scene = Some(scene);
+        }
         // 次に描く時: 訊き直す時と、効果が動く時の、早い方。
-        let waits = [self.tick(now), self.effect_wait(now)];
+        let waits = [asks, self.effect_wait(now)];
         if let Some(wait) = waits.into_iter().flatten().reduce(f64::min) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -2266,14 +2327,18 @@ impl App {
         let lit = (
             std::mem::take(&mut self.lit_pages),
             std::mem::take(&mut self.lit_crawls),
+            self.chosen.take(),
         );
         let fx = Fx {
             now,
             motion,
             pages: &lit.0,
             crawls: &lit.1,
+            chosen: lit.2.as_ref(),
         };
-        CentralPanel::default().show(ui, |ui| match &self.screen {
+        // 空間で、選んだページが替わったかを、描いた後に見る（選びの効果）。
+        let picked_before = self.space.picked.clone();
+        let central = CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
                     // 開いているクロールが、見ているクロールの時だけ、読めた物を渡す。
@@ -2414,7 +2479,21 @@ impl App {
                 ui.label(text::lost(self.lang));
             }
         });
-        (self.lit_pages, self.lit_crawls) = lit;
+        (self.lit_pages, self.lit_crawls, self.chosen) = lit;
+        // 移り: 描いた物の上を、光の線が 1 度走る。
+        if let Some(through) = self
+            .swept
+            .and_then(|since| effect::through(since, effect::SWEEP_SECONDS, now))
+        {
+            views::sweep(ui.ctx(), central.response.rect, palette, through);
+        }
+        if motion
+            && self.space.picked != picked_before
+            && let Some(page) = &self.space.picked
+        {
+            self.chosen = Some((Chosen::Page(page.clone()), now));
+            ui.ctx().request_repaint();
+        }
         if entered {
             self.submit();
             // 送らなかった時（読めない命令・使い方）は、続けて打てるように、行へ戻す。送った時は、答えを受けてから戻す
@@ -2426,6 +2505,10 @@ impl App {
             // 見るクロールを替える。本物なら、次の回の時計が、そのクロールのページを訊く。選んだクロールを、URL にも書く
             // （履歴は増やさない。id が URL に書ける形の時だけ）。
             self.data.choose(index);
+            // 選びの効果（選んだクロールの枠が、広がりながら消える）。
+            if let Some(crawl) = self.data.watched().filter(|_| motion) {
+                self.chosen = Some((Chosen::Crawl(crawl.key.clone()), now));
+            }
             // id が URL に書ける形でない時は、クロールの一覧の URL に戻す（前に選んだクロールの URL を残さない）。
             let screen = match self.data.watched() {
                 Some(crawl) if is_id(&crawl.key) => Screen::Crawl(crawl.key.clone()),

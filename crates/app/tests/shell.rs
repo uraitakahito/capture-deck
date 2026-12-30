@@ -954,6 +954,66 @@ fn 脈は_クロールを出す画面でだけ打ち_灯っている物は_ど�
     shown.get_by_label("DETAIL / 00000000");
 }
 
+/// 1 回の描きを 1/60 秒にした、試験の枠（短い効果を、途中で見る。いつもの枠は、1 回が 1/4 秒）。
+fn fine(app: App) -> Harness<'static, App> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, app: &mut App| app.ui(ui), app);
+    harness.run_steps(3);
+    harness
+}
+
+/// 効果の様子（移りが走っているか・選びの効果が出ている物）。
+fn moves(shown: &Harness<'static, App>) -> (String, String) {
+    let status = shown.state().status();
+    (status["sweep"].clone(), status["chosen"].clone())
+}
+
+#[test]
+fn 場面を替えると_移りが_1_度走り_選ぶと_選びの効果が出る() {
+    let (on, off, none) = ("on".to_owned(), "off".to_owned(), String::new());
+    let mut shown = fine(watching(2));
+    // 初めの描きでは、走らない。
+    assert_eq!(moves(&shown), (off.clone(), none.clone()));
+    // 見せ方を替えると、走る。0.3 秒で、終わる。
+    shown.get_by_label("空間").click();
+    shown.run_steps(3);
+    assert_eq!(moves(&shown).0, on);
+    shown.run_steps(30);
+    assert_eq!(moves(&shown).0, off);
+    // 走り終えたら、効果のための描き直しは、頼まない（脈の間に戻る）。
+    let now = 100.0;
+    assert_eq!(shown.state_mut().effect_wait(now), Some(PULSE_PACE));
+    // 表の中で、画面を移っても、走る。
+    shown.get_by_label("表").click();
+    shown.run_steps(40);
+    shown.get_by_label("アーカイブ").click();
+    shown.run_steps(3);
+    assert_eq!(moves(&shown).0, on);
+    shown.run_steps(40);
+    shown.get_by_label("クロール").click();
+    shown.run_steps(40);
+    assert_eq!(moves(&shown), (off.clone(), none.clone()));
+    // クロールを選ぶと、選びの効果が出る（同じ画面なので、移りは走らない）。1.2 秒で、落ち着く。
+    shown.get_by_label("00000001").click();
+    shown.run_steps(3);
+    assert_eq!(moves(&shown), (off.clone(), "crawl".to_owned()));
+    shown.run_steps(90);
+    assert_eq!(moves(&shown), (off.clone(), none.clone()));
+
+    // 動きを切ると、移りも、選びの効果も、出ない。
+    shown.get_by_label("動き").click();
+    shown.run_steps(3);
+    shown.get_by_label("00000000").click();
+    shown.run_steps(3);
+    shown.get_by_label("卓").click();
+    shown.run_steps(3);
+    assert_eq!(moves(&shown), (off, none));
+    assert_eq!(shown.state_mut().effect_wait(200.0), None);
+}
+
 #[test]
 fn 読み直しで変わった事が_出来事の流れに出る() {
     let mut app = watching(2);

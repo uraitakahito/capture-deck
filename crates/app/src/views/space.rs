@@ -380,6 +380,15 @@ pub fn show(
         let radius = radius_of(index, depth);
         if Some(index) == picked {
             painter.circle_stroke(at, radius + 5.0, Stroke::new(2.0, palette.fg));
+            // 選んだ時は、輪が、外へ広がりながら消える。
+            let glint = fx.chose_page(&data.pages[index].key);
+            if glint > 0.0 {
+                painter.circle_stroke(
+                    at,
+                    radius + 5.0 + 24.0 * (1.0 - glint),
+                    Stroke::new(1.5, palette.fg.gamma_multiply(glint)),
+                );
+            }
         } else if Some(index) == hovered {
             painter.circle_stroke(at, radius + 3.0, Stroke::new(1.0, color));
         }
