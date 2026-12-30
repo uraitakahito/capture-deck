@@ -2261,6 +2261,8 @@ impl App {
         let mut recheck = false;
         let mut link = None;
         // 灯っている物は、描く間だけ、殻から取り出して渡す（描く所は、殻の、ほかの欄を書き替える）。描いた後に、戻す。
+        // **描く間は、灯さない**（灯すのは、答えを受ける [`App::tell`] だけで、答えは、描く回の外で届く）: 描く間に
+        // 灯した物は、戻す時に、捨てられる。描く間に答えを受ける道を足す時は、ここを直す。
         let lit = (
             std::mem::take(&mut self.lit_pages),
             std::mem::take(&mut self.lit_crawls),
