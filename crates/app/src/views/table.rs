@@ -582,25 +582,40 @@ fn live_detail(
                         }
                     }
                     // 取り込みを頼んだページは、経緯を持つ（クロールの id と、ページの id が、URL に書ける形の時）。
-                    if let Some(crawl) = crawl.filter(|crawl| {
-                        row.traced
-                            && capture_deck_core::screen::is_id(crawl)
-                            && capture_deck_core::links::is_page(&row.id)
-                    }) {
-                        let trace = RichText::new(t(lang, "経緯", "trace")).small();
-                        if ui.link(trace).clicked() {
-                            acts.go = Some(Screen::Trace {
-                                crawl: crawl.to_owned(),
-                                page: row.id.clone(),
-                            });
+                    let trace = crawl
+                        .filter(|crawl| {
+                            row.traced
+                                && capture_deck_core::screen::is_id(crawl)
+                                && capture_deck_core::links::is_page(&row.id)
+                        })
+                        .map(|crawl| Screen::Trace {
+                            crawl: crawl.to_owned(),
+                            page: row.id.clone(),
+                        });
+                    if let Some(trace) = &trace {
+                        let name = RichText::new(t(lang, "経緯", "trace")).small();
+                        if ui.link(name).clicked() {
+                            acts.go = Some(trace.clone());
                         }
                     }
                     if let Some(reason) = &row.reason {
                         ui.label(RichText::new(reason).color(color).small());
                     }
+                    // ログの、気を付ける行・誤りの行の数。押すと、経緯の画面のログを、その行だけに絞って開く。
                     if row.errors > 0 || row.warnings > 0 {
                         let counts = format!("error {} · warn {}", row.errors, row.warnings);
-                        ui.label(RichText::new(counts).color(palette.warn).small());
+                        let counts = RichText::new(counts).color(palette.warn).small();
+                        match trace {
+                            Some(trace) => {
+                                if ui.link(counts).clicked() {
+                                    acts.go = Some(trace);
+                                    acts.log_trouble = true;
+                                }
+                            }
+                            None => {
+                                ui.label(counts);
+                            }
+                        }
                     }
                     ui.add(egui::Label::new(RichText::new(&row.url).small()).truncate())
                         .on_hover_text(&row.url);

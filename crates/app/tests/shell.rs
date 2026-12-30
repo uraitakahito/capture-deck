@@ -8122,3 +8122,65 @@ fn クロールの様子は_段の送り直しを言い_1_つの_wacz_に包ん�
     assert!(shown.query_by_label_contains("包んで落とす").is_none());
     assert!(shown.query_by_label_contains("Windmill").is_none());
 }
+
+#[test]
+fn ページの表の_ログの数から_経緯のログを_絞って開く() {
+    let crawl = crawl_key(0);
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    let pages = serde_json::json!({ "pages": [
+        { "id": "41", "url": "https://example.com/", "depth": 0, "state": "captured", "taskId": "t1", "logCounts": { "warn": 2, "error": 1 } },
+        { "id": "42", "url": "https://example.com/b", "depth": 1, "state": "captured", "logCounts": { "warn": 1, "error": 0 } },
+    ], "next": null });
+    tell_rows(&mut app, 0, Ok(pages.to_string()));
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    // 取り込みを頼んでいないページ（経緯を持たない）の数は、link にしない。
+    shown.get_by_label("error 0 · warn 1").click();
+    shown.run_steps(3);
+    assert_ne!(shown.state().status()["screen"], "trace");
+    // 数を押すと、そのページの経緯へ移る。
+    shown.get_by_label("error 1 · warn 2").click();
+    shown.run_steps(3);
+    // 描く回が、その場で、経緯も訊く（URL を進める頼みと、読みの頼みが、同じ束に在る）。
+    let effects = taken(shown.state_mut());
+    assert!(effects.contains(&Effect::Visit(format!("/trace/{crawl}/41?view=table"))));
+    let turn = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic: Topic::Trace,
+                turn,
+                ..
+            }) => Some(*turn),
+            _ => None,
+        })
+        .expect("経緯を訊いている");
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::Trace, turn, Ok(trace_json())));
+    shown.run_steps(3);
+    // ログは、気を付ける行と、誤りの行だけに絞ってある（段に入った info の行は、出ない）。
+    shown.get_by_label("ログ 6");
+    assert!(shown.query_by_label_contains("step navigate").is_none());
+    assert!(shown.query_all_by_label_contains("console text").count() >= 2);
+    // 「経緯」の link から移った時は、絞らない。
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    tell_rows(&mut app, 0, Ok(pages.to_string()));
+    let mut shown = harness(app);
+    shown.get_by_label("経緯").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(2.0);
+    let asked = trace_reads(shown.state_mut());
+    let Some((_, turn, _)) = asked.iter().find(|(topic, _, _)| *topic == Topic::Trace) else {
+        panic!("経緯を訊いていない: {asked:?}");
+    };
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::Trace, *turn, Ok(trace_json())));
+    shown.run_steps(3);
+    assert!(shown.query_by_label_contains("step navigate").is_some());
+}

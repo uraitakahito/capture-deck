@@ -2102,6 +2102,7 @@ impl App {
         let mut pressed = None;
         let mut entered = false;
         let mut wanted = None;
+        let mut log_trouble = false;
         let mut more = false;
         let mut start = false;
         // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
@@ -2189,6 +2190,7 @@ impl App {
                         views::table::show(ui, self.lang, palette, &self.data, screen, panes);
                     pressed = acts.chosen;
                     wanted = acts.go;
+                    log_trouble = acts.log_trouble;
                     more = acts.more;
                     start = acts.start;
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
@@ -2310,6 +2312,10 @@ impl App {
         }
         if let Some(screen) = wanted {
             self.go(screen);
+            // ページの表の、ログの数から移った時は、経緯の画面のログを、気を付ける行と、誤りの行だけに絞る。
+            if log_trouble && matches!(self.screen, Some(Screen::Trace { .. })) {
+                self.screens.trace.log_trouble = true;
+            }
             ui.ctx().request_repaint();
         }
         if chosen != view {
