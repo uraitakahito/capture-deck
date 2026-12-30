@@ -555,10 +555,12 @@ impl App {
             Some(Screen::Crawl(id)) => {
                 self.data.follow(id.clone());
                 self.screens.decided.open();
+                self.screens.fixing.open();
             }
             Some(Screen::Crawls) => {
                 self.data.unfollow();
                 self.screens.decided.open();
+                self.screens.fixing.open();
             }
             Some(Screen::Archives) => self.shelf.stale = true,
             Some(Screen::Archive(id)) => {
@@ -863,6 +865,7 @@ impl App {
         self.ask_wacz();
         self.ask_trace();
         self.ask_decided();
+        self.ask_fix();
         // 時を待つ読みが 3 つ（予定・リンクの構成・書きかけの TypeScript の確かめ）。いちばん早い時刻に、起こしてもらう。
         let waits = [
             self.ask_run(),
@@ -885,6 +888,7 @@ impl App {
         let traced = self.act_trace();
         let decided = self.act_decided();
         let ran = self.act_run();
+        let fixed = self.act_fix();
         searched
             || exempted
             || scheduled
@@ -895,6 +899,7 @@ impl App {
             || traced
             || decided
             || ran
+            || fixed
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1129,8 +1134,10 @@ impl App {
                 Topic::RobotsTxt => self.tell_robots_txt(turn, result),
                 Topic::RunScripts => self.tell_run_scripts(turn, result),
                 Topic::RunBack => self.tell_run_back(turn, result),
+                Topic::Diagnostics => self.tell_diagnostics(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::RunCheck
+                | Topic::Fix
                 | Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
                 | Topic::ScheduleAct
@@ -1148,9 +1155,11 @@ impl App {
                 Topic::ScheduleCreate => self.tell_schedule_created(turn, result),
                 Topic::HistorySummary => self.tell_history_summary(turn, result),
                 Topic::RunCheck => self.tell_run_check(turn, result),
+                Topic::Fix => self.tell_fix(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
                 Topic::RunScripts
                 | Topic::RunBack
+                | Topic::Diagnostics
                 | Topic::Search
                 | Topic::Exemptions
                 | Topic::ExemptionsMe

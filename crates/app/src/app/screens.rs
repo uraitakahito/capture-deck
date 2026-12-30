@@ -10,6 +10,7 @@
 pub mod changes;
 pub mod decided;
 pub mod exemptions;
+pub mod fix;
 pub mod history;
 pub mod links;
 pub mod run;
@@ -86,6 +87,10 @@ pub enum Topic {
     RunCheck,
     /// 「欄に戻す」の、このクロール専用の script の TypeScript（`GET /api/crawls/<id>/inline/<名前>`）。
     RunBack,
+    /// 型で落ちたクロールの、取り直した型の誤り（`GET /api/crawls/<id>/diagnostics`）。
+    Diagnostics,
+    /// このクロール専用の script の直し方を、Claude に訊く（`POST /api/crawls/<id>/inline/<名前>/fix`）。
+    Fix,
 }
 
 /// 画面が読む先。
@@ -221,6 +226,7 @@ pub struct Screens {
     pub trace: trace::Trace,
     pub decided: decided::Decided,
     pub run: run::RunForm,
+    pub fixing: fix::Fixing,
 }
 
 #[cfg(test)]

@@ -24,6 +24,9 @@
 //! 「新しいクロール」の、走らせるもの（capture scripts）の欄の決め（起点のホスト名・既定の顔ぶれ・走る順・送る
 //! `scripts` と `variables`・宣言・大きさ・型の検査を外す印・下敷き）も、`public/start.js` と並べる。
 //!
+//! 型で落ちたクロールの、型の誤りと、直し方の決め（失敗の文の見分け・道が無い 404・誤りの行・直し方を訊けるか・差分の
+//! 行の番号・断りの色）も、`public/fix.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -37,6 +40,7 @@ use capture_deck_core::command::{self, Form, Preset, Rule};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::decisions;
 use capture_deck_core::exemptions;
+use capture_deck_core::fix::{self, Diagnosis};
 use capture_deck_core::history;
 use capture_deck_core::ledger;
 use capture_deck_core::links;
@@ -3452,6 +3456,128 @@ fn 走らせるものの欄の_顔ぶれ_順_送る_scripts_と変数_宣言_大
                 }
                 _ => assert_eq!(ours, theirs, "{name}[{at}]"),
             }
+        }
+    }
+}
+
+#[test]
+fn 型の誤りと直し方の_見分け_行_差分_断りの色は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let errors = json!([
+        "compile 422 CompileFailed: inline-probe(2,18): error TS2304",
+        "[level 0] compile 422 CompileFailed: x",
+        "[a]\n\t compile 422 z",
+        "x] compile 422 y",
+        "]compile 422 ",
+        "",
+        "the crawl could not start",
+        "compile 500 Internal",
+        "precompile 422 x",
+        "said: compile 422 x",
+        "compile 422",
+        "[a] b compile 422 c",
+    ]);
+    // [状態, 本文]。
+    let routes = json!([
+        [404, { "message": "Route POST:/api/crawls/x/inline/y/fix not found", "error": "Not Found", "statusCode": 404 }],
+        [404, { "error": "not found" }],
+        [404, {}],
+        [400, { "message": "Route x" }],
+        [404, { "message": "route lower" }],
+    ]);
+    let diagnoses = json!([
+        { "typescript": "5.9.3", "diagnostics": [
+            { "code": "TS2304", "message": "Cannot find name 'x'.", "line": 2, "col": 18, "script": "inline-probe" },
+            { "code": "TS1005", "message": "';' expected.", "line": 7, "script": "inline-probe" },
+            { "code": 2322, "message": "lib", "file": "lib.dom.d.ts", "col": 3 },
+            { "code": "TS1", "message": "nowhere" },
+        ] },
+        { "typescript": "5.9.3", "diagnostics": [
+            { "code": "BH0001", "message": "missing variable query" },
+            { "code": "TS2304", "message": "x", "line": 1, "col": 1, "script": "inline-probe" },
+        ] },
+        { "typescript": "5.9.3", "diagnostics": [{ "code": "TS1", "message": "other", "line": 1, "col": 1, "script": "autoscroll" }] },
+        { "diagnostics": [] },
+        { "typescript": 6, "hostTypes": "7", "diagnostics": [] },
+    ]);
+    let edits = json!([
+        [{ "from": 2, "to": 2, "before": ["b"], "after": ["B", "B2"] }, { "from": 4, "to": 5, "before": ["d", "e"], "after": ["d"] }, { "from": 9, "to": 9, "before": ["x"], "after": [] }, { "from": 12, "to": 12, "before": [], "after": ["y", "z"] }],
+        [],
+        [{ "from": 1, "to": 3, "before": ["a", "b", "c"], "after": ["A"] }, { "from": 5, "to": 5, "before": ["e"], "after": ["E"] }],
+    ]);
+    // 断りの状態（本文は、道が無い 404・月の上限・ほか）。
+    let refused = json!([
+        [409, { "error": "scripts compile" }],
+        [422, { "error": "no fix passed the checks", "rounds": 3, "usage": { "usd": 0.5 } }],
+        [429, { "error": "claude budget exhausted", "spentUsd": 1.25, "budgetUsd": 5 }],
+        [429, { "error": "too many" }],
+        [502, { "error": "claude unreachable" }],
+        [404, { "error": "not found" }],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { errors, routes, diagnoses, edits, refused } = JSON.parse(input);
+        console.log(JSON.stringify({
+          errors: errors.map((error) => m.failedOnTypes(error)),
+          routes: routes.map(([status, body]) => m.routeMissing(status, body)),
+          diagnoses: diagnoses.map((body) => {
+            const said = m.diagnosisOf(200, body);
+            return {
+              kind: said.kind,
+              typescript: said.typescript,
+              rows: (said.rows ?? []).map((row) => [row.script ?? null, row.where, row.at, row.code, row.message]),
+              lacks: m.lacksValues(said),
+              probe: m.hasErrorsIn(said, "inline-probe"),
+              autoscroll: m.hasErrorsIn(said, "autoscroll"),
+            };
+          }),
+          edits: edits.map((list) => m.diffOf(list).map((hunk) => hunk.lines.map((line) => [line.sign, line.no, line.text]))),
+          refused: refused.map(([status, body]) => m.fixAnswer(status, body).kind),
+        }));
+    "#;
+    let input = json!({ "errors": errors, "routes": routes, "diagnoses": diagnoses, "edits": edits, "refused": refused });
+    let theirs = node(&dir, "fix.js", script, &input);
+
+    let each = |value: &Value| value.as_array().expect("並び").clone();
+    let ours = json!({
+        "errors": each(&errors).iter().map(|error| fix::failed_on_types(error.as_str().expect("字"))).collect::<Vec<_>>(),
+        "routes": each(&routes).iter().map(|route| {
+            let status = u16::try_from(route[0].as_u64().expect("数")).expect("状態");
+            history::route_missing(status, &route[1].to_string())
+        }).collect::<Vec<_>>(),
+        "diagnoses": each(&diagnoses).iter().map(|body| {
+            let read = fix::diagnosis(&body.to_string()).expect("読める");
+            let (kind, typescript, rows) = match &read {
+                Diagnosis::Errors { typescript, rows } => ("errors", typescript.clone(), rows.clone()),
+                Diagnosis::Clean { typescript } => ("clean", typescript.clone(), Vec::new()),
+            };
+            json!({
+                "kind": kind,
+                "typescript": typescript,
+                "rows": rows.iter().map(|row| json!([row.script, row.place, row.at, row.code, row.message])).collect::<Vec<_>>(),
+                "lacks": read.lacks_values(),
+                "probe": read.has_errors_in("inline-probe"),
+                "autoscroll": read.has_errors_in("autoscroll"),
+            })
+        }).collect::<Vec<_>>(),
+        "edits": each(&edits).iter().map(|list| {
+            // 直しの範囲は、直し方の答えの読み方（`fixed`）を通して読む。
+            let read = fix::fixed(&json!({ "edits": list }).to_string()).expect("読める");
+            fix::diff(&read.edits).iter().map(|hunk| {
+                hunk.lines.iter().map(|line| json!([if line.added { "+" } else { "-" }, line.no, line.text])).collect::<Vec<_>>()
+            }).collect::<Vec<_>>()
+        }).collect::<Vec<_>>(),
+        "refused": each(&refused).iter().map(|one| {
+            let status = u16::try_from(one[0].as_u64().expect("数")).expect("状態");
+            if fix::soft_refusal(status) { "warn" } else { "bad" }
+        }).collect::<Vec<_>>(),
+    });
+    for name in ["errors", "routes", "diagnoses", "edits", "refused"] {
+        let (ours, theirs) = (each(&ours[name]), each(&theirs[name]));
+        assert_eq!(ours.len(), theirs.len(), "{name}");
+        for (at, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+            assert_eq!(ours, theirs, "{name}[{at}]");
         }
     }
 }

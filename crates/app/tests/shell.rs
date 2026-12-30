@@ -8908,3 +8908,302 @@ fn 作り物のデータでは_作り物の_capture_scripts_を選べ_書きか�
     shown.get_by_label("selector");
     shown.get_by_label("読み込みを待つ画像の selector（作り物の説明）");
 }
+
+/// 型の検査で落ちたクロールの詳細を開いた形（このクロール専用の script が 1 本。中身は、アーカイブに残さなかった）。
+/// 型の誤りを取り直す頼み（番号）も返す。
+fn failed_ready() -> (App, u32) {
+    let crawl = crawl_key(0);
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    taken(&mut app);
+    app.tick(1.0);
+    taken(&mut app);
+    let mut detail: serde_json::Value = serde_json::from_str(&detail_json(0)).expect("JSON");
+    detail["error"] =
+        "compile 422 CompileFailed: inline-probe(2,18): error TS2304: Cannot find name 'x'.".into();
+    detail["scripts"] = serde_json::json!([
+        { "id": "autoscroll", "version": 2, "phase": "behavior", "sha256": "c9956819ffea11aa", "sites": [],
+          "archive": "source", "alias": null },
+        { "id": "inline-probe", "version": 1, "phase": "behavior", "sha256": "dd00", "sites": [],
+          "archive": "digest", "alias": "hidden-1", "inline": { "name": "probe", "phase": "behavior", "bytes": 40 } },
+    ]);
+    tell_crawl(&mut app, 0, Ok(detail.to_string()));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 1, None)));
+    // 型の検査で落ちたクロールなので、型の誤りを、取り直す（Claude は、呼ばない）。
+    app.tick(2.0);
+    let asked: Vec<(Topic, u32, String)> = reads(&mut app)
+        .into_iter()
+        .filter(|(topic, _, _)| *topic == Topic::Diagnostics)
+        .collect();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, _, target)| target.as_str())
+            .collect::<Vec<_>>(),
+        [format!("/api/crawls/{crawl}/diagnostics").as_str()]
+    );
+    (app, asked[0].1)
+}
+
+/// 取り直した、型の誤りの答え（このクロール専用の script に 2 件）。
+const DIAGNOSTICS: &str = r#"{"typescript":"5.9.3","diagnostics":[
+    {"code":"TS2304","message":"Cannot find name 'x'.","line":2,"col":18,"script":"inline-probe"},
+    {"code":"TS1005","message":"';' expected.","line":7,"script":"inline-probe"}]}"#;
+
+/// 積んだ頼みのうち、直し方を訊く頼み（番号・行き先・本文）。
+fn fix_asks(app: &mut App) -> Vec<(u32, String, String)> {
+    writes(app)
+        .into_iter()
+        .filter(|(topic, _, _, _)| *topic == Topic::Fix)
+        .map(|(_, turn, target, body)| (turn, target, body))
+        .collect()
+}
+
+#[test]
+fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊いて_直した版を欄に戻せる() {
+    let crawl = crawl_key(0);
+    let (mut app, turn) = failed_ready();
+    app.tell(read_answer(
+        Topic::Diagnostics,
+        turn,
+        Ok(DIAGNOSTICS.to_owned()),
+    ));
+    let mut shown = harness(app);
+    for said in [
+        "型の誤り（組み合わせを ts-compile-service に送り直した。TypeScript 5.9.3・2 件）",
+        "2:18",
+        "TS2304",
+        "Cannot find name 'x'.",
+        "';' expected.",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 取り直せた答えは、使い回す（もう訊かない）。
+    shown.state_mut().tick(3.0);
+    assert!(
+        !reads(shown.state_mut())
+            .iter()
+            .any(|(topic, _, _)| *topic == Topic::Diagnostics)
+    );
+    // 直し方を訊く: 押した時だけ、Claude を呼ぶ。本文は、空の JSON。
+    taken(shown.state_mut());
+    press(&mut shown, "probe の直し方を訊く");
+    let asked = fix_asks(shown.state_mut());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, target, body)| (target.as_str(), body.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            format!("/api/crawls/{crawl}/inline/probe/fix").as_str(),
+            "{}"
+        )]
+    );
+    // 答えを待つ間は、もう 1 度押しても、2 つ目を送らない。待っている事は、画面を離れて戻っても、覚えている。
+    shown.get_by_label("probe の直し方を訊いています…");
+    shown.state_mut().ask_for_fix("probe");
+    assert_eq!(fix_asks(shown.state_mut()), []);
+    shown.state_mut().open("/archives", "?view=table");
+    shown.run_steps(3);
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.run_steps(3);
+    shown.get_by_label("probe の直し方を訊いています…");
+    assert_eq!(fix_asks(shown.state_mut()), []);
+    // 通った直し: 検査に使った版・回数と費用・直した誤りの訳・差分（消した行と、足した行。行の番号つき）。
+    let fixed = serde_json::json!({
+        "rounds": 2, "source": "a\nB\nB2\nd\n", "usage": { "usd": 0.01234 },
+        "compiled": { "typescript": "5.9.3", "hostTypes": "7" },
+        "notes": [{ "code": "TS2304", "line": 2, "why": "名前を直した" }],
+        "edits": [{ "from": 2, "to": 2, "before": ["b"], "after": ["B", "B2"] }, { "from": 4, "to": 5, "before": ["d", "e"], "after": ["d"] }],
+    });
+    shown
+        .state_mut()
+        .tell(wrote(Topic::Fix, asked[0].0, Ok(fixed.to_string())));
+    shown.run_steps(3);
+    for said in [
+        "TypeScript 5.9.3・受け皿の型 7 の検査に通った直し（2 往復・$0.0123）",
+        "TS2304（2 行目）: 名前を直した",
+        "2 行目",
+        "   2 - b",
+        "   2 + B",
+        "   3 + B2",
+        "4〜5 行目",
+        "   5 - e",
+        "   5 + d",
+        "確かめたのは型だけです。動きは差分を読み、撮って確かめてください",
+        "probe の直し方をもう 1 度訊く",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 新しいクロールの欄に、書きかけが在る時は、黙って置き換えずに、訊く。
+    write_inline(shown.state_mut(), "mine");
+    taken(shown.state_mut());
+    press(&mut shown, "直した版を欄に戻す");
+    assert!(
+        !taken(shown.state_mut())
+            .iter()
+            .any(|effect| matches!(effect, Effect::Visit(_)))
+    );
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（1 行）があります。");
+    press(&mut shown, "置き換えない");
+    assert!(
+        shown
+            .query_by_label_contains("書きかけの TypeScript")
+            .is_none()
+    );
+    assert_eq!(shown.state().run_form().inline.source, "mine");
+    press(&mut shown, "直した版を欄に戻す");
+    taken(shown.state_mut());
+    press(&mut shown, "直した版で置き換える");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    assert_eq!(shown.state().run_form().inline.source, "a\nB\nB2\nd\n");
+    // 欄が空なら、訊かずに、戻す。
+    write_inline(shown.state_mut(), "");
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.run_steps(3);
+    // 直した版を欄に戻す: 名前・走る時・「中身をアーカイブに残さない」は、元のクロールのまま。TypeScript だけ、直した物。
+    taken(shown.state_mut());
+    press(&mut shown, "直した版を欄に戻す");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    let run = shown.state().run_form().clone();
+    assert_eq!(
+        (
+            run.inline.name.as_str(),
+            run.inline.preload,
+            run.inline.hidden,
+            run.inline.source.as_str()
+        ),
+        ("probe", false, true, "a\nB\nB2\nd\n")
+    );
+}
+
+#[test]
+fn 直し方を断られたら_訳と_断った案を出し_道が無い配備では_そう言う() {
+    let ask = || {
+        let (mut app, turn) = failed_ready();
+        app.tell(read_answer(
+            Topic::Diagnostics,
+            turn,
+            Ok(DIAGNOSTICS.to_owned()),
+        ));
+        app.ask_for_fix("probe");
+        let asked = fix_asks(&mut app);
+        assert_eq!(asked.len(), 1);
+        (app, asked[0].0)
+    };
+    // 通る案が無かった: 回数と費用・断った案の訳。
+    let (mut app, turn) = ask();
+    app.tell(wrote(
+        Topic::Fix,
+        turn,
+        refused_with(
+            422,
+            r#"{"error":"no fix passed the checks","rounds":3,"usage":{"usd":0.5},"refusals":["changes behaviour","adds any"]}"#,
+        ),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("422 — no fix passed the checks（3 往復・$0.5000）");
+    shown.get_by_label("断った案: changes behaviour ／ adds any");
+    shown.get_by_label("probe の直し方をもう 1 度訊く");
+    assert!(shown.query_by_label("直した版を欄に戻す").is_none());
+    // 月の上限: 使った額と、上限。Claude は、呼んでいない。
+    let (mut app, turn) = ask();
+    app.tell(wrote(
+        Topic::Fix,
+        turn,
+        refused_with(
+            429,
+            r#"{"error":"claude budget exhausted","spentUsd":1.25,"budgetUsd":5}"#,
+        ),
+    ));
+    harness(app).get_by_label(
+        "429 — claude budget exhausted（この月 $1.2500・上限 $5。Claude は呼んでいません）",
+    );
+    // 道が無い（Claude の鍵の無い配備）: 行が無い時の 404 とは、言い分ける。
+    let (mut app, turn) = ask();
+    app.tell(wrote(
+        Topic::Fix,
+        turn,
+        refused_with(
+            404,
+            r#"{"message":"Route POST:/api/crawls/x/inline/probe/fix not found","error":"Not Found","statusCode":404}"#,
+        ),
+    ));
+    harness(app).get_by_label(
+        "404 — この capture-ledger では直し方を訊けません（Claude の鍵の無い配備）。Claude は呼んでいません",
+    );
+    let (mut app, turn) = ask();
+    app.tell(wrote(
+        Topic::Fix,
+        turn,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    harness(app).get_by_label("404 — not found");
+    // 古い番号の答えは、受けない（訊き直した後に届いた、前の答え）。
+    let (mut app, turn) = ask();
+    app.tell(wrote(Topic::Fix, turn + 100, Ok("{}".to_owned())));
+    harness(app).get_by_label("probe の直し方を訊いています…");
+}
+
+#[test]
+fn 型の誤りを取り直せない時は_訳を言い_足りない変数が在れば_直し方を訊かせない() {
+    // 道が無い（ts-compile の宛先の無い配備）。
+    let (mut app, turn) = failed_ready();
+    app.tell(read_answer(
+        Topic::Diagnostics,
+        turn,
+        refused_with(
+            404,
+            r#"{"message":"Route GET:/api/crawls/x/diagnostics not found","error":"Not Found","statusCode":404}"#,
+        ),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("型の誤りを取り直せません: 404 — この capture-ledger では、型の誤りを取り直せません（ts-compile の宛先の無い配備）");
+    assert!(shown.query_by_label("probe の直し方を訊く").is_none());
+    // 訊けなかった: 訳を言う。クロールの画面を開き直すと、もう 1 度訊く。
+    let (mut app, turn) = failed_ready();
+    app.tell(read_answer(
+        Topic::Diagnostics,
+        turn,
+        refused_with(503, r#"{"error":"ts-compile unreachable"}"#),
+    ));
+    app.tick(3.0);
+    assert!(
+        !reads(&mut app)
+            .iter()
+            .any(|(topic, _, _)| *topic == Topic::Diagnostics)
+    );
+    let mut shown = harness(app);
+    shown.get_by_label("型の誤りを取り直せません: 503 — ts-compile unreachable");
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.state_mut().tick(4.0);
+    assert!(
+        reads(shown.state_mut())
+            .iter()
+            .any(|(topic, _, _)| *topic == Topic::Diagnostics)
+    );
+    // 必須の変数が足りない: TypeScript の誤りではないので、直し方は、訊かせない。
+    let (mut app, turn) = failed_ready();
+    app.tell(read_answer(
+        Topic::Diagnostics,
+        turn,
+        Ok(r#"{"typescript":"5.9.3","diagnostics":[
+            {"code":"BH0001","message":"missing variable query"},
+            {"code":"TS2304","message":"x","line":1,"col":1,"script":"inline-probe"}]}"#
+            .to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("必須の変数が渡されていません。値を渡して始め直してください");
+    assert!(shown.query_by_label("probe の直し方を訊く").is_none());
+    // 取り直すと、通る。
+    let (mut app, turn) = failed_ready();
+    app.tell(read_answer(
+        Topic::Diagnostics,
+        turn,
+        Ok(r#"{"typescript":"5.9.4","diagnostics":[]}"#.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("取り直すと、いまの組み合わせは型を通ります（TypeScript 5.9.4）");
+    assert!(shown.query_by_label("probe の直し方を訊く").is_none());
+}
