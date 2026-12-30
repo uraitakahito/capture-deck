@@ -126,6 +126,9 @@ pub fn show(
         }
         Screen::Start => {
             let has_seeds = !panes.start.form.seed_list().is_empty();
+            // 送る本文が上限を越えた時・一覧を読めていないのに、このクロール専用の script を書いている時は、
+            // 「定期にする」も、押せない（「クロールを始める」と同じ）。
+            let stopped = panes.start.unread || panes.start.size.is_some_and(|size| size.over);
             let (allowed, screens) = (panes.start.allowed, panes.screens);
             // 走らせるものの欄を開くと、窓より長くなる。縦に巻く。
             ScrollArea::vertical()
@@ -135,7 +138,8 @@ pub fn show(
                     let run = (&mut screens.run, panes.source);
                     start::show(ui, lang, palette, panes.start, run, &mut acts);
                     let writes = &mut screens.schedules.writes;
-                    start::schedule(ui, lang, palette, (has_seeds, allowed), writes);
+                    let can = (has_seeds && !stopped, allowed);
+                    start::schedule(ui, lang, palette, can, writes);
                 });
         }
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
@@ -571,6 +575,26 @@ fn live_detail(
             }
         }
         ran_list(ui, lang, palette, (crawl, &detail.scripts), acts);
+        if let Some((name, lines)) = pane.back_ask {
+            // 書きかけを、黙って消さない: 欄が空でなければ、置き換えるかを訊く。
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(text::run_replace_ask(lang, lines))
+                        .color(palette.warn)
+                        .small(),
+                );
+                let replace = match lang {
+                    Lang::Ja => format!("{name} で置き換える"),
+                    Lang::En => format!("Replace with {name}"),
+                };
+                if ui.small_button(replace).clicked() {
+                    acts.put_back_answer = Some(true);
+                }
+                if ui.small_button(t(lang, "やめる", "Cancel")).clicked() {
+                    acts.put_back_answer = Some(false);
+                }
+            });
+        }
         if pane.back_busy {
             ui.label(
                 RichText::new(t(

@@ -28,6 +28,15 @@ struct Back {
     target: String,
 }
 
+/// 「欄に戻す」を押したが、欄に書きかけが在るので、置き換えるかを訊いている物。
+pub struct BackAsk {
+    pub crawl: String,
+    pub name: String,
+    hidden: bool,
+    /// 欄の、書きかけの行の数。
+    pub lines: usize,
+}
+
 /// 「走らせるもの」の欄の様子。
 #[derive(Default)]
 pub struct RunForm {
@@ -89,6 +98,15 @@ impl App {
             pane.run.scripts_of(scripts, &hosts),
             pane.run.variables(&declared),
         )
+    }
+
+    /// 登録済みの capture scripts の一覧を、読めていない（まだ・読めなかった）のに、このクロール専用の script を
+    /// 書いているか。**その間は、始めさせない**（「定期にする」も）: 送る `scripts` は、読めた一覧から組むので、一覧が
+    /// 無いまま送ると、書いた 1 本だけの並びになり、既定の capture scripts（起点に合うサイト用の物も）が、黙って外れる。
+    /// 書いていなければ、`scripts` を送らないので（capture-ledger が、既定を選ぶ）、止めない。
+    pub(in crate::app) fn run_unread(&self) -> bool {
+        let pane = &self.screens.run;
+        pane.run.inline.written() && (pane.catalogue.got.is_none() || pane.catalogue.said.is_some())
     }
 
     /// 表の「新しいクロール」の欄から、クロールを始める要求の中身（基本の欄に、走らせるものと、変数を足した物）。
@@ -263,7 +281,34 @@ impl App {
     /// クロール `crawl` の、このクロール専用の script `name` を、欄に戻す: TypeScript を読んでから、欄に入れて、「新しい
     /// クロール」へ移る（直して、撮り直すため）。`hidden` は、元のクロールが、中身をアーカイブに残さなかったか（戻し
     /// 忘れると、撮り直したアーカイブに、中身が残る）。
+    ///
+    /// **書きかけを、黙って消さない**: 欄が空でなければ、置き換えるかを訊く（[`App::answer_put_back`] が、答えを受ける）。
     pub fn put_back(&mut self, crawl: &str, name: &str, hidden: bool) {
+        let inline = &self.screens.run.run.inline;
+        if inline.written() {
+            self.back_said = None;
+            self.back_ask = Some(BackAsk {
+                crawl: crawl.to_owned(),
+                name: name.to_owned(),
+                hidden,
+                lines: inline.source.split('\n').count(),
+            });
+            return;
+        }
+        self.put_back_now(crawl, name, hidden);
+    }
+
+    /// 「欄に戻す」の、置き換えるかの問いに、答える（`replace` なら、TypeScript を読んで、欄を置き換える）。
+    pub fn answer_put_back(&mut self, replace: bool) {
+        let Some(ask) = self.back_ask.take() else {
+            return;
+        };
+        if replace {
+            self.put_back_now(&ask.crawl, &ask.name, ask.hidden);
+        }
+    }
+
+    fn put_back_now(&mut self, crawl: &str, name: &str, hidden: bool) {
         let Some(target) = run::inline_path(crawl, name) else {
             return;
         };

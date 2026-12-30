@@ -8571,6 +8571,116 @@ fn 上限を越えた本文は_始められない() {
     assert_eq!(starts(shown.state_mut()), []);
 }
 
+#[test]
+fn 一覧を読めていない間は_このクロール専用の_script_を入れて_始めさせない() {
+    let unread = "登録済みの capture scripts の一覧を読めていないので、このクロール専用の script を入れては始められません（一覧が無いまま送ると、既定の capture scripts が外れます）。一覧を読み直すか、TypeScript の欄を空にしてください";
+    // 一覧の答えが、まだ無い: 書いた 1 本だけの並びを送ると、既定の capture scripts が、黙って外れる。始めない。
+    let mut app = ready_to_start();
+    app.tick(1.0);
+    let asked = run_reads(&mut app);
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, "const a = 1;");
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    // 「定期にする」も、作らない（狭い顔ぶれが、予定に残り続ける）。
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // 一覧を読めなかった時も、同じ。訳は、欄を畳んでいても、出る。
+    app.tell(read_answer(
+        Topic::RunScripts,
+        asked[0].1,
+        refused_with(503, r#"{"error":"down"}"#),
+    ));
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    let mut shown = harness(app);
+    // 訳は 3 か所: 欄の上（止めている間、ずっと）・「クロールを始める」の答え・「定期にする」の答え。
+    assert_eq!(shown.get_all_by_label(unread).count(), 3);
+    // 書いていなければ、止めない（scripts を送らないので、capture-ledger が、既定の顔ぶれを選ぶ）: 欄の上の訳が、消える。
+    write_inline(shown.state_mut(), "");
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 2);
+    // 一覧を読み直して、読めたら、書いた script を入れて、始められる。
+    write_inline(shown.state_mut(), "const a = 1;");
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 3);
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 1 本が走る（既定から替えた）・このクロール専用の script あり",
+    );
+    taken(shown.state_mut());
+    press(&mut shown, "一覧を読み直す");
+    let again = run_reads(shown.state_mut());
+    assert_eq!(again.len(), 1);
+    shown.state_mut().tell(read_answer(
+        Topic::RunScripts,
+        again[0].1,
+        Ok(run_scripts_json()),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 2);
+    taken(shown.state_mut());
+    shown.state_mut().press_start();
+    assert_eq!(
+        starts(shown.state_mut())[0].0,
+        r#"{"maxDepth":0,"scripts":[{"inline":{"name":"","phase":"behavior","source":"const a = 1;"}},{"catalog":"autoscroll"}],"seeds":["https://example.com/"]}"#
+    );
+}
+
+#[test]
+fn 定期にするも_上限を越えた本文は_送らない() {
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_577));
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // ボタンも、押せない（押しても、送らない）。
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    press(&mut shown, "この中身で、定期にする");
+    assert_eq!(
+        writes(shown.state_mut())
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // 本文そのもの（上限まで、あと 10 バイト）は上限の内でも、名と cron を足すと越える時は、送る所で止めて、訳を言う。
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_428));
+    app.press_start();
+    assert_eq!(starts(&mut app).len(), 1);
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_428));
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    assert!(
+        harness(app)
+            .query_by_label_contains("バイト超えています。始められません")
+            .is_some()
+    );
+}
+
 /// 下敷きにする版の答え（設定を読む行・遷移の前・アーカイブに残さない版・サイト用）。
 fn template_json() -> String {
     serde_json::json!({
@@ -8732,6 +8842,36 @@ fn クロールの詳細は_走らせたものを出し_このクロール専用
     assert_eq!(shown.state().status()["screen"], "crawls");
     press(&mut shown, "probe を欄に戻す");
     assert!(shown.query_by_label_contains("欄に戻せません").is_none());
+
+    // 欄に書きかけが在る時は、黙って置き換えずに、訊く。「やめる」なら、読まない。
+    let mut app = ran_ready();
+    write_inline(&mut app, "mine\nline 2");
+    let mut shown = harness(app);
+    press(&mut shown, "probe を欄に戻す");
+    shown.state_mut().tick(2.0);
+    assert_eq!(run_reads(shown.state_mut()), []);
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（2 行）があります。");
+    press(&mut shown, "やめる");
+    assert!(
+        shown
+            .query_by_label_contains("書きかけの TypeScript")
+            .is_none()
+    );
+    shown.state_mut().tick(3.0);
+    assert_eq!(run_reads(shown.state_mut()), []);
+    assert_eq!(shown.state().run_form().inline.source, "mine\nline 2");
+    // 「置き換える」を押した時だけ、読んで、置き換える。
+    press(&mut shown, "probe を欄に戻す");
+    press(&mut shown, "probe で置き換える");
+    shown.state_mut().tick(4.0);
+    let asked = run_reads(shown.state_mut());
+    assert_eq!(asked.len(), 1);
+    shown.state_mut().tell(read_answer(
+        Topic::RunBack,
+        asked[0].1,
+        Ok(r#"{"name":"probe","phase":"behavior","source":"back\n","sha256":"dd00"}"#.to_owned()),
+    ));
+    assert_eq!(shown.state().run_form().inline.source, "back\n");
 
     // 読む: 走った版と、sha256 の頭を名指して、Capture scripts の画面へ。
     let mut shown = harness(ran_ready());

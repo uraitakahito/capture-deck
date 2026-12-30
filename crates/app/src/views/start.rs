@@ -94,11 +94,20 @@ pub fn show(
     // capture-ledger が言う）。
     let refused = form.follow && matches!(pane.check, Check::Read(read) if !read.ok);
     let over = pane.size.is_some_and(|size| size.over);
+    // 一覧を読めていないのに、このクロール専用の script を書いている時は、始めさせない（訳は、欄を畳んでいても、出す）。
+    if pane.unread {
+        ui.label(
+            RichText::new(text::run_unread(lang))
+                .color(palette.bad)
+                .small(),
+        );
+    }
     let can = !pane.busy
         && pane.allowed != Some(false)
         && !form.seed_list().is_empty()
         && !refused
-        && !over;
+        && !over
+        && !pane.unread;
     if ui
         .add_enabled(
             can,

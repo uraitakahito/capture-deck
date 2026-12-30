@@ -100,6 +100,8 @@ pub struct TableActs {
     /// クロールの詳細で、このクロール専用の script の「欄に戻す」を押した（クロールの id・名前・中身をアーカイブに
     /// 残さなかったか）。
     pub put_back: Option<(String, String, bool)>,
+    /// 「欄に戻す」の、置き換えるかの問いに、答えた（置き換えるか）。
+    pub put_back_answer: Option<bool>,
     /// 検証の画面で、「検証し直す」を押した。
     pub recheck: bool,
     /// 検証の画面で、仕様の節・出典の link を押した（新しいタブで開く URL）。
@@ -196,6 +198,8 @@ pub struct StartPane<'a> {
     /// 欄の下の 1 行（TypeScript の行の数・送る本文の大きさ）と、書く道の本文の上限（知らなければ、無い）。
     pub size: Option<capture_deck_core::run::Size>,
     pub limit: Option<usize>,
+    /// 登録済みの capture scripts の一覧を、読めていないのに、このクロール専用の script を書いている（始めさせない）。
+    pub unread: bool,
 }
 
 /// 表のクロールの画面の下の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
@@ -214,6 +218,8 @@ pub struct CrawlPane<'a> {
     /// 「欄に戻す」の TypeScript を、読んでいるか。読めなかった訳。
     pub back_busy: bool,
     pub back_said: Option<&'a str>,
+    /// 「欄に戻す」で、置き換えるかを訊いている物（名前と、欄の書きかけの行の数）。
+    pub back_ask: Option<(&'a str, usize)>,
 }
 
 /// ページの結末の字。
@@ -652,6 +658,7 @@ mod tests {
                         said: None,
                         size: None,
                         limit: None,
+                        unread: false,
                     },
                     archives: ArchivesPane {
                         draft: &mut capture_deck_core::archives::Conditions::default(),

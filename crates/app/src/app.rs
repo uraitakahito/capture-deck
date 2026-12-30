@@ -397,6 +397,8 @@ pub struct App {
     write_limit: Option<usize>,
     /// クロールの詳細の「欄に戻す」で、TypeScript を読めなかった訳（押し直すと、消す）。
     back_said: Option<String>,
+    /// 「欄に戻す」で、置き換えるかを訊いている物（新しいクロールの欄に、書きかけが在る時）。
+    back_ask: Option<screens::run::BackAsk>,
     /// クロールを始める要求の控え（届いたか分からない間だけ持つ。同じ本文を送り直す時に、同じ鍵を使う）。
     held: Option<Held>,
     /// 鍵の種（外の層が、起きた時に、推し当てられない字を渡す）。鍵は、種と、作った順の番号から作る。
@@ -462,6 +464,7 @@ impl App {
             held: None,
             write_limit: None,
             back_said: None,
+            back_ask: None,
             key_seed: None,
             keys_made: 0,
             now: 0.0,
@@ -1481,6 +1484,12 @@ impl App {
         if self.prompt.busy {
             return;
         }
+        // 一覧を読めていないのに、このクロール専用の script を書いている時は、始めない（既定の capture scripts が、
+        // 黙って外れる）。サインインしていない時の訳は、送る所が言う。
+        if matches!(self.session, Session::In(_)) && self.run_unread() {
+            self.say(Tone::Bad, text::run_unread(self.lang).to_owned());
+            return;
+        }
         match self.start_of_form() {
             Ok(start) => self.send(&start),
             Err(mistake) => self.say(Tone::Bad, text::form_mistake(self.lang, &mistake)),
@@ -2180,6 +2189,7 @@ impl App {
         let mut shot = None;
         let mut pack = None;
         let mut put_back = None;
+        let mut put_back_answer = None;
         // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
         let mut recheck = false;
         let mut link = None;
@@ -2199,6 +2209,12 @@ impl App {
                             now_ms: self.wall_ms,
                             back_busy,
                             back_said: self.back_said.as_deref(),
+                            // 置き換えるかの問いは、訊いたクロールを開いている時だけ、出す。
+                            back_ask: self
+                                .back_ask
+                                .as_ref()
+                                .filter(|ask| ask.crawl == opened.crawl)
+                                .map(|ask| (ask.name.as_str(), ask.lines)),
                         }
                     } else {
                         CrawlPane {
@@ -2206,6 +2222,7 @@ impl App {
                             ..CrawlPane::default()
                         }
                     };
+                    let unread = matches!(self.session, Session::In(_)) && self.run_unread();
                     // 欄の下の 1 行（送る本文の大きさ）は、「新しいクロール」を出す時だけ、数える。
                     let size = (self.screen == Some(Screen::Start)).then(|| self.start_size());
                     let starting = StartPane {
@@ -2216,6 +2233,7 @@ impl App {
                         said: self.prompt.said.as_ref(),
                         size,
                         limit: self.write_limit,
+                        unread,
                     };
                     // アーカイブを読むのは、サインインしている時だけ（作り物のデータに、アーカイブは無い）。
                     let live = matches!(self.session, Session::In(_));
@@ -2275,6 +2293,7 @@ impl App {
                     shot = acts.shot;
                     pack = acts.pack;
                     put_back = acts.put_back;
+                    put_back_answer = acts.put_back_answer;
                     recheck = acts.recheck;
                     link = acts.open;
                 }
@@ -2367,6 +2386,10 @@ impl App {
         // このクロール専用の script を、欄に戻す（TypeScript を読んでから、「新しいクロール」へ移る）。
         if let Some((crawl, name, hidden)) = put_back {
             self.put_back(&crawl, &name, hidden);
+            ui.ctx().request_repaint();
+        }
+        if let Some(replace) = put_back_answer {
+            self.answer_put_back(replace);
             ui.ctx().request_repaint();
         }
         if let Some(id) = shot {

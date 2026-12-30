@@ -2666,6 +2666,15 @@ pub fn start_too_large(lang: Lang, bytes: usize, limit: usize) -> String {
     }
 }
 
+/// 登録済みの capture scripts の一覧を、読めていないので、このクロール専用の script を入れては、始められない。
+pub fn run_unread(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "登録済みの capture scripts の一覧を読めていないので、このクロール専用の script を入れては始められません（一覧が無いまま送ると、既定の capture scripts が外れます）。一覧を読み直すか、TypeScript の欄を空にしてください",
+        "The list of registered capture scripts has not been read, so a crawl with a one-off script cannot start (sending without the list would drop the default capture scripts). Reload the list or empty the TypeScript field",
+    )
+}
+
 /// 走る順の中の、このクロール専用の script の行の名。
 pub fn run_inline_row(lang: Lang) -> &'static str {
     t(lang, "このクロール専用の script", "The one-off script")
