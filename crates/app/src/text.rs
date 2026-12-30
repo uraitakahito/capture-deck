@@ -318,6 +318,16 @@ pub fn tab_search(lang: Lang) -> &'static str {
     t(lang, "検索", "Search")
 }
 
+/// 上の帯の「その他」（並べきれないタブを入れる選び）。`marked` なら、中に数の付いたタブが在る印（●）を付ける。
+pub fn tab_more(lang: Lang, marked: bool) -> &'static str {
+    match (lang, marked) {
+        (Lang::Ja, false) => "その他 ▾",
+        (Lang::Ja, true) => "その他 ● ▾",
+        (Lang::En, false) => "More ▾",
+        (Lang::En, true) => "More ● ▾",
+    }
+}
+
 /// 検索: 訊いている。
 pub fn search_asking(lang: Lang, words: &str) -> String {
     let words: String = words.chars().take(80).collect();

@@ -13,7 +13,7 @@ use capture_deck_core::screen::Profile;
 use capture_deck_core::sound::Sound;
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// 積んだ頼みを、取り出す。**予定の、間を置いた読み（[`Topic::Schedules`]）は、除く**: サインインしている間は、どの画面
 /// でも、時計が、予定を読む（上の帯と、タブの数のため）。ほかの物を見る試験は、それを数えない。予定の読みを見る試験は、
@@ -264,10 +264,14 @@ fn サインインしていれば_名を出し_クロールの一覧を訊いて
     assert_eq!(app.status()["data"], "live");
     assert_eq!(app.status()["crawls"], "3");
 
-    let harness = harness(app);
-    harness.get_by_label("alice");
+    let mut harness = harness(app);
+    // 名乗りは、右の端の 1 つの選び。開くと、組と、サインアウトが在る。
+    assert!(harness.query_by_label("サインアウト").is_none());
+    harness.get_by_label("alice ▾").click();
+    harness.run_steps(3);
     harness.get_by_label("acme");
     harness.get_by_label("サインアウト");
+    harness.get_by_label("ライセンス");
     harness.get_by_label("capture-ledger のクロール 3 件");
     harness.get_by_label("DETAIL / 00000000");
     assert!(harness.query_by_label(SAMPLE_NOTE).is_none());
@@ -297,12 +301,16 @@ fn サインアウトを押すと_logout_へ移る頼みを積む() {
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
     taken(&mut app);
     let mut harness = harness(app);
+    harness.get_by_label("alice ▾").click();
+    harness.run_steps(3);
     harness.get_by_label("サインアウト").click();
     harness.run_steps(3);
     assert_eq!(
         taken(harness.state_mut()),
         [Effect::Go("/logout".to_owned())]
     );
+    // 選びは、押した後に閉じる。
+    assert!(harness.query_by_label("サインアウト").is_none());
 }
 
 /// server が、セッションが無い・取り直せない時に返す断り（`login` の欄を持つ）。
@@ -9762,4 +9770,123 @@ fn 型の誤りを取り直せない時は_訳を言い_足りない変数が在
     let shown = harness(app);
     shown.get_by_label("取り直すと、いまの組み合わせは型を通ります（TypeScript 5.9.4）");
     assert!(shown.query_by_label("probe の直し方を訊く").is_none());
+}
+
+/// 画面を、決まった大きさの試験の枠に載せる（上の帯に、タブを並べきれない幅を試す）。
+fn harness_sized(app: App, width: f32) -> Harness<'static, App> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(width, 800.0))
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, app: &mut App| app.ui(ui), app);
+    harness.run_steps(3);
+    harness
+}
+
+#[test]
+fn 表のタブは_上の帯に_みな並ぶ_幅_1280() {
+    let harness = opened("/crawls", "?view=table");
+    let status = harness.state().status();
+    // 作り物のデータ（サインイン無し）では、例外のタブも出る（見られる組織が無いと、まだ分からない）。
+    assert_eq!(status["tabs"], "8");
+    assert_eq!(status["tabsMore"], "0");
+    assert!(harness.query_by_label("その他 ▾").is_none());
+    // タブは、上の帯の中（名と同じ行）に在る。
+    let brand = harness.get_by_label("CAPTURE//DECK").rect();
+    let tab = harness.get_by_label("新しいクロール").rect();
+    assert!(
+        tab.min.y < brand.max.y && brand.min.y < tab.max.y,
+        "{tab:?} / {brand:?}"
+    );
+    let gap: f32 = status["tabsGap"].parse().unwrap();
+    assert!(gap >= 0.0, "{gap}");
+}
+
+#[test]
+fn 卓と空間では_タブを出さず_動きと音は押せる() {
+    for search in ["?view=deck", "?view=space"] {
+        let mut harness = opened("/crawls", search);
+        // 「クロール」は、卓の中の字と紛れるので、引かない。
+        assert!(
+            harness.query_by_label("新しいクロール").is_none(),
+            "{search}"
+        );
+        assert!(harness.query_by_label("アーカイブ").is_none(), "{search}");
+        assert_eq!(harness.state().status()["tabs"], "0", "{search}");
+        assert_eq!(harness.state().status()["tabsGap"], "", "{search}");
+        harness.get_by_label("動き").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().status()["motion"], "off", "{search}");
+    }
+}
+
+#[test]
+fn 狭い幅では_並べきれないタブを_その他に入れ_中から移れる() {
+    // 英語の字（試験の font に在り、幅が本物に近い）で、タブを並べきれない幅。
+    let mut harness = harness_sized(App::new(Lang::En, "/crawls", "?view=table"), 800.0);
+    let status = harness.state().status();
+    let (shown, more): (usize, usize) = (
+        status["tabs"].parse().unwrap(),
+        status["tabsMore"].parse().unwrap(),
+    );
+    assert!(more >= 1, "{status:?}");
+    assert_eq!(shown + more, 8, "{status:?}");
+    // 後ろのタブから入れるので、検索は、並ばずに、「その他」の中に在る。
+    assert!(harness.query_by_label("Search").is_none());
+    harness.get_by_label("More ▾").click();
+    harness.run_steps(3);
+    harness.get_by_label("Search").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["screen"], "search");
+    // 選びは、押した後に閉じ、今の画面（検索）が「その他」に入ったので、「その他」を灯す。
+    assert!(harness.query_by_label("Exemptions").is_none());
+    assert_eq!(harness.state().status()["tabsMoreOn"], "on");
+}
+
+#[test]
+fn 狭い幅でも_タブは右の端の組に重ならない() {
+    for width in [800.0, 1000.0, 1280.0] {
+        let harness = harness_sized(App::new(Lang::En, "/crawls", "?view=table"), width);
+        let status = harness.state().status();
+        let gap: f32 = status["tabsGap"].parse().unwrap();
+        assert!(gap >= 0.0, "{width}: {status:?}");
+        // 最後に並べた物（「その他」か、最後のタブ）の右の端は、「動き」の左の端より左。
+        let motion = harness.get_by_label("Motion").rect();
+        let last = match harness.query_by_label("More ▾") {
+            Some(more) => more.rect(),
+            None => harness.get_by_label("Exemptions").rect(),
+        };
+        assert!(last.max.x <= motion.min.x, "{width}: {last:?} / {motion:?}");
+        // 右の端の組は、帯の外へ押し出されない（ライセンスの link が、枠の内に在る）。
+        let licenses = harness.get_by_label("Licenses").rect();
+        assert!(licenses.max.x <= width, "{width}: {licenses:?}");
+    }
+}
+
+#[test]
+fn 数の付いたタブが_その他に無ければ_その他に印を付けない() {
+    let mut app = App::new(Lang::En, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    taken(&mut app);
+    let harness = harness_sized(app, 640.0);
+    let status = harness.state().status();
+    let shown: usize = status["tabs"].parse().unwrap();
+    // 定期実行（4 つ目）が並ばない幅で、予定を読めていない（数が無い）なら、印は付けない。
+    assert!(shown < 4, "{status:?}");
+    harness.get_by_label("More ▾");
+    assert!(harness.query_by_label("More ● ▾").is_none());
+}
+
+#[test]
+fn タブキーを押すと_focus_は_見せ方から_タブへ_左から順に移る() {
+    let mut harness = opened("/crawls", "?view=table");
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = harness
+            .query_by(|node| node.is_focused())
+            .and_then(|node| node.accesskit_node().label());
+        seen.push(focused.unwrap_or_default());
+    }
+    assert_eq!(seen, ["表", "卓", "空間", "クロール", "新しいクロール"]);
 }
