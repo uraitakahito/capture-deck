@@ -11,7 +11,8 @@
 //! - 木の並べ方は、path の字（byte）の順（capture-workbench は、ブラウザの `localeCompare` で、端末の言語で順が
 //!   替わりうる。WACZ の中の path は、ASCII の小文字・数字・`-`・`.`・`/` が主で、その範囲では、同じ順になる。`_` と
 //!   大文字は、順が違いうる）。
-//! - 画面の path の、`.`・`..` だけの名と、空の区切り（`a//b`）は、画面にしない（capture-workbench は、受ける）。
+//! - 中のファイルの path の、空・`.`・`..` の区切り（`a//b`・`x/../y`・`a/`）は、画面にしない（capture-workbench は、
+//!   受ける）。符号にした形でも、生の `/` で書いた形でも、同じ。
 //! - アーカイブの id は、ほかの画面と同じ形の絞り。中のファイルの path は、[`MAX_PATH`] 字まで。行の番号と、数は、
 //!   `u64` に収まる数だけ。
 //! - 索引の行から取るレコードの位置（[`record_opener`]）は、10 進の数字だけの字を、数に読む（capture-workbench は、
@@ -30,9 +31,14 @@ pub const WINDOW: u64 = 200;
 /// 中のファイルの path の長さの上限（server の中継と、同じ値）。
 pub const MAX_PATH: usize = 4096;
 
-/// 画面の path と、訊く行き先に書ける、中のファイルの path か。
+/// 画面の path と、訊く行き先に書ける、中のファイルの path か: [`MAX_PATH`] byte までで、`/` で区切った、どの区切りも、
+/// 空・`.`・`..` でない（`a//b`・`x/../y`・`a/` は、書けない。画面の URL に、符号にして書いても、生の `/` で書いても、
+/// 同じ物を受ける）。
 pub fn is_path(path: &str) -> bool {
-    !path.is_empty() && path != "." && path != ".." && path.len() <= MAX_PATH
+    path.len() <= MAX_PATH
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// 行の窓を訊く行き先（`from` 行目から、[`WINDOW`] 行）。
@@ -698,6 +704,19 @@ mod tests {
         assert_eq!(lines_path("a/1", "x", 0), None);
         assert_eq!(lines_path("a-1", "", 0), None);
         assert_eq!(line_path("a-1", "..", 0), None);
+        // 空・`.`・`..` の区切りを持つ path は、書けない。
+        for path in ["a//b", "x/../y", "a/", "/a", "a/./b", ".", "a/.."] {
+            assert!(!is_path(path), "{path}");
+        }
+        for path in [
+            "a",
+            "a/b",
+            "a.b/..c",
+            "archive/data 1.warc.gz",
+            "日本語/あ.txt",
+        ] {
+            assert!(is_path(path), "{path}");
+        }
         assert_eq!(records_path("a-1", &"x".repeat(MAX_PATH + 1), 0), None);
     }
 

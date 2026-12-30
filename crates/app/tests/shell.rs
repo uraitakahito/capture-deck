@@ -7289,6 +7289,26 @@ fn 作り物のデータでは_作り物の_wacz_を出す() {
             .iter()
             .all(|effect| matches!(effect, Effect::Url(_)))
     );
+    // 作り物の報告は、検証の画面の覚えに入れない: 検証の画面へ移っても、作り物の報告を、本物のように出さない。
+    shown.get_by_label("検証の画面で見る").click();
+    shown.run_steps(3);
+    let status = shown.state().status();
+    assert_eq!(
+        (status["screen"].as_str(), status["validation"].as_str()),
+        ("check", "asking")
+    );
+    assert!(
+        !shown
+            .state_mut()
+            .take_effects()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Validate { .. }))
+    );
+    shown.get_by_label(
+        "アーカイブと検証は、サインインして、capture-ledger から読む（作り物のデータには無い）",
+    );
+    assert!(shown.query_by_label_contains("rule").is_none());
+    assert!(shown.query_by_label_contains("wacz-validator").is_none());
 }
 
 #[test]

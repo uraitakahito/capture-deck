@@ -1036,7 +1036,10 @@ impl App {
                     }
                     Err(refusal) => Err(self.refusal_text(refusal)),
                 };
-                if let Ok(report) = &read {
+                // 覚えるのは、本物の報告だけ（作り物の WACZ の報告を、検証の画面に、本物のように出さない）。
+                if let Ok(report) = &read
+                    && matches!(self.session, Session::In(_))
+                {
                     self.checked
                         .retain(|(id, of, _)| !(*id == archive && *of == profile));
                     self.checked.push((archive, profile, report.clone()));
