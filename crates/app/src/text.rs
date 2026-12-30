@@ -172,7 +172,7 @@ pub fn mistake(lang: Lang, mistake: &capture_deck_core::command::Mistake) -> Str
         (Lang::Ja, Mistake::TooManySeeds) => "起点が多すぎる".to_owned(),
         (Lang::En, Mistake::TooManySeeds) => "Too many seeds".to_owned(),
         (Lang::Ja, Mistake::BadFlag(word)) => format!(
-            "知らない旗: {word}（--depth・--pages・--follow・--capture・--skip・--user-agent）"
+            "知らないオプション: {word}（--depth・--pages・--follow・--capture・--skip・--user-agent）"
         ),
         (Lang::En, Mistake::BadFlag(word)) => format!(
             "Unknown flag: {word} (--depth, --pages, --follow, --capture, --skip, --user-agent)"
