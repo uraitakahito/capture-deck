@@ -5,6 +5,18 @@
 - Rust (the repository's `rust-toolchain.toml` fixes the version and adds the `wasm32-unknown-unknown` target)
 - `curl`, `tar` and `gzip` (the script that builds the screen uses them to fetch the `wasm-bindgen` CLI)
 
+## Browsers
+
+The screen draws on a single canvas with WebGPU or WebGL2. **In a browser that has neither, the screen does not start and says "Cannot start the screen" with the reason.**
+
+| Browser | What the tests saw |
+|---|---|
+| Chrome (Chromium) | In the tests it starts and draws when launched with flags that make it draw WebGL2 without a GPU. Whether Chrome without those flags draws on a machine with no GPU has not been tested |
+| Firefox | Starts and draws wherever WebGL2 works (on a machine with a GPU, and without one when WebGL is drawn in software). **Where Firefox has WebGL turned off (headless on a machine with no GPU, for example), it does not start** |
+| Safari | The test build of the same engine (WebKit) starts and draws. Safari itself has not been tested |
+
+Browsers block sound until you have pressed something on the page, so right after opening a URL with sound on ([Settings](settings.md)), nothing plays until you press the screen once or hit a key.
+
 ## Start
 
 Run these at the root of the repository.

@@ -5,6 +5,18 @@
 - Rust（版は、repo の `rust-toolchain.toml` が決めます。`wasm32-unknown-unknown` の target も、そこで入ります）
 - `curl`・`tar`・`gzip`（画面を build する script が、`wasm-bindgen` の CLI を取るのに使います）
 
+## ブラウザ
+
+画面は、1 枚の canvas に、WebGPU か WebGL2 で描きます。**どちらも使えないブラウザでは、画面は起きず、「画面を起こせません」と、訳を出します。**
+
+| ブラウザ | 試験で見た事 |
+|---|---|
+| Chrome（Chromium） | 試験では、GPU を使わずに WebGL2 を描かせる起こし方（旗）で、起きる・描ける。旗を付けない Chrome が、GPU の無い機械で描けるかは、試験していない |
+| Firefox | WebGL2 が使えれば、起きる・描ける（GPU の在る機械。GPU が無くても、GPU を使わずに WebGL を描く形なら）。**Firefox が WebGL を止めている所（GPU の無い機械の、画面の無い起こし方など）では、起きない** |
+| Safari | 同じ engine（WebKit）の試験用の build で、起きる・描ける。Safari そのものでは、試験していない |
+
+音（[設定](settings.md)）は、ブラウザが、人が画面を押す前の音を止めるので、音を入れた URL で開いた直後は、画面を 1 度押すか、キーを打つまで、鳴りません。
+
 ## 起こす
 
 repo の根で打ちます。
