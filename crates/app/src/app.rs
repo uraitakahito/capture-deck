@@ -1682,6 +1682,14 @@ impl App {
         } else {
             here
         };
+        // path そのものが長い画面（URL を path に持つ、URL の履歴）は、それでも越える。その時は、その画面を開いた元の
+        // 画面（変化の一覧）へ戻す。
+        let here = match &self.screen {
+            Some(screen) if here.len() > MAX_BACK => {
+                format!("{}{}", screen.shorter().path(), self.query_with(false))
+            }
+            _ => here,
+        };
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }

@@ -17,6 +17,10 @@ use crate::screen::is_id;
 /// 履歴を見る URL の長さの上限（字）。
 pub const MAX_URL: usize = 2048;
 
+/// capture-ledger に訊く行き先の長さの上限（server の中継が受ける長さ）。URL は、符号にすると長くなる（日本語の 1 字は
+/// 9 字）ので、[`MAX_URL`] の内の URL でも、越えうる。越える行き先は、送らない。
+pub const MAX_TARGET: usize = crate::command::MAX_CHECK_TARGET;
+
 /// 同じ URL の取り込みの一覧を訊く行き先。`before` は、続きを訊く時に、前の答えの `next` を渡す。
 pub fn list_path(url: &str, before: Option<&str>) -> String {
     let mut target = format!("/api/history?url={}", form_encode(url));

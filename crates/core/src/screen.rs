@@ -222,6 +222,19 @@ impl Screen {
     pub fn table_only(&self) -> bool {
         !matches!(self, Self::Crawls | Self::Crawl(_))
     }
+
+    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL）を
+    /// path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、長くならない）。
+    pub fn shorter(&self) -> Self {
+        match self {
+            // URL の履歴は、変化の画面から開く。
+            Self::History { .. } => Self::Changes {
+                crawl: None,
+                page: None,
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 /// server が、画面でない物に使う path の頭の語（サインインの道・生きているかの道・配る物・上流への中継）。
@@ -501,5 +514,19 @@ mod tests {
                 true, true, true, true, true, true
             ]
         );
+    }
+
+    #[test]
+    fn 長い_path_の画面の_代わりの戻り先は_開いた元の画面() {
+        // URL を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
+        for screen in every() {
+            let shorter = screen.shorter();
+            match screen {
+                Screen::History { .. } => assert_eq!(shorter.path(), "/changes"),
+                other => assert_eq!(shorter, other),
+            }
+            // 代わりの画面は、もう替わらない。
+            assert_eq!(shorter.shorter(), shorter);
+        }
     }
 }

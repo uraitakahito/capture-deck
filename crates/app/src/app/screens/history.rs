@@ -60,6 +60,10 @@ pub struct History {
 
 impl History {
     /// URL `url` の履歴を、`named` の 2 本を名指した形で開く。URL が替わったら、前の物をみな捨てる。
+    ///
+    /// 同じ URL で、名指しの 2 本だけが替わった時（丸を押した・「戻る」・手で書いた path）は、一覧を引き直さない。
+    /// ただし、名指した行が、読んだ中に無く、続きが在れば、続きを読み足す（capture-workbench の `openHistory` と
+    /// 同じ）。前の読みが失敗していれば、同じ読みを、もう 1 度頼む（開き直すと、読み直せる）。
     pub fn open(&mut self, url: &str, named: Pair) {
         if self.url != url {
             *self = Self {
@@ -67,8 +71,29 @@ impl History {
                 ..Self::default()
             };
             self.list.refresh();
+            self.named = named;
+            return;
         }
         self.named = named;
+        if self.list.busy() {
+            return;
+        }
+        if self.list.said.is_some() {
+            self.list.refresh();
+        } else if self.loaded {
+            self.seek();
+        }
+    }
+
+    /// 名指しの行か、比べられる 2 本が、まだ見つからず、続きが在れば、続きを読み足すと決める。続きの字が、今
+    /// 渡した物と同じなら、読み足さない（capture-ledger が、同じ続きを返し続けても、止まる）。
+    fn seek(&mut self) {
+        let more = self.next.is_some() && self.next != self.asked_before;
+        self.seeking = self.picked().wanting && more;
+        if self.seeking {
+            self.asked_before.clone_from(&self.next);
+            self.list.refresh();
+        }
     }
 
     /// 今の行と、名指しから決まる、2 本の選び。
@@ -92,6 +117,13 @@ impl App {
         let screen = &mut self.screens.history;
         if screen.list.due() {
             let target = history::list_path(&screen.url, screen.asked_before.as_deref());
+            if target.len() > history::MAX_TARGET {
+                // server が断る長さの行き先は、送らない。
+                screen.list.clear();
+                screen.list.said = Some(text::history_too_long(self.lang).to_owned());
+                screen.seeking = false;
+                return;
+            }
             let turn = self.next_turn();
             self.screens.history.list.asked(turn);
             self.read(Topic::History, turn, target);
@@ -169,11 +201,7 @@ impl App {
         screen.next = listing.next;
         screen.loaded = true;
         // 続きを読めば、選びが変わりうる間は、読み足す。
-        screen.seeking = screen.picked().wanting && screen.next.is_some();
-        if screen.seeking {
-            screen.asked_before.clone_from(&screen.next);
-            screen.list.refresh();
-        }
+        screen.seek();
         // URL を、capture-ledger が正規の形に直した物に、書き替える（履歴は増やさない）。
         if listing.url != screen.url && history::is_url(&listing.url) {
             screen.url.clone_from(&listing.url);

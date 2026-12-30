@@ -1074,6 +1074,15 @@ pub fn history_no_route(lang: Lang) -> &'static str {
     )
 }
 
+/// 履歴: URL が長すぎて、訊けない（符号にした行き先が、server の受ける長さを越える）。
+pub fn history_too_long(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "URL が長すぎて、訊けない",
+        "The URL is too long to send",
+    )
+}
+
 /// 履歴: 読めなかった。
 pub fn history_unreadable(lang: Lang, said: &str) -> String {
     match lang {

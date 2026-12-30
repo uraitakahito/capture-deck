@@ -6100,6 +6100,126 @@ fn url_の履歴は_比べる_2_本が見つかるまで_続きを読み足し_u
 }
 
 #[test]
+fn url_の履歴は_同じ_url_で名指しだけが替わっても_読み足し_読めなかった時は_開き直すと読み直す() {
+    let mut app = signed_in_at(HISTORY_PATH, ME_EDITOR);
+    app.tick(1.0);
+    let first = history_reads(&mut app);
+    let next = "2026-12-27T19:00:00.000Z";
+    app.tell(read_answer(
+        Topic::History,
+        first[0].1,
+        Ok(history_json("https://example.com/", Some(next))),
+    ));
+    // 名指しが無ければ、比べられる 2 本が、読んだ中に在るので、読み足さない。
+    app.tick(2.0);
+    let asked = history_reads(&mut app);
+    assert_eq!(
+        asked.iter().map(|(topic, _, _)| *topic).collect::<Vec<_>>(),
+        [Topic::HistoryPair]
+    );
+    // 同じ URL のまま、読んだ中に無い行（zz）を名指した path が開いた（「戻る」・手で書いた path）: 続きを読み足す。
+    app.open(&format!("{HISTORY_PATH}/zz"), "?view=table");
+    app.tick(3.0);
+    let more: Vec<_> = history_reads(&mut app)
+        .into_iter()
+        .filter(|(topic, _, _)| *topic == Topic::History)
+        .collect();
+    assert_eq!(more.len(), 1);
+    assert_eq!(
+        more[0].2,
+        "/api/history?url=https%3A%2F%2Fexample.com%2F&before=2026-12-27T19%3A00%3A00.000Z"
+    );
+    // 答えを待つ間に、もう 1 度開いても、重ねて訊かない。
+    app.open(&format!("{HISTORY_PATH}/zz"), "?view=table");
+    app.tick(4.0);
+    assert!(
+        history_reads(&mut app)
+            .iter()
+            .all(|(topic, _, _)| *topic != Topic::History)
+    );
+    // capture-ledger が、同じ続きの字を返し続けても、読み足しは止まる（名指した行は、まだ無い）。
+    let same = serde_json::json!({ "url": "https://example.com/", "next": next, "archives": [
+        history_row("e", Some("y"), Some("r1"), None, 25),
+    ] });
+    app.tell(read_answer(Topic::History, more[0].1, Ok(same.to_string())));
+    assert_eq!(app.status()["history"], "5");
+    app.tick(5.0);
+    assert!(
+        history_reads(&mut app)
+            .iter()
+            .all(|(topic, _, _)| *topic != Topic::History)
+    );
+    // 最初の読みが失敗した後は、訊き直さない。同じ URL を開き直すと、同じ読みを、もう 1 度頼む。
+    let mut app = signed_in_at(HISTORY_PATH, ME_EDITOR);
+    app.tick(1.0);
+    let first = history_reads(&mut app);
+    app.tell(read_answer(
+        Topic::History,
+        first[0].1,
+        Err(Refusal::Unreachable),
+    ));
+    assert_eq!(app.status()["history"], "failed");
+    app.tick(2.0);
+    assert_eq!(history_reads(&mut app), []);
+    app.open(HISTORY_PATH, "?view=table");
+    app.tick(3.0);
+    let again = history_reads(&mut app);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].2, first[0].2);
+}
+
+#[test]
+fn url_の履歴は_長い_url_の端で_訊ける長さだけ訊き_戻り先は_変化の一覧に替える() {
+    let open = |url: &str| {
+        let coded = capture_deck_core::history::encode_component(url);
+        let mut app = signed_in_at(&format!("/history/{coded}"), ME_EDITOR);
+        app.tick(1.0);
+        app
+    };
+    // capture-ledger に訊く行き先は、8 KiB まで（日本語の 1 字は、符号にすると 9 字）。ちょうどなら、訊く。
+    let fits = format!("https://example.com/{}{}", "あ".repeat(900), "a".repeat(47));
+    let mut app = open(&fits);
+    let asked = history_reads(&mut app);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].2.len(), 8 * 1024);
+    // 1 字でも越えたら、訊かずに、そう言う（server の中継が、400 で断る長さ）。
+    let mut app = open(&format!("{fits}a"));
+    assert_eq!(history_reads(&mut app), []);
+    assert_eq!(app.status()["history"], "failed");
+    app.tick(2.0);
+    assert_eq!(history_reads(&mut app), []);
+    harness(app).get_by_label("履歴を読めません: URL が長すぎて、訊けない");
+    // サインインが切れた時の戻り先（path と `?…`）は、2,000 字まで。ちょうどなら、履歴へ戻る。
+    let signed_out = |url: &str| {
+        let mut app = open(url);
+        let asked = history_reads(&mut app);
+        app.tell(read_answer(
+            Topic::History,
+            asked[0].1,
+            Err(Refusal::Status {
+                status: 401,
+                body: r#"{"error":"sign in","login":"/login"}"#.to_owned(),
+            }),
+        ));
+        taken(&mut app)
+    };
+    // 画面の path は、`/history/`（9 字）と、符号にした URL（頭の 20 字が 28 字になる）。`?view=table` は 11 字。
+    let edge = format!("https://example.com/{}", "a".repeat(2000 - 9 - 28 - 11));
+    let back = format!(
+        "/login?back=%2Fhistory%2Fhttps%253A%252F%252Fexample.com%252F{}%3Fview%3Dtable",
+        "a".repeat(2000 - 9 - 28 - 11)
+    );
+    assert_eq!(signed_out(&edge), [Effect::Go(back)]);
+    // 1 字でも越えたら、URL の履歴を開いた元の画面（変化の一覧）へ戻す（server は、長い戻り先を捨てて、入口へ戻すので）。
+    assert_eq!(
+        signed_out(&format!("{edge}a")),
+        [Effect::Go(
+            "/login?back=%2Fchanges%3Fview%3Dtable".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn url_の履歴を読めない時_要約を頼めない時は_訳を言う() {
     let open = |result: Result<String, Refusal>| {
         let mut app = signed_in_at(HISTORY_PATH, ME_EDITOR);
