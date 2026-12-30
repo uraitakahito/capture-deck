@@ -2568,9 +2568,11 @@ impl App {
                 self.bar.more = more;
                 self.bar.more_on = more_on;
                 // 間は、右の端の組が帯の右の端に寄った時の左の端から測る（タブが溢れると、egui は組を右へ押し出して
-                // 帯の外で切るので、描いた組の左の端からでは、負に成らない）。
+                // 帯の外で切るので、描いた組の左の端からでは、負に成らない）。egui は、最後の物の後ろに間を足してから
+                // 組を置くので、その間も引く（0 以上なら、組は帯に収まる）。
                 let home = edge - right.width();
-                self.bar.gap = last.map(|edge| home - edge);
+                let spacing = ui.spacing().item_spacing.x;
+                self.bar.gap = last.map(|last| home - (last + spacing));
             });
         });
         if toggled {
@@ -2582,7 +2584,8 @@ impl App {
             ui.ctx().request_repaint();
         }
         let motion = self.motion();
-        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表のタブで選んだ画面。
+        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表の中の link で選んだ画面
+        // （上の帯のタブで選んだ画面は、`tab_go`）。
         let mut pressed = None;
         let mut entered = false;
         let mut wanted = None;
