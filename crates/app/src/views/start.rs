@@ -4,8 +4,9 @@
 //! 同じ本文）。二重に始めない決まりは、卓のコマンドの行と同じ（画面の殻が、同じ鍵の部品で送る）。
 //!
 //! 欄の下に、「定期にする」（今の欄の中身で、予定を作る）を置く。
-use capture_deck_core::command::{Form, MAX_DEPTH, MAX_PAGES, Preset};
-use egui::{RichText, TextEdit, Ui};
+use capture_deck_core::command::{self, Form, MAX_DEPTH, MAX_PAGES, Preset};
+use capture_deck_core::ledger;
+use egui::{ComboBox, Grid, RichText, TextEdit, Ui};
 
 use super::{Check, StartPane, TableActs, Tone};
 use crate::text::{self, Lang, t};
@@ -42,9 +43,7 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
     if form.follow {
         ui.indent("start-follow", |ui| {
             ui.label(RichText::new(t(lang, "辿り方", "How to follow")).color(palette.mute));
-            for preset in Preset::ALL {
-                ui.radio_value(&mut form.preset, preset, text::preset(lang, preset));
-            }
+            rules_table(ui, lang, palette, form, pane.check);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(t(lang, "最大の深さ", "Max depth")).color(palette.mute));
                 ui.add(
@@ -71,6 +70,8 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
             check_lines(ui, lang, palette, pane.check);
         });
     }
+    ui.add_space(6.0);
+    user_agent(ui, lang, palette, form);
     ui.add_space(8.0);
     // 答えを待つ間・始める権限が無い時・起点が空の時・辿るのに、確かめが「始められない」と答えた時は、押せない
     // （capture-workbench と同じ）。確かめられなかった時・確かめている途中は、止めない（始める時に、capture-ledger が言う）。
@@ -102,6 +103,180 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
         };
         ui.label(RichText::new(said).color(color));
     }
+}
+
+/// 辿る規則の表: 型から埋めるボタン・行（動き・当てる物・確かめの答え・上へ・下へ・消す）・行を足すボタン。
+/// 規則は、上から当て、最初に当たった規則が勝つ。字の検査は、しない（読めるかは、capture-ledger の確かめが、
+/// 行ごとに言う）。
+fn rules_table(ui: &mut Ui, lang: Lang, palette: &Palette, form: &mut Form, check: &Check) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(mute(t(lang, "型から埋める:", "Presets:")));
+        for preset in Preset::ALL {
+            if ui.small_button(text::preset(lang, preset)).clicked() {
+                form.rows = preset.rows();
+            }
+        }
+    });
+    let checked = match check {
+        Check::Read(read) => Some(read),
+        _ => None,
+    };
+    let marks = ledger::marks(checked, form.rows.len());
+    // 押した行の操作は、描き終えてから行う（描いている間に、行を動かさない）。
+    let mut moved: Option<(usize, isize)> = None;
+    let mut removed: Option<usize> = None;
+    if form.rows.is_empty() {
+        ui.label(
+            RichText::new(t(
+                lang,
+                "規則がありません。型から埋めるか、行を足してください。",
+                "There are no rules. Fill from a preset or add a rule.",
+            ))
+            .color(palette.warn)
+            .small(),
+        );
+    } else {
+        let last = form.rows.len() - 1;
+        Grid::new("start-rules")
+            .num_columns(5)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                for head in [
+                    t(lang, "行", "Row"),
+                    t(lang, "動き", "Action"),
+                    t(lang, "当てる物", "Matches"),
+                    t(lang, "確かめの答え", "Ledger's check"),
+                    "",
+                ] {
+                    ui.label(mute(head));
+                }
+                ui.end_row();
+                for (at, (rule, mark)) in form.rows.iter_mut().zip(&marks).enumerate() {
+                    let n = at + 1;
+                    ui.label(mute(&n.to_string()));
+                    let action = ComboBox::from_id_salt(("start-rule-action", at))
+                        .selected_text(text::rule_action(lang, &rule.action))
+                        .show_ui(ui, |ui| {
+                            for action in command::ACTIONS {
+                                let name = text::rule_action(lang, action);
+                                if ui.selectable_label(rule.action == action, name).clicked() {
+                                    action.clone_into(&mut rule.action);
+                                }
+                            }
+                        });
+                    action.response.on_hover_text(text::rule_row(
+                        lang,
+                        n,
+                        t(lang, "動き", "action"),
+                    ));
+                    ui.add(
+                        TextEdit::singleline(&mut rule.pattern)
+                            .hint_text("same-site・ads.example.com・https://…/search")
+                            .desired_width(300.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    let color = if mark.bad() {
+                        palette.bad
+                    } else {
+                        palette.mute
+                    };
+                    ui.label(
+                        RichText::new(text::rule_mark(lang, mark))
+                            .color(color)
+                            .small(),
+                    );
+                    ui.horizontal(|ui| {
+                        let up = ui.add_enabled(at > 0, egui::Button::new("↑").small());
+                        if up
+                            .on_hover_text(text::rule_row(lang, n, t(lang, "上へ移す", "move up")))
+                            .clicked()
+                        {
+                            moved = Some((at, -1));
+                        }
+                        let down = ui.add_enabled(at < last, egui::Button::new("↓").small());
+                        if down
+                            .on_hover_text(text::rule_row(
+                                lang,
+                                n,
+                                t(lang, "下へ移す", "move down"),
+                            ))
+                            .clicked()
+                        {
+                            moved = Some((at, 1));
+                        }
+                        if ui
+                            .small_button("✕")
+                            .on_hover_text(text::rule_row(lang, n, t(lang, "消す", "remove")))
+                            .clicked()
+                        {
+                            removed = Some(at);
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+    }
+    if let Some((at, delta)) = moved {
+        command::move_row(&mut form.rows, at, delta);
+    }
+    if let Some(at) = removed {
+        command::remove_row(&mut form.rows, at);
+    }
+    ui.horizontal(|ui| {
+        // 落とす行は、いちばん上に入る（広い「撮って辿る」の下に置くと、覆われて当たらない）。
+        if ui
+            .small_button(t(
+                lang,
+                "＋ 落とす行を足す（いちばん上に入る）",
+                "+ Add a drop rule (goes at the top)",
+            ))
+            .clicked()
+        {
+            command::add_skip_row(&mut form.rows);
+        }
+        if ui
+            .small_button(t(lang, "＋ 行を足す", "+ Add a rule"))
+            .clicked()
+        {
+            command::add_row(&mut form.rows);
+        }
+    });
+}
+
+/// 名乗る User-Agent の欄（空なら、送らない）。
+fn user_agent(ui: &mut Ui, lang: Lang, palette: &Palette, form: &mut Form) {
+    let name = ui.label(RichText::new("User-Agent").color(palette.mute));
+    ui.add(
+        TextEdit::multiline(&mut form.user_agent)
+            .hint_text(t(
+                lang,
+                "空なら HeadlessChrome のまま",
+                "Empty: stays HeadlessChrome",
+            ))
+            .desired_rows(2)
+            .desired_width(560.0),
+    )
+    .labelled_by(name.id);
+    if ui
+        .small_button(t(
+            lang,
+            "Headless を外す型を入れる",
+            "Put in the pattern without Headless",
+        ))
+        .clicked()
+    {
+        command::USER_AGENT_COMPATIBLE.clone_into(&mut form.user_agent);
+    }
+    ui.label(
+        RichText::new(t(
+            lang,
+            "{chrome} はブラウザの字（Headless なし）に置き換わります。BrowserHive の語を含むと、robots.txt はその名前の規則で読みます。",
+            "{chrome} is replaced with the browser's own string (without Headless). If it contains the word BrowserHive, robots.txt is read by the rules for that name.",
+        ))
+        .color(palette.mute)
+        .small(),
+    );
 }
 
 /// 起点と規則の確かめの結果。

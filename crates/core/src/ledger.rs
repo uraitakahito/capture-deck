@@ -430,6 +430,54 @@ pub struct Checked {
     pub unfollowed: Vec<String>,
     /// 起点のサイト（読めた起点の。重ねない）。
     pub sites: Vec<String>,
+    /// 規則ごとの読み（訊いた規則と、同じ並び）。
+    pub rules: Vec<RuleCheck>,
+}
+
+/// 確かめの答えの、規則 1 つの読み。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleCheck {
+    /// 当てる物の種類（capture-ledger の語: `scope`・`domain`・`prefix`。読めない物は `invalid`）。
+    pub kind: String,
+    /// 上の行に覆われて、当たらない時の、その行の番号（1 から）。
+    pub covered_by: Option<u64>,
+}
+
+/// 規則の表の、行ごとの印。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// 印を出さない（まだ答えが無い・答えが、前の表の物）。
+    None,
+    /// 当てる物を、読めない。
+    Invalid,
+    /// 上の行（番号は 1 から）に覆われて、当たらない。
+    Covered(u64),
+    /// 読めた種類（capture-ledger の語）。
+    Kind(String),
+}
+
+impl Mark {
+    /// 始められない訳になる印か。
+    pub fn bad(&self) -> bool {
+        matches!(self, Self::Invalid | Self::Covered(_))
+    }
+}
+
+/// 確かめの答えから、行ごとの印を作る（`rows` は、表の行の数）。**答えの規則の数が、表と違えば、印を出さない**
+/// （表を変えた直後で、答えが、前の表の物だから）。capture-workbench の `marksOf` と同じ。
+pub fn marks(checked: Option<&Checked>, rows: usize) -> Vec<Mark> {
+    match checked {
+        Some(checked) if checked.rules.len() == rows => checked
+            .rules
+            .iter()
+            .map(|rule| match (rule.kind.as_str(), rule.covered_by) {
+                ("invalid", _) => Mark::Invalid,
+                (_, Some(by)) => Mark::Covered(by),
+                (kind, None) => Mark::Kind(kind.to_owned()),
+            })
+            .collect(),
+        _ => vec![Mark::None; rows],
+    }
 }
 
 /// `GET /api/crawl-rules/check` の答え（`{"seeds": [...], "rules": [...], "ok": …}`）を読む。
@@ -470,6 +518,20 @@ pub fn checked(json: &str) -> Result<Checked, Unreadable> {
             read.sites.push(site.to_owned());
         }
     }
+    // 規則ごとの読み。種類の無い行は、知らない種類として、字のまま出す（行の数を、ずらさない）。
+    let rules = body.get("rules").and_then(Value::as_array);
+    read.rules = rules
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|rule| RuleCheck {
+            kind: rule
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_owned(),
+            covered_by: rule.get("coveredBy").and_then(Value::as_u64),
+        })
+        .collect();
     Ok(read)
 }
 
@@ -1289,8 +1351,37 @@ mod tests {
                 unreadable: vec!["not a url".to_owned()],
                 unfollowed: vec!["https://example.org/".to_owned()],
                 sites: vec!["example.com".to_owned(), "example.org".to_owned()],
+                rules: vec![RuleCheck {
+                    kind: "scope".to_owned(),
+                    covered_by: None,
+                }],
             }
         );
+        // 行ごとの印: 読めない・覆われている・読めた種類。答えの規則の数が、表と違えば、出さない。
+        let answer = serde_json::json!({
+            "ok": false, "seeds": [],
+            "rules": [
+                { "rule": 1, "action": "follow", "kind": "scope", "pattern": "same-site" },
+                { "rule": 2, "action": "skip", "kind": "domain", "pattern": "example.com", "coveredBy": 1 },
+                { "rule": 3, "action": "capture", "kind": "invalid", "pattern": "Bad Host", "coveredBy": 1 },
+                { "rule": 4, "action": "capture", "pattern": "x" },
+            ],
+        });
+        let read = checked(&answer.to_string()).unwrap();
+        assert_eq!(
+            marks(Some(&read), 4),
+            [
+                Mark::Kind("scope".to_owned()),
+                Mark::Covered(1),
+                Mark::Invalid,
+                Mark::Kind("?".to_owned()),
+            ]
+        );
+        assert!(Mark::Covered(1).bad() && Mark::Invalid.bad());
+        assert!(!Mark::Kind("scope".to_owned()).bad() && !Mark::None.bad());
+        assert_eq!(marks(Some(&read), 3), vec![Mark::None; 3]);
+        assert_eq!(marks(None, 2), vec![Mark::None; 2]);
+        assert_eq!(marks(None, 0), []);
         assert_eq!(
             checked(r#"{"ok":true,"seeds":[],"rules":[]}"#).unwrap(),
             Checked {
