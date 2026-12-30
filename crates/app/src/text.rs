@@ -1640,6 +1640,20 @@ pub fn motion(lang: Lang) -> &'static str {
     t(lang, "動き", "Motion")
 }
 
+/// 上の帯の、音を鳴らすかの切り替えの名。
+pub fn sound(lang: Lang) -> &'static str {
+    t(lang, "音", "Sound")
+}
+
+/// 音の切り替えの説明。
+pub fn sound_about(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "出来事を、短い音でも知らせる: 見せ方や画面を替えた・選んだ・クロールが始まった・終わった・断られた（初めは、鳴らさない）",
+        "Also tell events with short sounds: switching views or screens, choosing, a crawl starting or ending, a refusal (off at first)",
+    )
+}
+
 /// 動きの切り替えの説明。
 pub fn motion_about(lang: Lang) -> &'static str {
     t(

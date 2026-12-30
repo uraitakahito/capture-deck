@@ -61,6 +61,10 @@ struct Shell {
     moved: Rc<Cell<bool>>,
     /// 描きにかかった時間（秒）の、溜めている合計と回数。
     spent: (f32, u32),
+    /// 音を鳴らす所（初めて要る時に作る）。
+    audio: Rc<RefCell<Option<web_sys::AudioContext>>>,
+    /// 人が、音を入れているか（押した時に、鳴らせるようにするかを、ここで見る）。
+    wants_sound: Rc<Cell<bool>>,
 }
 
 /// 描きにかかった時間の平均を、何回ごとに書くか。
@@ -103,7 +107,11 @@ impl Shell {
             lang,
             moved: Rc::default(),
             spent: (0.0, 0),
+            audio: Rc::default(),
+            wants_sound: Rc::default(),
         };
+        // 音を入れている間は、押した時に、鳴らせるようにする。画面が在る間、聞き続ける。
+        hear_unlock(&shell.audio, &shell.wants_sound).forget();
         // ブラウザの「戻る」「進む」で URL が替わったら、その画面を開く（受け皿に印を置き、次に描く時に読む）。
         let (moved, ctx) = (shell.moved.clone(), shell.ctx.clone());
         let on_move = Closure::<dyn FnMut()>::new(move || {
@@ -193,6 +201,12 @@ impl Shell {
                 });
                 if let Err(error) = opened {
                     log::error!("絵を開けない: {error:?}");
+                }
+            }
+            // 鳴らせない時（ブラウザが、人の操作の前の音を止めている）は、黙る。
+            Effect::Sound(sound) => {
+                if let Err(error) = play(&self.audio, sound) {
+                    log::warn!("音を鳴らせない: {error:?}");
                 }
             }
             Effect::Go(url) => {
@@ -356,6 +370,7 @@ impl eframe::App for Shell {
             self.app.tell(answer);
         }
         self.app.ui(ui);
+        self.wants_sound.set(self.app.sound());
         for effect in self.app.take_effects() {
             self.perform(effect);
         }
@@ -397,6 +412,84 @@ enum How<'a> {
     PostEmpty,
     /// 本文（JSON）を付けて、書く（POST）。鍵は、付けない。
     PostJson { body: &'a str },
+}
+
+/// 音を鳴らす所を、在れば返し、無ければ作る。
+fn audio_of(
+    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
+) -> Result<web_sys::AudioContext, JsValue> {
+    let mut held = audio.borrow_mut();
+    match held.as_ref() {
+        Some(audio) => Ok(audio.clone()),
+        None => Ok(held.insert(web_sys::AudioContext::new()?).clone()),
+    }
+}
+
+/// `sound` の音符（[`capture_deck_core::sound::Sound::notes`]）を、sine の音として、今から鳴らす。鳴らす所が、まだ
+/// 動いていない時（ブラウザが、人の操作を待っている）は、動かすよう頼むだけで、この音は鳴らさない。
+fn play(
+    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
+    sound: capture_deck_core::sound::Sound,
+) -> Result<(), JsValue> {
+    let audio = audio_of(audio)?;
+    if audio.state() != web_sys::AudioContextState::Running {
+        // 答え（Promise）は、待たない。動けば、次の音から鳴る。
+        let _ = audio.resume()?;
+        return Ok(());
+    }
+    let now = audio.current_time();
+    for note in sound.notes() {
+        let start = now + note.at;
+        let sine = audio.create_oscillator()?;
+        sine.set_type(web_sys::OscillatorType::Sine);
+        sine.frequency().set_value(note.hz);
+        // 頭と終わりを、滑らかにする（急に鳴らし、急に切ると、ぷつっと言う）。
+        let gain = audio.create_gain()?;
+        let loud = gain.gain();
+        loud.set_value_at_time(0.0001, start)?;
+        loud.exponential_ramp_to_value_at_time(note.peak, start + 0.01)?;
+        loud.exponential_ramp_to_value_at_time(0.0001, start + note.length)?;
+        sine.connect_with_audio_node(&gain)?;
+        gain.connect_with_audio_node(&audio.destination())?;
+        sine.start_with_when(start)?;
+        sine.stop_with_when(start + note.length + 0.02)?;
+    }
+    Ok(())
+}
+
+/// 音を入れている間、押した時（`pointerdown`・`keydown`）に、音を鳴らす所を作り、動かすよう頼む。ブラウザ（とくに
+/// Safari）は、押した時の扱いの中で頼まないと、鳴らさせない事が在るので、次の描きを待たずに、ここで頼む。
+fn hear_unlock(
+    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
+    wants_sound: &Rc<Cell<bool>>,
+) -> Closure<dyn FnMut()> {
+    let (audio, wants_sound) = (audio.clone(), wants_sound.clone());
+    let listener = Closure::<dyn FnMut()>::new(move || {
+        if !wants_sound.get() {
+            return;
+        }
+        let resumed = audio_of(&audio).and_then(|audio| {
+            if audio.state() == web_sys::AudioContextState::Running {
+                Ok(())
+            } else {
+                audio.resume().map(|_| ())
+            }
+        });
+        if let Err(error) = resumed {
+            log::warn!("音を鳴らせるようにできない: {error:?}");
+        }
+    });
+    if let Some(window) = web_sys::window() {
+        let function = listener.as_ref().unchecked_ref();
+        // eframe は、canvas の上の押した事を、先へ伝えないので、伝わる前（capture の段）に聞く。
+        for kind in ["pointerdown", "keydown"] {
+            let heard = window.add_event_listener_with_callback_and_bool(kind, function, true);
+            if let Err(error) = heard {
+                log::error!("押した事（{kind}）を聞けない: {error:?}");
+            }
+        }
+    }
+    listener
 }
 
 /// 同じ origin の `url` を訊き、本文の字を返す。`how` が [`How::Get`] なら GET。[`How::Post`] なら、本文（JSON）の型と

@@ -10,6 +10,7 @@ use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::effect::{LIT_SECONDS, PULSE_PACE};
 use capture_deck_core::schedules::Action;
 use capture_deck_core::screen::Profile;
+use capture_deck_core::sound::Sound;
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -1059,6 +1060,110 @@ fn 起動の演出は_始めた時だけ_1_度出て_押すと終わる() {
     app.start_boot();
     let shown = fine(app);
     assert_eq!(boot(&shown), "done");
+}
+
+/// 積んだ頼みのうち、鳴らす音。
+fn sounds(app: &mut App) -> Vec<Sound> {
+    taken(app)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Sound(sound) => Some(sound),
+            _ => None,
+        })
+        .collect()
+}
+
+/// サインインして、クロールの一覧（`count` 件。頭が走っている）を受けた、音を入れた卓。
+fn sounding(count: usize) -> App {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck&sound=on");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(count))));
+    app
+}
+
+#[test]
+fn 音は_初めは鳴らさず_入れると_出来事ごとに_1_度だけ鳴らす() {
+    // 初めは、鳴らさない: 見せ方を替えても、クロールが終わっても、音の頼みを出さない。
+    let mut app = watching(2);
+    assert_eq!(app.status()["sound"], "off");
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    let mut shown = fine(app);
+    shown.get_by_label("空間").click();
+    shown.run_steps(3);
+    assert_eq!(sounds(shown.state_mut()), []);
+
+    // 入れて開いた（URL の sound=on）。初めて読んだ一覧では、鳴らさない（もう終わっているクロールが在っても）。
+    let mut app = sounding(2);
+    assert_eq!(app.status()["sound"], "on");
+    assert_eq!(sounds(&mut app), []);
+    // 走っていたクロールが終わった: 1 度だけ鳴らす。同じ答えが、もう 1 度来ても、鳴らさない。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    assert_eq!(sounds(&mut app), [Sound::Ended]);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    assert_eq!(sounds(&mut app), []);
+    // 失敗して終わった時は、別の音。
+    let mut app = sounding(2);
+    let mut failed: serde_json::Value = serde_json::from_str(&crawls_json(2)).unwrap();
+    failed["crawls"][0]["state"] = serde_json::json!("failed");
+    sounds(&mut app);
+    app.tell(Answer::Crawls(Ok(failed.to_string())));
+    assert_eq!(sounds(&mut app), [Sound::Failed]);
+
+    // 見せ方を替えた・クロールを選んだ。初めの描きでは、鳴らさない。
+    let mut shown = fine(sounding(2));
+    assert_eq!(sounds(shown.state_mut()), []);
+    shown.get_by_label("表").click();
+    shown.run_steps(3);
+    assert_eq!(sounds(shown.state_mut()), [Sound::Switch]);
+    shown.get_by_label("00000001").click();
+    shown.run_steps(3);
+    assert_eq!(sounds(shown.state_mut()), [Sound::Choose]);
+    // 動きを切っても、音は、別に鳴る（切り替えは、別々）。
+    shown.get_by_label("動き").click();
+    shown.run_steps(3);
+    shown.get_by_label("卓").click();
+    shown.run_steps(3);
+    assert_eq!(sounds(shown.state_mut()), [Sound::Switch]);
+
+    // クロールを始める頼みの答え: 始まった・断られた。
+    let mut app = sounding(1);
+    sounds(&mut app);
+    app.tell(Answer::Started(Ok(r#"{"crawlId":"x"}"#.to_owned())));
+    assert_eq!(sounds(&mut app), [Sound::Started]);
+    app.tell(Answer::Started(Err(Refusal::Unreachable)));
+    assert_eq!(sounds(&mut app), [Sound::Refused]);
+}
+
+#[test]
+fn 音の切り替えは_決めた時だけ_url_に書く() {
+    let mut shown = fine(App::new(Lang::Ja, "/crawls", "?view=space"));
+    taken(shown.state_mut());
+    // 入れる: URL に書き、確かめの音を 1 つ鳴らす。
+    shown.get_by_label("音").click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["sound"], "on");
+    assert_eq!(
+        taken(shown.state_mut()),
+        [
+            Effect::Url("/crawls?view=space&sound=on".to_owned()),
+            Effect::Sound(Sound::Choose)
+        ]
+    );
+    // 切る: 初めの形に戻るので、URL から消える。音は、鳴らさない。
+    shown.get_by_label("音").click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["sound"], "off");
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Url("/crawls?view=space".to_owned())]
+    );
+    // URL の sound=off は、鳴らさない。知らない字も、鳴らさない。
+    for search in ["?view=deck&sound=off", "?view=deck&sound=loud"] {
+        assert_eq!(
+            App::new(Lang::Ja, "/crawls", search).status()["sound"],
+            "off"
+        );
+    }
 }
 
 #[test]

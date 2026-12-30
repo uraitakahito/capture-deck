@@ -37,6 +37,7 @@ pub mod sample;
 pub mod schedules;
 pub mod screen;
 pub mod search;
+pub mod sound;
 pub mod space;
 pub mod trace;
 pub mod view;
