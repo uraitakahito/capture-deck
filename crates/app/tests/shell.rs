@@ -2262,6 +2262,41 @@ fn 新しいクロールの欄から_クロールを始めて_そのクロール
 }
 
 #[test]
+fn 乱数を記録する_の印を入れて始めると_本文に入り_詳細に_記録したと出る() {
+    let app = ready_to_start();
+    let mut shown = harness(app);
+    shown
+        .state_mut()
+        .fill(form_of("https://example.com/", false));
+    shown.run_steps(3);
+    // 印を入れる（巻く枠の下に在るので、そこまで巻いてから押す）。
+    shown.get_by_label("乱数を記録する").scroll_to_me();
+    shown.run_steps(3);
+    shown.get_by_label("乱数を記録する").click();
+    shown.run_steps(3);
+    shown.state_mut().press_start();
+    assert_eq!(
+        starts(shown.state_mut()),
+        [(
+            r#"{"maxDepth":0,"recordRandom":true,"seeds":["https://example.com/"]}"#.to_owned(),
+            "seed-1".to_owned()
+        )]
+    );
+
+    // クロールの詳細: 乱数を記録するクロールには、そう出す。そうでないクロールには、出さない。
+    for (recorded, count) in [(true, 1), (false, 0)] {
+        let mut app = table_live(1);
+        app.tick(1.0);
+        let mut detail: serde_json::Value = serde_json::from_str(&detail_json(0)).unwrap();
+        detail["recordRandom"] = serde_json::json!(recorded);
+        tell_crawl(&mut app, 0, Ok(detail.to_string()));
+        tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
+        let shown = harness(app);
+        assert_eq!(shown.query_all_by_label("乱数を記録した").count(), count);
+    }
+}
+
+#[test]
 fn 辿る時は_型の規則と_書いた上限を送る() {
     let mut app = ready_to_start();
     app.fill(Form {
@@ -3198,6 +3233,42 @@ fn 動きの設定は_url_と端末の好みで決まり_上の帯で切り替�
     let mut app = App::new(Lang::Ja, "/crawls", "?view=deck&motion=on");
     app.set_reduced_motion(true);
     assert_eq!(app.status()["motion"], "on");
+}
+
+#[test]
+fn 空間のページは_キーだけでも選べる() {
+    let mut harness = opened("/crawls", "?view=space&motion=off");
+    let picked = |harness: &Harness<'static, App>| harness.state().status()["picked"].clone();
+    let press = |harness: &mut Harness<'static, App>, key| {
+        harness.key_press(key);
+        harness.run_steps(2);
+        picked(harness)
+    };
+    assert_eq!(picked(&harness), "");
+    // N で、頭のページ。もう 1 度で、次のページ。P で、前へ戻る。
+    let first = press(&mut harness, egui::Key::N);
+    assert!(!first.is_empty());
+    let second = press(&mut harness, egui::Key::N);
+    assert_ne!(second, first);
+    assert_eq!(press(&mut harness, egui::Key::P), first);
+    // 頭から戻ると、終わりへ回り、そこから進むと、頭へ戻る。
+    let last = press(&mut harness, egui::Key::P);
+    assert_ne!(last, first);
+    assert_eq!(press(&mut harness, egui::Key::N), first);
+    // Esc で、選びを解く。選んでいない時の P は、終わりのページ。
+    assert_eq!(press(&mut harness, egui::Key::Escape), "");
+    assert_eq!(press(&mut harness, egui::Key::P), last);
+    // 修飾キーを押している時（ブラウザの短縮の操作）は、選びを替えない。
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    harness.run_steps(2);
+    assert_eq!(picked(&harness), last);
+
+    // 動きを出している時は、キーで選んだ時も、選びの効果が出る（押して選んだ時と同じ）。
+    let mut harness = fine(App::new(Lang::Ja, "/crawls", "?view=space"));
+    assert_eq!(harness.state().status()["chosen"], "");
+    harness.key_press(egui::Key::N);
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["chosen"], "page");
 }
 
 #[test]

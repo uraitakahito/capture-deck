@@ -231,6 +231,29 @@ pub fn show(
     if state.picked.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {
         state.picked = None;
     }
+    // キーだけでも、ページを選べる: `N` で次のページ、`P` で前のページ（ページの並びの順。端で、反対の端へ回る）。
+    // カメラのキーと同じく、字を打つ欄に居る時は、動かさない。修飾キー（Ctrl・⌘ など）を押している時も、動かさない
+    // （ブラウザの短縮の操作 —— 印刷・新しい窓 —— を打った時に、選びを替えない）。
+    if response.hovered() || ui.memory(|memory| memory.focused().is_none()) {
+        let (next, back) = ui.input(|input| {
+            let plain = input.modifiers.is_none();
+            (
+                plain && input.key_pressed(Key::N),
+                plain && input.key_pressed(Key::P),
+            )
+        });
+        if next != back {
+            let at = state
+                .picked
+                .as_ref()
+                .and_then(|key| data.pages.iter().position(|page| page.key == *key));
+            if let Some(to) = space::step(at, data.pages.len(), next) {
+                state.picked = Some(data.pages[to].key.clone());
+                // キーで選ぶのも、人の選び: 押して選んだ時と同じく、選びの効果（と、音）を出す。
+                picked_now.clone_from(&state.picked);
+            }
+        }
+    }
     // 選んだページの番号（読み直しで、ページの並びが替わっても、鍵で引く。無くなっていたら、選びを解く）。
     let picked = state
         .picked
@@ -522,8 +545,8 @@ pub fn show(
             ui.label(
                 RichText::new(t(
                     lang,
-                    "引いて回す・輪で寄る・点を押して選ぶ・矢印と + − でも",
-                    "Drag to turn, scroll to zoom, click a dot to select, or use arrows and + −",
+                    "引いて回す・輪で寄る・点を押して選ぶ・矢印と + − でも。N と P で、次・前のページを選ぶ",
+                    "Drag to turn, scroll to zoom, click a dot to select, or use arrows and + −. N and P select the next and previous page",
                 ))
                 .color(palette.mute)
                 .small(),

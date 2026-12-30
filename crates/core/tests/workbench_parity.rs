@@ -215,7 +215,7 @@ fn workbench_starts(dir: &Path, forms: &[Value]) -> Vec<Value> {
           const rows = form.rows ?? PRESETS[form.preset];
           const follow = form.follow ? { maxDepth: form.maxDepth, maxPages: form.maxPages, rows } : null;
           return {
-            body: startBody(form.seeds, follow, undefined, {}, form.userAgent ?? ""),
+            body: startBody(form.seeds, follow, undefined, {}, form.userAgent ?? "", form.recordRandom ?? false),
             // 確かめるのは、辿る時だけ。
             check: form.follow ? checkQuery(form.seeds, rows) : null,
           };
@@ -292,6 +292,8 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
     ];
     for (rows, user_agent) in customs {
         for follow in [false, true] {
+            // 「乱数を記録する」は、辿る時にだけ入れた形で比べる（入れない形は、ほかの組が見ている）。
+            let record_random = follow;
             let form = Form {
                 seeds: seeds[1].to_owned(),
                 follow,
@@ -300,6 +302,7 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
                     .map(|(action, pattern)| Rule::new(action, pattern))
                     .collect(),
                 user_agent: user_agent.to_owned(),
+                record_random,
                 ..Form::default()
             };
             let listed: Vec<Value> = rows
@@ -308,7 +311,7 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
                 .collect();
             let asked = json!({
                 "seeds": seeds[1], "follow": follow, "rows": listed, "maxDepth": "", "maxPages": "",
-                "userAgent": user_agent,
+                "userAgent": user_agent, "recordRandom": record_random,
             });
             inputs.push((form, asked));
         }

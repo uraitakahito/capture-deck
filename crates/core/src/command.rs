@@ -49,6 +49,9 @@ pub struct Start {
     pub scripts: Option<Vec<crate::run::Item>>,
     /// クロールごとの変数（名前と値。1 つでも在る時だけ、送る）。
     pub variables: Vec<(String, String)>,
+    /// ページの JS が受け取った乱数を、記録するか（入れた時だけ、`recordRandom: true` を送る。表の「新しい
+    /// クロール」の欄だけ。コマンドの行からは、送らない）。
+    pub record_random: bool,
 }
 
 impl Start {
@@ -61,6 +64,9 @@ impl Start {
         }
         if let Some(pages) = self.max_pages {
             body.insert("maxPages".to_owned(), serde_json::json!(pages));
+        }
+        if self.record_random {
+            body.insert("recordRandom".to_owned(), serde_json::json!(true));
         }
         if let Some(rules) = &self.rules {
             // 規則 1 つは、動きの名を鍵に、当てる物を値に持つ（`{"follow": "same-site"}`）。
@@ -181,6 +187,7 @@ fn crawl<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Start, Mistake>
         user_agent: None,
         scripts: None,
         variables: Vec::new(),
+        record_random: false,
     };
     // 規則の旗を、書いた順に足す。
     let rule = |start: &mut Start, action: &str, pattern: &str| {
@@ -368,6 +375,8 @@ pub struct Form {
     pub max_pages: String,
     /// 名乗る User-Agent の欄の字（空なら、送らない）。
     pub user_agent: String,
+    /// 「乱数を記録する」の印（入れた時だけ、送る）。
+    pub record_random: bool,
 }
 
 impl Default for Form {
@@ -379,6 +388,7 @@ impl Default for Form {
             max_depth: String::new(),
             max_pages: String::new(),
             user_agent: String::new(),
+            record_random: false,
         }
     }
 }
@@ -416,6 +426,7 @@ impl Form {
     /// 欄から、クロールを始める要求の中身を作る。capture-workbench の `startBody` と同じ決め:
     /// 「このページだけ」なら、深さ 0 だけを送る（規則も、上限も送らない）。「辿る」なら、表の規則を必ず送り（行が
     /// 無ければ、空の並び）、深さとページ数は、書いた時だけ送る。User-Agent は、どちらでも、書いた時だけ送る。
+    /// 「乱数を記録する」も、どちらでも、入れた時だけ送る。
     pub fn start(&self) -> Result<Start, FormMistake> {
         let seeds = self.seed_list();
         if seeds.is_empty() {
@@ -431,6 +442,7 @@ impl Form {
                 user_agent,
                 scripts: None,
                 variables: Vec::new(),
+                record_random: self.record_random,
             });
         }
         // 数の範囲は、capture-ledger の決め（深さ 0〜10・ページ数 1〜10000）。capture-workbench は、書いた字を数にして、
@@ -458,6 +470,7 @@ impl Form {
             user_agent,
             scripts: None,
             variables: Vec::new(),
+            record_random: self.record_random,
         })
     }
 
@@ -536,6 +549,7 @@ mod tests {
             user_agent: None,
             scripts: None,
             variables: Vec::new(),
+            record_random: false,
         })
     }
 
@@ -874,6 +888,21 @@ mod tests {
         assert_eq!(
             follow.start().unwrap().body(),
             r#"{"rules":[],"seeds":["https://example.com/"]}"#
+        );
+        // 「乱数を記録する」は、入れた時だけ送る（辿る時も、このページだけの時も）。
+        follow.record_random = true;
+        assert_eq!(
+            follow.start().unwrap().body(),
+            r#"{"recordRandom":true,"rules":[],"seeds":["https://example.com/"]}"#
+        );
+        let one = Form {
+            seeds: "https://example.com/".to_owned(),
+            record_random: true,
+            ..Form::default()
+        };
+        assert_eq!(
+            one.start().unwrap().body(),
+            r#"{"maxDepth":0,"recordRandom":true,"seeds":["https://example.com/"]}"#
         );
         // このページだけでも、User-Agent は、書けば送る。
         let mut page = form("https://example.com/", false);

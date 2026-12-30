@@ -74,6 +74,20 @@ pub fn drawn(
     })
 }
 
+/// キーで、選ぶ点を 1 つ進める: `at`（今、選んでいる番号。無ければ `None`）から、`forward` なら次、そうでなければ前の
+/// 番号。端では、反対の端へ回る。選んでいなければ、進む時は頭、戻る時は終わり。点が無ければ `None`。
+pub fn step(at: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    Some(match (at.filter(|at| *at < count), forward) {
+        (Some(at), true) => (at + 1) % count,
+        (Some(at), false) => (at + count - 1) % count,
+        (None, true) => 0,
+        (None, false) => count - 1,
+    })
+}
+
 /// `index` の点から、親をたどった、起点までの番号（自分が頭、起点が終わり）。`parents` は、点ごとの親の番号
 /// （[`crate::ring::parents`]）。番号が外れていれば、空。親の並びが輪になっていても、点の数で止まる。
 pub fn trail(parents: &[Option<usize>], index: usize) -> Vec<usize> {
@@ -168,6 +182,19 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn キーで_選ぶ点を進め_端で回る() {
+        assert_eq!(step(None, 0, true), None);
+        assert_eq!(step(None, 3, true), Some(0));
+        assert_eq!(step(None, 3, false), Some(2));
+        assert_eq!(step(Some(0), 3, true), Some(1));
+        assert_eq!(step(Some(2), 3, true), Some(0));
+        assert_eq!(step(Some(0), 3, false), Some(2));
+        assert_eq!(step(Some(1), 3, false), Some(0));
+        // 外れた番号は、選んでいない物として扱う。
+        assert_eq!(step(Some(9), 3, true), Some(0));
+    }
 
     #[test]
     fn 真ん中の点は_画面の真ん中に写る() {
