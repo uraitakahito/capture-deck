@@ -24,6 +24,7 @@ use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::exemptions;
 use capture_deck_core::ledger;
+use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
 use serde_json::{Value, json};
@@ -960,4 +961,206 @@ fn 例外の登録の本文と_取り消しの道は_capture_workbench_と同じ
         "2026-12-31T23:59:59.000Z"
     );
     assert_eq!(workbench["bodies"][0]["dailyLimit"], 100);
+}
+
+#[test]
+fn 予定の帯_数_読み直しの間_回の結果は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let run = |state: &str,
+               scheduled: Value,
+               started: &str,
+               failed: u32,
+               missed: u32,
+               change: Value| {
+        json!({
+            "crawlId": "5b0c0003-6a1e-4000-8000-000000000003", "state": state, "scheduledFor": scheduled,
+            "startedAt": started, "scheduleMissed": missed, "pagesCaptured": 9, "pagesFailed": failed,
+            "error": null, "change": change,
+        })
+    };
+    let schedule = |health: &str, blocked: Value, requested: Value, runs: Value| {
+        json!({
+            "id": "5b0c0003-6a1e-4000-8000-000000000009", "name": health, "cron": "0 4 * * *",
+            "timezone": "Asia/Tokyo", "enabled": health != "paused", "health": health, "blockedBy": blocked,
+            "nextRunAt": "2026-12-31T19:00:00.000Z", "runRequestedAt": requested,
+            "seeds": ["https://example.com/"], "maxDepth": 2, "scripts": [], "recentRuns": runs,
+        })
+    };
+    let by = json!({ "crawlId": "c-1", "startedAt": "2026-12-30T00:00:00.000Z" });
+    let stalled = json!({ "state": "budget_wait", "pagesChanged": 1, "pagesCompared": 2 });
+    let diffed = json!({ "state": "diffed", "pagesChanged": 1, "pagesCompared": 2 });
+    let at = "2026-12-30T19:00:00.000Z";
+    // 並び 1 つが、一覧 1 つ（数と間は、一覧ごとに決まる）。
+    let lists = json!([
+        [],
+        [schedule("ok", json!(null), json!(null), json!([]))],
+        [schedule("paused", json!(null), json!(null), json!([]))],
+        [schedule("blocked", json!(null), json!(null), json!([]))],
+        [schedule("blocked", by.clone(), json!(null), json!([]))],
+        [schedule(
+            "ok",
+            json!(null),
+            json!("2026-12-30T00:00:00.000Z"),
+            json!([])
+        )],
+        [schedule(
+            "stuck",
+            by.clone(),
+            json!(null),
+            json!([run(
+                "running",
+                json!(at),
+                "2026-12-30T19:00:30.000Z",
+                0,
+                0,
+                json!(null)
+            )])
+        )],
+        [schedule("stuck", json!(null), json!(null), json!([]))],
+        [schedule(
+            "overdue",
+            by.clone(),
+            json!(null),
+            json!([run("failed", json!(null), at, 0, 3, stalled)])
+        )],
+        [schedule(
+            "failing",
+            json!(null),
+            json!(null),
+            json!([run(
+                "succeeded",
+                json!(at),
+                "2026-12-30T19:01:00.000Z",
+                2,
+                0,
+                diffed
+            )])
+        )],
+        [schedule(
+            "new-word",
+            json!(null),
+            json!(null),
+            json!([run(
+                "succeeded",
+                json!(at),
+                "2026-12-30T21:00:00.000Z",
+                0,
+                0,
+                json!(null)
+            )])
+        )],
+        [
+            schedule(
+                "failing",
+                json!(null),
+                json!(null),
+                json!([run(
+                    "failed",
+                    json!(at),
+                    at,
+                    0,
+                    0,
+                    json!({ "state": "failed" })
+                )])
+            ),
+            schedule("overdue", json!(null), json!(null), json!([])),
+            schedule("ok", json!(null), json!(null), json!([])),
+        ],
+    ]);
+    let crons = [
+        "0 4 * * *",
+        "30 13 * * 1",
+        "5 4 * * 6",
+        "*/5 * * * *",
+        "0 4 1 * *",
+        "0 4 * * 7",
+        "0 4 * *",
+        "000 4 * * *",
+        "0 4 * * *  ",
+    ];
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const changes = await import(new URL("./changes.js", file));
+        const { lists, crons } = JSON.parse(input);
+        const now = Date.parse("2026-12-31T00:00:00.000Z");
+        console.log(JSON.stringify({
+          trouble: lists.map((list) => m.troubleCount(list)),
+          stalled: lists.map((list) => changes.stalledCount(list)),
+          band: lists.map((list) => m.bandOf(list, undefined, now) !== undefined),
+          poll: lists.map((list) => m.pollMs(list)),
+          each: lists.map((list) => list.map((schedule) => ({
+            health: m.healthOf(schedule, now).kind,
+            closable: m.closableCrawl(schedule) ?? null,
+            runs: schedule.recentRuns.map((run) => ({
+              result: m.runResult(run).kind,
+              delayed: m.runDelay(run) !== "",
+              missed: m.runMissed(run) !== "",
+            })),
+          }))),
+          raw: crons.map((cron) => m.cronWords(cron) === cron),
+        }));
+    "#;
+    let workbench = node(
+        &dir,
+        "schedules.js",
+        script,
+        &json!({ "lists": lists, "crons": crons }),
+    );
+    let read: Vec<Vec<schedules::Schedule>> = lists
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|list| {
+            schedules::list(&json!({ "schedules": list }).to_string()).expect("一覧を読める")
+        })
+        .collect();
+    let health = |health: Health| match health {
+        Health::Paused => "",
+        Health::Stuck | Health::Overdue | Health::Failing => "bad",
+        Health::Blocked => "run",
+        Health::Ok => "ok",
+    };
+    let result = |result: RunResult| match result {
+        RunResult::Running => "run",
+        RunResult::Failed => "bad",
+        RunResult::Partly(..) => "warn",
+        RunResult::Captured(_) => "ok",
+    };
+    let deck = json!({
+        "trouble": read.iter().map(|list| schedules::trouble_count(list)).collect::<Vec<_>>(),
+        "stalled": read.iter().map(|list| schedules::stalled_count(list)).collect::<Vec<_>>(),
+        "band": read.iter().map(|list| schedules::in_band(list).next().is_some()).collect::<Vec<_>>(),
+        "poll": read.iter().map(|list| schedules::pace(list) * 1000.0).collect::<Vec<_>>(),
+        "each": read.iter().map(|list| list.iter().map(|schedule| json!({
+            "health": health(schedule.health),
+            "closable": schedule.closable_crawl(),
+            "runs": schedule.runs.iter().map(|run| json!({
+                "result": result(run.result()),
+                "delayed": run.delay().is_some(),
+                "missed": run.missed > 0,
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "raw": crons.map(|cron| matches!(Cron::read(cron), Cron::Raw(_))),
+    });
+    for name in ["trouble", "stalled", "band", "each", "raw"] {
+        assert_eq!(deck[name], workbench[name], "{name}");
+    }
+    // 間は、数として比べる（5000.0 と 5000）。
+    let pace = |said: &Value| {
+        said.as_array()
+            .expect("並び")
+            .iter()
+            .map(Value::as_f64)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pace(&deck["poll"]), pace(&workbench["poll"]));
+    // 帯に出る予定・締められる予定・遅れた回が在る（比べが、空どうしでない）。
+    assert!(workbench["trouble"].to_string().contains('2'));
+    assert!(
+        workbench["each"]
+            .to_string()
+            .contains(r#""closable":"c-1""#)
+    );
+    assert!(workbench["each"].to_string().contains(r#""delayed":true"#));
 }

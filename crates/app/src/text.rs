@@ -603,6 +603,207 @@ pub fn exemption_missing(lang: Lang, number: &str) -> String {
     }
 }
 
+/// 表のタブ: 定期実行。`trouble` は、上の帯に出ている予定の数（0 なら、数を付けない）。
+pub fn tab_schedules(lang: Lang, trouble: usize) -> String {
+    let name = t(lang, "定期実行", "Schedules");
+    if trouble == 0 {
+        name.to_owned()
+    } else {
+        format!("{name} ({trouble})")
+    }
+}
+
+/// 長さの字（分・時間・日の、どれか 1 つ）。
+pub fn span(lang: Lang, span: capture_deck_core::schedules::Span) -> String {
+    use capture_deck_core::schedules::Span;
+    match (lang, span) {
+        (Lang::Ja, Span::Minutes(n)) => format!("{n} 分"),
+        (Lang::Ja, Span::Hours(n)) => format!("{n} 時間"),
+        (Lang::Ja, Span::Days(n)) => format!("{n} 日"),
+        (Lang::En, Span::Minutes(n)) => format!("{n} min"),
+        (Lang::En, Span::Hours(n)) => format!("{n} h"),
+        (Lang::En, Span::Days(n)) => format!("{n} d"),
+    }
+}
+
+/// cron の式の字。よく使う形は、言葉にする。ほかの形は、式のまま。
+pub fn cron(lang: Lang, cron: &str) -> String {
+    use capture_deck_core::schedules::Cron;
+    const WEEKDAYS_JA: [&str; 7] = ["日曜", "月曜", "火曜", "水曜", "木曜", "金曜", "土曜"];
+    const WEEKDAYS_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    match (lang, Cron::read(cron)) {
+        (Lang::Ja, Cron::Daily(hour, minute)) => format!("毎日 {hour:02}:{minute:02}"),
+        (Lang::En, Cron::Daily(hour, minute)) => format!("Daily {hour:02}:{minute:02}"),
+        (Lang::Ja, Cron::Weekly(day, hour, minute)) => {
+            format!(
+                "毎週{} {hour:02}:{minute:02}",
+                WEEKDAYS_JA[usize::from(day)]
+            )
+        }
+        (Lang::En, Cron::Weekly(day, hour, minute)) => {
+            format!(
+                "Weekly {} {hour:02}:{minute:02}",
+                WEEKDAYS_EN[usize::from(day)]
+            )
+        }
+        (_, Cron::Raw(raw)) => raw,
+    }
+}
+
+/// 予定の状態の字。`now_ms` は、今の時刻（分かれば、走ったまま・遅れの長さを言う）。
+pub fn schedule_health(
+    lang: Lang,
+    schedule: &capture_deck_core::schedules::Schedule,
+    now_ms: Option<i64>,
+) -> String {
+    use capture_deck_core::schedules::Health;
+    let ja = lang == Lang::Ja;
+    match schedule.health {
+        Health::Paused => t(lang, "止めている", "Paused").to_owned(),
+        Health::Stuck => match now_ms.map(|now| span(lang, schedule.stuck_for(now))) {
+            Some(span) if ja => format!("回が {span}、走ったまま"),
+            Some(span) => format!("A run has been going for {span}"),
+            None => t(lang, "回が、走ったまま", "A run is still going").to_owned(),
+        },
+        Health::Overdue => match now_ms.map(|now| span(lang, schedule.late_by(now))) {
+            Some(span) if ja => format!("次の回が {span}、遅れている"),
+            Some(span) => format!("The next run is {span} late"),
+            None => t(lang, "次の回が、遅れている", "The next run is late").to_owned(),
+        },
+        Health::Failing => t(lang, "直近の回が、失敗した", "The latest run failed").to_owned(),
+        Health::Blocked if schedule.blocked_by.is_some() => t(
+            lang,
+            "順番待ち（走っているクロールの後に始まる）",
+            "Waiting (starts after the running crawl)",
+        )
+        .to_owned(),
+        Health::Blocked => t(
+            lang,
+            "順番待ち（静かな時間の後に始まる）",
+            "Waiting (starts after the quiet time)",
+        )
+        .to_owned(),
+        Health::Ok => t(lang, "予定どおり", "On schedule").to_owned(),
+    }
+}
+
+/// 上の帯の文: 予定 1 つぶん（走ったまま・遅れている・直近の回が失敗）。失敗の理由は、capture-ledger の字のまま添える。
+pub fn schedule_band(
+    lang: Lang,
+    schedule: &capture_deck_core::schedules::Schedule,
+    now_ms: Option<i64>,
+) -> String {
+    use capture_deck_core::schedules::Health;
+    let said = match (schedule.health, schedule.last_error()) {
+        (Health::Failing, Some(error)) => {
+            format!("{}（{error}）", schedule_health(lang, schedule, now_ms))
+        }
+        _ => schedule_health(lang, schedule, now_ms),
+    };
+    let name: String = schedule.name.chars().take(60).collect();
+    match lang {
+        Lang::Ja => format!("定期実行「{name}」: {said}"),
+        Lang::En => format!("Schedule \"{name}\": {said}"),
+    }
+}
+
+/// 上の帯の文: 予定を読めなかった（読めない事を、「何も起きていない」と取り違えない）。
+pub fn schedules_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("定期実行の状態を読めない（{said}）"),
+        Lang::En => format!("Cannot read the schedules ({said})"),
+    }
+}
+
+/// 回の結果の字。
+pub fn run_result(lang: Lang, result: capture_deck_core::schedules::RunResult) -> String {
+    use capture_deck_core::schedules::RunResult;
+    match (lang, result) {
+        (_, RunResult::Running) => t(lang, "走行中", "Running").to_owned(),
+        (_, RunResult::Failed) => t(lang, "失敗", "Failed").to_owned(),
+        (Lang::Ja, RunResult::Partly(captured, failed)) => {
+            format!("一部失敗（撮れた {captured}・失敗 {failed}）")
+        }
+        (Lang::En, RunResult::Partly(captured, failed)) => {
+            format!("Partly failed ({captured} captured, {failed} failed)")
+        }
+        (Lang::Ja, RunResult::Captured(n)) => format!("撮れた {n}"),
+        (Lang::En, RunResult::Captured(n)) => format!("{n} captured"),
+    }
+}
+
+/// 予定の撮り方の字（`autoscroll@2`。新しい版が出ていれば、後ろに添える）。
+pub fn schedule_scripts(lang: Lang, scripts: &[capture_deck_core::schedules::Script]) -> String {
+    if scripts.is_empty() {
+        return t(lang, "走らせない", "no scripts").to_owned();
+    }
+    let each: Vec<String> = scripts
+        .iter()
+        .map(|script| match (lang, script.newer()) {
+            (Lang::Ja, Some(latest)) => {
+                format!("{}@{}（新しい版 {latest}）", script.id, script.version)
+            }
+            (Lang::En, Some(latest)) => {
+                format!("{}@{} (newer: {latest})", script.id, script.version)
+            }
+            (_, None) => format!("{}@{}", script.id, script.version),
+        })
+        .collect();
+    each.join("・")
+}
+
+/// 回の、前回からの変化の字。
+pub fn change(lang: Lang, change: &capture_deck_core::changes::Change) -> String {
+    use capture_deck_core::changes::Said;
+    let (changed, compared) = (change.changed, change.compared);
+    let ja = lang == Lang::Ja;
+    let diffed = |ja_note: &str, en_note: &str| {
+        if ja {
+            format!("差分あり {changed} / {compared} ページ（{ja_note}）")
+        } else {
+            format!("{changed} of {compared} pages differ ({en_note})")
+        }
+    };
+    match change.said() {
+        Said::Comparing => t(lang, "比べている", "Comparing").to_owned(),
+        Said::NoPrevious => t(lang, "初回（前の回が無い）", "First run (no previous)").to_owned(),
+        Said::Unchanged if ja => format!("変化なし（{compared} ページ）"),
+        Said::Unchanged => format!("No change ({compared} pages)"),
+        Said::Diffed => diffed("要約なし", "no summary"),
+        Said::Summarizing => diffed("要約している", "summarizing"),
+        Said::BudgetWait => diffed(
+            "要約が、月の上限で止まっている",
+            "summary paused by the monthly budget",
+        ),
+        Said::Failed => diffed("要約に失敗した", "summary failed"),
+        Said::Summarized(significance) => {
+            let weight = significance_text(lang, significance);
+            if ja {
+                format!("{weight}（{changed} / {compared} ページ）")
+            } else {
+                format!("{weight} ({changed} of {compared} pages)")
+            }
+        }
+        Said::Headline(headline) => headline.chars().take(120).collect(),
+        Said::NoSummary => t(lang, "要約なし", "No summary").to_owned(),
+        Said::Other(other) => other.chars().take(40).collect(),
+    }
+}
+
+/// 変化の重さの字。知らない重さは、届いた字のまま。
+pub fn significance_text(
+    lang: Lang,
+    significance: &capture_deck_core::changes::Significance,
+) -> String {
+    use capture_deck_core::changes::Significance;
+    match significance {
+        Significance::None => t(lang, "意味のある変化なし", "No meaningful change").to_owned(),
+        Significance::Minor => t(lang, "小さい変化", "Minor change").to_owned(),
+        Significance::Content => t(lang, "中身の変化", "Content change").to_owned(),
+        Significance::Other(other) => other.chars().take(40).collect(),
+    }
+}
+
 /// 辿り方の型の名。
 pub fn preset(lang: Lang, preset: capture_deck_core::command::Preset) -> &'static str {
     use capture_deck_core::command::Preset;

@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索・例外）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -270,6 +270,7 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/search" => Some(search_answer(&query_value(query, "q")?)),
         "/api/robots-exemptions" => Some(exemptions_answer()),
         "/api/me" => Some(me_answer()),
+        "/api/schedules" => Some(schedules_answer()),
         _ => None,
     }
 }
@@ -322,6 +323,71 @@ fn exemptions_answer() -> String {
         row(3, "docs.example.org", "/", "expired", 0),
         row(2, "shop.example.com", "/items/", "active", 1234),
         row(1, "blog.example.net", "/", "revoked", 0),
+    ]})
+    .to_string()
+}
+
+/// 作り物の、予定の一覧（予定どおり・直近の回が失敗・止めている、の 3 つ）。
+fn schedules_answer() -> String {
+    let run = |n: usize, day: u32, state: &str, failed: u32, change: serde_json::Value| {
+        serde_json::json!({
+            "crawlId": id(100 + n),
+            "state": state,
+            "scheduledFor": format!("2026-12-{day:02}T19:00:00.000Z"),
+            "startedAt": format!("2026-12-{day:02}T19:0{n}:10.000Z"),
+            "finishedAt": format!("2026-12-{day:02}T19:20:00.000Z"),
+            "scheduleMissed": if n == 2 { 2 } else { 0 },
+            "runRequestedByName": null,
+            "pagesCaptured": 40 - failed,
+            "pagesFailed": failed,
+            "error": (state == "failed").then_some("the flow failed without saying why"),
+            "errorKey": null,
+            "errorParams": null,
+            "change": change,
+        })
+    };
+    let change = |state: &str, changed: u32, significance: Option<&str>| {
+        serde_json::json!({
+            "state": state, "pagesCompared": 40, "pagesChanged": changed,
+            "significance": significance, "headline": significance.map(|_| "作り物の要約の 1 行"),
+        })
+    };
+    let schedule = |n: usize, name: &str, health: &str, cron: &str, runs: serde_json::Value| {
+        serde_json::json!({
+            "id": id(200 + n),
+            "name": name,
+            "orgId": "sample",
+            "cron": cron,
+            "timezone": "Asia/Tokyo",
+            "enabled": health != "paused",
+            "health": health,
+            "blockedBy": null,
+            "nextRunAt": "2026-12-31T19:00:00.000Z",
+            "runRequestedAt": null,
+            "runRequestedBy": null,
+            "runRequestedByName": null,
+            "seeds": ["https://news.example.jp/"],
+            "maxDepth": 2,
+            "maxPages": 200,
+            "scripts": [{ "id": "autoscroll", "version": 2, "latest": if n == 1 { 3 } else { 2 } }],
+            "outdated": n == 1,
+            "pinnedAt": "2026-12-01T00:00:00.000Z",
+            "createdBy": "user:sample/alice",
+            "createdByName": "alice",
+            "createdAt": "2026-12-01T00:00:00.000Z",
+            "recentRuns": runs,
+        })
+    };
+    serde_json::json!({ "schedules": [
+        schedule(1, "news-daily", "ok", "0 4 * * *", serde_json::json!([
+            run(1, 29, "succeeded", 0, change("summarized", 3, Some("content"))),
+            run(2, 28, "succeeded", 2, change("unchanged", 0, None)),
+            run(3, 27, "succeeded", 0, change("no_previous", 0, None)),
+        ])),
+        schedule(2, "shop-weekly", "failing", "30 5 * * 1", serde_json::json!([
+            run(4, 28, "failed", 0, serde_json::Value::Null),
+        ])),
+        schedule(3, "docs-paused", "paused", "15 */6 * * *", serde_json::json!([])),
     ]})
     .to_string()
 }
@@ -388,6 +454,12 @@ mod tests {
         let me = answer("/api/me").expect("作り物が在る");
         let access = crate::exemptions::access(crate::exemptions::Me::Read(&me));
         assert!(access.table && access.writes());
+        // 予定の一覧も、本物と同じ読み方で読める。
+        let schedules = crate::schedules::list(&answer("/api/schedules").expect("作り物が在る"))
+            .expect("読める");
+        assert_eq!(schedules.len(), 3);
+        assert_eq!(crate::schedules::trouble_count(&schedules), 1);
+        assert_eq!(schedules[0].runs.len(), 3);
         // 語の無い問い合わせ・知らない行き先には、作り物が無い。
         assert_eq!(answer("/api/search"), None);
         assert_eq!(answer("/api/unknown"), None);

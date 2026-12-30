@@ -575,6 +575,7 @@ impl App {
                 }
             }
             Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
+            Some(Screen::Schedules) => self.open_schedules(),
             _ => {}
         }
         if screen.as_ref().is_some_and(Screen::table_only) {
@@ -807,10 +808,12 @@ impl App {
         live
     }
 
-    /// 後から足した画面のうち、今、開いている画面が、読み直しを待っていれば、訊く。
-    fn ask_screens(&mut self) {
+    /// 後から足した画面の読みを、進める: 今、開いている画面が、読み直しを待っていれば、訊く。間を置いて読む物
+    /// （予定）は、開いていなくても、時が来たら訊く。答えは、次に訊く時刻（起きてからの秒。無ければ、待つ時が無い）。
+    fn ask_screens(&mut self) -> Option<f64> {
         self.ask_search();
         self.ask_exemptions();
+        self.ask_schedules()
     }
 
     /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
@@ -1014,6 +1017,7 @@ impl App {
                 Topic::Search => self.tell_search(turn, result),
                 Topic::Exemptions => self.tell_exemptions(turn, result),
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
+                Topic::Schedules => self.tell_schedules(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister | Topic::ExemptionRevoke => {}
             },
@@ -1025,7 +1029,7 @@ impl App {
                 Topic::ExemptionRegister => self.tell_exemption_registered(turn, result),
                 Topic::ExemptionRevoke => self.tell_exemption_revoked(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
-                Topic::Search | Topic::Exemptions | Topic::ExemptionsMe => {}
+                Topic::Search | Topic::Exemptions | Topic::ExemptionsMe | Topic::Schedules => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1476,7 +1480,8 @@ impl App {
             Session::In(_) => {}
             // サインインの設定が無い: server には訊かない。後から足した画面だけが、作り物の答えを読む。
             Session::Off => {
-                self.ask_screens();
+                // 作り物の答えは、間を置いて読み直さない。
+                let _ = self.ask_screens();
                 return None;
             }
             Session::Checking | Session::Unknown => return None,
@@ -1500,10 +1505,13 @@ impl App {
             self.shelf.stale = true;
         }
         self.ask_archives();
-        self.ask_screens();
+        let screens_due = self.ask_screens();
         let mut next: Option<f64> = None;
         let mut wait_until =
             |due: f64| next = Some(next.map_or(due - now, |next| next.min(due - now)));
+        if let Some(due) = screens_due.filter(|due| *due > now) {
+            wait_until(due);
+        }
         if let Some(due) = shelf_due.filter(|due| *due > now) {
             wait_until(due);
         }
@@ -1646,6 +1654,7 @@ impl App {
             Some(Screen::Check { .. }) => "check",
             Some(Screen::Search) => "search",
             Some(Screen::Exemptions(_)) => "exemptions",
+            Some(Screen::Schedules) => "schedules",
             None => "lost",
         };
         let session = match self.session {
@@ -1718,6 +1727,17 @@ impl App {
                 "exemptions",
                 match &self.screens.exemptions.list {
                     reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |rows| rows.len().to_string()),
+                },
+            ),
+            (
+                "schedules",
+                match &self.screens.schedules.list {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
                     reading if reading.said.is_some() => "failed".to_owned(),
                     reading => reading
                         .got

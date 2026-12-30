@@ -167,6 +167,7 @@ async fn 画面の_path_には_html_を_csp_付きで返す() {
         "/search?view=table&q=%E6%9D%B1%E4%BA%AC+%E5%A4%A9%E6%B0%97",
         "/exemptions",
         "/exemptions/42",
+        "/schedules",
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -259,6 +260,8 @@ async fn 知らない_path_は_404() {
         "/exemptions/0",
         "/exemptions/x",
         "/exemptions/42/revoke",
+        "/schedules/",
+        "/schedules/x",
         "/static/",
         "/static/no.js",
         "/static/../Cargo.toml",

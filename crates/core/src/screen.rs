@@ -63,17 +63,20 @@ pub enum Screen {
     Search,
     /// robots.txt の例外（`/exemptions`。番号を名指すと `/exemptions/<番号>` で、その行に印を付ける）。
     Exemptions(Option<String>),
+    /// 定期実行（`/schedules`。予定の一覧）。
+    Schedules,
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 6] = [
+    pub const HEADS: [&'static str; 7] = [
         "crawls",
         "start",
         "archives",
         "check",
         "search",
         "exemptions",
+        "schedules",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -107,6 +110,7 @@ impl Screen {
             // 番号は、capture-ledger の連番の形だけ（ほかの字は、画面にしない）。
             ["exemptions", number] => crate::exemptions::is_number(number)
                 .then(|| Self::Exemptions(Some((*number).to_owned()))),
+            ["schedules"] => Some(Self::Schedules),
             _ => None,
         }
     }
@@ -127,6 +131,7 @@ impl Screen {
             Self::Search => "/search".to_owned(),
             Self::Exemptions(None) => "/exemptions".to_owned(),
             Self::Exemptions(Some(number)) => format!("/exemptions/{number}"),
+            Self::Schedules => "/schedules".to_owned(),
         }
     }
 
@@ -194,6 +199,7 @@ mod tests {
             Screen::Search,
             Screen::Exemptions(None),
             Screen::Exemptions(Some("42".to_owned())),
+            Screen::Schedules,
         ]
     }
 
@@ -227,6 +233,7 @@ mod tests {
             "/search?view=table&q=%E6%9D%B1%E4%BA%AC+%E5%A4%A9%E6%B0%97",
             "/exemptions",
             "/exemptions/42?view=table",
+            "/schedules",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -267,6 +274,7 @@ mod tests {
             "/exemptions/0",
             "/exemptions/x",
             "/exemptions/42/revoke",
+            "/schedules/x",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -346,7 +354,9 @@ mod tests {
         let table_only: Vec<bool> = every().iter().map(Screen::table_only).collect();
         assert_eq!(
             table_only,
-            [false, false, true, true, true, true, true, true, true, true]
+            [
+                false, false, true, true, true, true, true, true, true, true, true
+            ]
         );
     }
 }
