@@ -188,7 +188,7 @@ pub fn utc_midnight(day: &str, after: i64) -> Option<String> {
 }
 
 /// 1970-01-01 からの日数を、年・月・日にする。
-fn civil_of(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_of(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);

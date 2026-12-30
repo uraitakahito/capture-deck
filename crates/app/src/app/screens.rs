@@ -14,6 +14,7 @@ pub mod links;
 pub mod schedules;
 pub mod scripts;
 pub mod search;
+pub mod trace;
 pub mod wacz;
 
 /// どの画面の、何の読みか（答えを、その画面に渡すための名）。
@@ -65,6 +66,14 @@ pub enum Topic {
     WaczRecords,
     /// レコード 1 本（`GET /wacz/<id>/record`）。
     WaczRecord,
+    /// 取り込み 1 回の経緯（`GET /api/crawls/<id>/pages/<page>/trace`）。
+    Trace,
+    /// 節目の絵の位置を引く、WACZ の索引の、行の窓（`GET /wacz/<id>/lines`）。
+    TraceIndex,
+    /// その索引の 1 行（窓が切った、長い行。`GET /wacz/<id>/line`）。
+    TraceIndexLine,
+    /// 失敗の時点の絵（`GET /api/crawls/<id>/pages/<page>/trace/failure-screenshot`）。
+    TraceFailure,
 }
 
 /// 画面が読む先。
@@ -197,6 +206,7 @@ pub struct Screens {
     pub history: history::History,
     pub scripts: scripts::Scripts,
     pub wacz: wacz::Wacz,
+    pub trace: trace::Trace,
 }
 
 #[cfg(test)]

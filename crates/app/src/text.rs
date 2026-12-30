@@ -2059,6 +2059,402 @@ pub fn wacz_body(lang: Lang, body: &capture_deck_core::wacz::Body) -> String {
     }
 }
 
+/// 経緯: 秒の字（`3.10 秒`）。
+pub fn trace_seconds(lang: Lang, ms: f64) -> String {
+    let s = capture_deck_core::trace::seconds(ms);
+    match lang {
+        Lang::Ja => format!("{s} 秒"),
+        Lang::En => format!("{s} s"),
+    }
+}
+
+/// 経緯: 長さの字（1 秒未満は `23 ms`、それより上は、秒）。
+pub fn trace_length(lang: Lang, ms: f64) -> String {
+    use capture_deck_core::trace::Length;
+    match capture_deck_core::trace::length(ms) {
+        Length::Ms(n) => format!("{n} ms"),
+        Length::Seconds(_) => trace_seconds(lang, ms),
+        Length::None => "—".to_owned(),
+    }
+}
+
+/// 経緯: 取り込みの結末の字。知らない結末は、そのまま。
+pub fn trace_status(lang: Lang, status: &str) -> String {
+    match status {
+        "success" => t(lang, "撮れた", "Captured"),
+        "timeout" => t(lang, "時間切れ", "Timed out"),
+        "failed" => t(lang, "失敗", "Failed"),
+        "http_error" => t(lang, "HTTP の誤り", "HTTP error"),
+        other => other,
+    }
+    .to_owned()
+}
+
+/// 経緯: 読めない理由の字（capture-ledger の `reason`）。
+pub fn trace_reason(lang: Lang, reason: &str) -> &'static str {
+    match reason {
+        "not-captured" => t(
+            lang,
+            "このページには取り込みの答えがありません（まだ撮っていない・見送った・断られた）",
+            "This page has no answer from a capture (not captured yet, skipped, or refused)",
+        ),
+        "no-manifest" => t(
+            lang,
+            "取り込みの答えは在りますが、.result.json の場所が記録されていません",
+            "There is an answer from a capture, but the location of its .result.json is not recorded",
+        ),
+        "manifest-missing" => t(
+            lang,
+            "記録した場所に .result.json がありません",
+            "There is no .result.json at the recorded location",
+        ),
+        "manifest-invalid" => t(
+            lang,
+            ".result.json を読めません（JSON でない、または契約に合わない）",
+            "Cannot read the .result.json (it is not JSON, or it does not match the contract)",
+        ),
+        _ => t(lang, "経緯を読めません", "Cannot read the trace"),
+    }
+}
+
+/// 経緯: 読めなかった。
+pub fn trace_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("経緯を読めません: {said}"),
+        Lang::En => format!("Cannot read the trace: {said}"),
+    }
+}
+
+/// 経緯: 取り込みの全体の長さ。
+pub fn trace_total(lang: Lang, ms: f64) -> String {
+    let took = trace_seconds(lang, ms);
+    match lang {
+        Lang::Ja => format!("全体 {took}"),
+        Lang::En => format!("Total {took}"),
+    }
+}
+
+/// 経緯: 取り込みが止まった段（と、その訳）。
+pub fn trace_stopped(lang: Lang, step: &str, why: Option<&str>) -> String {
+    match (lang, why) {
+        (Lang::Ja, Some(why)) => format!("止まった段 {step}（{why}）"),
+        (Lang::Ja, None) => format!("止まった段 {step}"),
+        (Lang::En, Some(why)) => format!("stopped in step {step} ({why})"),
+        (Lang::En, None) => format!("stopped in step {step}"),
+    }
+}
+
+/// 経緯: 図の行の名。
+pub fn trace_row(lang: Lang, row: &str) -> &'static str {
+    match row {
+        "seconds" => t(lang, "秒", "Seconds"),
+        "steps" => t(lang, "取り込みの段", "Steps"),
+        "details" => t(lang, "細部", "Details"),
+        "wait" => t(lang, "待ち", "Wait"),
+        "scripts" => "Capture scripts",
+        "console" => "console",
+        "requests" => t(lang, "要求", "Requests"),
+        "snapshots" => t(lang, "写し", "Snapshots"),
+        _ => t(lang, "節目の絵", "Screenshots"),
+    }
+}
+
+/// 経緯: 帯の説明（`open` は、終えた行の無いスクリプト）。
+pub fn trace_bar(lang: Lang, name: &str, from_ms: f64, to_ms: f64, open: bool) -> String {
+    let from = trace_seconds(lang, from_ms);
+    let length = trace_length(lang, to_ms - from_ms);
+    match (lang, open) {
+        (Lang::Ja, false) => format!("{name}（{from} から {length}）"),
+        (Lang::Ja, true) => format!("{name}（{from} から 終わりの行なし）"),
+        (Lang::En, false) => format!("{name} (from {from}, for {length})"),
+        (Lang::En, true) => format!("{name} (from {from}, no end line)"),
+    }
+}
+
+/// 経緯: 待ちの帯の説明。
+pub fn trace_wait(lang: Lang, length_ms: f64, ended_by: Option<&str>) -> String {
+    let length = trace_seconds(lang, length_ms);
+    let ended_by = ended_by.unwrap_or("?");
+    match lang {
+        Lang::Ja => format!("読み込みの後の待ち（{length}・{ended_by} で終わった）"),
+        Lang::En => format!("Wait after loading ({length}, ended by {ended_by})"),
+    }
+}
+
+/// 経緯: 待ちの中の印の名（`load`・通信が静まった・DOM が静まった・CPU が静まった）。
+pub fn trace_wait_point(lang: Lang, point: &str) -> &'static str {
+    match point {
+        "network" => t(lang, "通信が静まった", "Network went quiet"),
+        "dom" => t(lang, "DOM が静まった", "DOM went quiet"),
+        "cpu" => t(lang, "CPU が静まった", "CPU went quiet"),
+        _ => "load",
+    }
+}
+
+/// 経緯: 印の説明（`名（時刻）`）。
+pub fn trace_point(lang: Lang, name: &str, at_ms: f64) -> String {
+    let at = trace_seconds(lang, at_ms);
+    match lang {
+        Lang::Ja => format!("{name}（{at}）"),
+        Lang::En => format!("{name} ({at})"),
+    }
+}
+
+/// 経緯: 行の種類の字。知らない種類は、届いた字のまま。
+pub fn trace_outcome(lang: Lang, kind: &str) -> String {
+    match kind {
+        "finished" => t(lang, "読み終えた", "Finished"),
+        "redirected" => t(lang, "リダイレクト", "Redirected"),
+        "failed" => t(lang, "失敗した", "Failed"),
+        "pending" => t(lang, "終わらなかった", "Did not finish"),
+        "unobservable" => t(lang, "終わりを観測できない", "End not observable"),
+        "not-archived" => t(lang, "残さなかった", "Not archived"),
+        "denied" => t(lang, "止めた", "Denied"),
+        "evicted" => t(lang, "追うのをやめた", "Stopped tracking"),
+        other => other,
+    }
+    .to_owned()
+}
+
+/// 経緯: 要求の説明（棒・終わらなかった・始まりの印だけ）。
+pub fn trace_request(lang: Lang, url: &str, one: &capture_deck_core::trace::Request) -> String {
+    use capture_deck_core::trace::Shape;
+    let kind = trace_outcome(lang, &one.kind);
+    let from = trace_seconds(lang, one.from_ms);
+    let length = trace_length(lang, one.to_ms - one.from_ms);
+    match (lang, one.shape) {
+        (Lang::Ja, Shape::Bar) => format!("{kind} {url}（{from} から {length}）"),
+        (Lang::Ja, Shape::Open) => format!("{kind} {url}（{from} から。終わりはありません）"),
+        (Lang::Ja, Shape::Mark) => format!("{kind} {url}（始まり {from}）"),
+        (Lang::En, Shape::Bar) => format!("{kind} {url} (from {from}, for {length})"),
+        (Lang::En, Shape::Open) => format!("{kind} {url} (from {from}; no end)"),
+        (Lang::En, Shape::Mark) => format!("{kind} {url} (started at {from})"),
+    }
+}
+
+/// 経緯: 長さの無い要求の、無い訳。
+pub fn trace_no_length(lang: Lang, kind: &str) -> String {
+    let why = match kind {
+        "pending" => t(
+            lang,
+            "取り込みを止めた時点で、終わっていなかった",
+            "it had not finished when the capture was stopped",
+        ),
+        "unobservable" => t(
+            lang,
+            "終わりの出来事が、取り込みのページの側に届かない",
+            "its end event does not reach the captured page's side",
+        ),
+        "not-archived" | "denied" => t(
+            lang,
+            "残さないと決めた交信の応答の事実は、行に書かない",
+            "what the response said in an exchange we decided not to keep is not written to the line",
+        ),
+        "evicted" => t(
+            lang,
+            "進行中の要求が上限を超えたので、追うのをやめた",
+            "too many requests were in flight, so it was no longer tracked",
+        ),
+        _ => t(
+            lang,
+            "失敗した時刻が届かなかった",
+            "the time of the failure did not arrive",
+        ),
+    };
+    match lang {
+        Lang::Ja => format!("ありません（{why}）"),
+        Lang::En => format!("None ({why})"),
+    }
+}
+
+/// 経緯: 長さの内訳の欄の名（[`capture_deck_core::trace::TIMING_PARTS`] の順。7 つ目は、残り）。
+pub fn trace_timing(lang: Lang, at: usize) -> &'static str {
+    match at {
+        0 => t(lang, "名前を引く", "DNS lookup"),
+        1 => t(lang, "繋ぐ", "Connect"),
+        2 => "TLS",
+        3 => t(lang, "送る", "Send"),
+        4 => t(lang, "応答を待つ", "Wait for the response"),
+        5 => t(lang, "受け取る", "Receive"),
+        _ => t(
+            lang,
+            "ほか（送り出す前の待ち・BrowserHive が止めていた時間）",
+            "Other (queued before sending; held by BrowserHive)",
+        ),
+    }
+}
+
+/// 経緯: 要求の、呼び出し元の字。
+pub fn trace_initiator(lang: Lang, initiator: &capture_deck_core::trace::Initiator) -> String {
+    let kind = &initiator.kind;
+    match (lang, &initiator.url, initiator.line) {
+        (Lang::Ja, Some(url), Some(line)) => format!("{kind}（{url} の {line} 行目）"),
+        (Lang::En, Some(url), Some(line)) => format!("{kind} ({url}, line {line})"),
+        (Lang::Ja, Some(url), None) => format!("{kind}（{url}）"),
+        (Lang::En, Some(url), None) => format!("{kind} ({url})"),
+        (_, None, _) => kind.clone(),
+    }
+}
+
+/// 経緯: 絵を残さなかった理由の字。知らない理由は、届いた字のまま。理由の無い項目は、「書かれていない」。
+pub fn trace_shot_skip(lang: Lang, skipped: &str) -> String {
+    match skipped {
+        "disabled" => t(
+            lang,
+            "BrowserHive が絵を撮る設定になっていない（--stage-screenshots が切）",
+            "BrowserHive is not set to take screenshots (--stage-screenshots is off)",
+        ),
+        "secret" => t(
+            lang,
+            "取り込みにシークレットを渡した（値が写りうるので、絵を残さない）",
+            "the capture was given a secret (its value could show, so no screenshot is kept)",
+        ),
+        "withheld" => t(
+            lang,
+            "方針が文書・画像・メディアを伏せた（伏せた物が写りうるので、絵を残さない）",
+            "a policy withheld a document, an image or media (what was withheld could show, so no screenshot is kept)",
+        ),
+        "task-budget" => t(
+            lang,
+            "絵を足すと、取り込みが残すバイトの上限（maxTaskBytes）を超える",
+            "keeping the screenshot would put the capture over its byte limit (maxTaskBytes)",
+        ),
+        "failed" => t(
+            lang,
+            "撮れなかった（1 枚 2 秒の内に撮れなかったか、先の 1 枚を諦めた後で試さなかった）",
+            "it could not be taken (not within 2 seconds, or not tried after an earlier screenshot was given up)",
+        ),
+        "" => t(lang, "理由は書かれていない", "no reason is given"),
+        other => other,
+    }
+    .to_owned()
+}
+
+/// 経緯: 絵の無い時点の 1 行（時点が無ければ、どの時点にも無い）。
+pub fn trace_no_shot(lang: Lang, stage: Option<&str>, skipped: &str) -> String {
+    let why = trace_shot_skip(lang, skipped);
+    match (lang, stage) {
+        (Lang::Ja, None) => format!("絵はありません —— {why}"),
+        (Lang::Ja, Some(stage)) => format!("{stage} の絵はありません —— {why}"),
+        (Lang::En, None) => format!("No screenshots: {why}"),
+        (Lang::En, Some(stage)) => format!("No screenshot at {stage}: {why}"),
+    }
+}
+
+/// 経緯: 乱数の記録の 1 項目。頼まなかった取り込み（`not-requested`）は、何も足さない。
+pub fn trace_random(lang: Lang, random: &capture_deck_core::trace::Random) -> Option<String> {
+    use capture_deck_core::trace::Random;
+    Some(match (random, lang) {
+        (Random::Recorded { draws, truncated }, Lang::Ja) => format!(
+            "乱数を {} 回記録した{}",
+            grouped(*draws as u64),
+            if *truncated {
+                "（欠けがありうる）"
+            } else {
+                ""
+            }
+        ),
+        (Random::Recorded { draws, truncated }, Lang::En) => format!(
+            "{} random values recorded{}",
+            grouped(*draws as u64),
+            if *truncated {
+                " (may be incomplete)"
+            } else {
+                ""
+            }
+        ),
+        (Random::NotRecorded { skipped }, _) => match skipped.as_str() {
+            "not-requested" => return None,
+            "withheld" => t(
+                lang,
+                "乱数は記録していない（文書を伏せたので残さない）",
+                "random values not kept (the document was withheld)",
+            )
+            .to_owned(),
+            "failed" => t(
+                lang,
+                "乱数を記録できなかった",
+                "random values could not be recorded",
+            )
+            .to_owned(),
+            other => {
+                let why = if other.is_empty() {
+                    t(lang, "理由は書かれていない", "no reason is given")
+                } else {
+                    other
+                };
+                match lang {
+                    Lang::Ja => format!("乱数は記録していない（{why}）"),
+                    Lang::En => format!("random values not recorded ({why})"),
+                }
+            }
+        },
+    })
+}
+
+/// 経緯: WACZ の索引が長すぎて、絵の位置を、引ききれなかった。
+pub fn trace_index_too_long(lang: Lang, lines: u64) -> String {
+    let lines = grouped(lines);
+    match lang {
+        Lang::Ja => format!("WACZ の索引が {lines} 行を超えたので、残りは読んでいません"),
+        Lang::En => format!("The WACZ index is longer than {lines} lines; the rest was not read"),
+    }
+}
+
+/// 経緯: WACZ の索引を、読めなかった。
+pub fn trace_index_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("WACZ の索引を読めません: {said}"),
+        Lang::En => format!("Could not read the WACZ index: {said}"),
+    }
+}
+
+/// 経緯: 失敗の時点の絵を、出さない訳。
+pub fn trace_failure_shot(lang: Lang, shot: &capture_deck_core::trace::FailureShot) -> String {
+    use capture_deck_core::trace::FailureShot;
+    match (shot, lang) {
+        (FailureShot::Image(bytes), Lang::Ja) => {
+            format!("image/webp · {} バイト", grouped(bytes.len() as u64))
+        }
+        (FailureShot::Image(bytes), Lang::En) => {
+            format!("image/webp · {} bytes", grouped(bytes.len() as u64))
+        }
+        (FailureShot::NotWebp(kind), Lang::Ja) => {
+            format!("失敗の時点の絵を出しません（形式が image/webp ではありません: {kind}）")
+        }
+        (FailureShot::NotWebp(kind), Lang::En) => format!(
+            "The screenshot at the failure is not shown (its type is not image/webp: {kind})"
+        ),
+        (FailureShot::Invalid, _) => t(
+            lang,
+            "失敗の時点の絵を出しません（中身が、WebP の絵ではありません）",
+            "The screenshot at the failure is not shown (its content is not a WebP image)",
+        )
+        .to_owned(),
+    }
+}
+
+/// 経緯: 画面の下の注（どの時計で置いたか・終わりを観測できない要求・署名の下に無い事）。
+pub fn trace_notes(lang: Lang) -> [&'static str; 3] {
+    [
+        t(
+            lang,
+            "要求の棒は、BrowserHive が答えに載せた行（trace）から描いています。始まりは取り込みの段の帯と同じ軸に置いてあり、長さには BrowserHive が要求と応答を止めていた時間を含みます。",
+            "The request bars are drawn from the lines BrowserHive put in its answer (the trace). A start is placed on the same axis as the step bars, and a length includes the time BrowserHive held the request and the response.",
+        ),
+        t(
+            lang,
+            "「終わりを観測できない」は、終わらなかったのではなく、終わりの出来事が取り込みのページの側に届かない要求です（別サイトのフレームの文書・dedicated worker の script）。長さを持たず、「終わらなかった」には数えません。",
+            "\"End not observable\" is not a request that failed to finish: its end event does not reach the captured page's side (the document of a cross-site frame, the script of a dedicated worker). It has no length and is not counted as \"Did not finish\".",
+        ),
+        t(
+            lang,
+            "この画面は、保管庫の .result.json を読んで並べた物で、署名の下にありません。同じ行は、BrowserHive WACZ の中の trace/events.jsonl にも在ります（BrowserHive v30.1.0 から）。示すための正は、WACZ の中の記録です。",
+            "This view lays out what it read from the .result.json in the store, and it is not under the signature. The same lines are also inside the BrowserHive WACZ, in trace/events.jsonl (from BrowserHive v30.1.0). What stands as the record is what is inside the WACZ.",
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

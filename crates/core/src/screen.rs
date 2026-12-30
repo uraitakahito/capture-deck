@@ -84,6 +84,8 @@ pub enum Screen {
     /// Capture scripts を読む（`/capture-scripts` は、一覧の頭を開く。`/capture-scripts/<id>[@<版>[~<sha の頭>]][:<行>]`
     /// は、capture script。`/capture-scripts/types/host.d.ts[:<行>]` は、受け皿の型。[`crate::reading`]）。
     Scripts(Option<crate::reading::Target>),
+    /// 取り込み 1 回の経緯（`/trace/<クロールの id>/<ページの id>`。[`crate::trace`]）。
+    Trace { crawl: String, page: String },
     /// WACZ の中身（`/archive/<アーカイブの id>`。中のファイルを選ぶと `…/<符号にした path>`、行を選ぶと
     /// `…/<符号にした path>:<行（0 から）>`。[`crate::wacz`]）。`path` は、符号を解いた path。
     Wacz {
@@ -95,7 +97,7 @@ pub enum Screen {
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 12] = [
+    pub const HEADS: [&'static str; 13] = [
         "crawls",
         "start",
         "archives",
@@ -108,6 +110,7 @@ impl Screen {
         "history",
         "capture-scripts",
         "archive",
+        "trace",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -208,6 +211,15 @@ impl Screen {
             ["capture-scripts", rest @ ..] => {
                 crate::reading::Target::parse(rest).map(|target| Self::Scripts(Some(target)))
             }
+            // ページの id は、capture-ledger の連番の形だけ。
+            ["trace", crawl, page] => {
+                id(crawl)
+                    .filter(|_| crate::links::is_page(page))
+                    .map(|crawl| Self::Trace {
+                        crawl,
+                        page: (*page).to_owned(),
+                    })
+            }
             ["links", crawl] => id(crawl).map(|crawl| Self::Links { crawl, page: None }),
             // ページの id は、capture-ledger の連番の形だけ。
             ["links", crawl, page] => {
@@ -257,6 +269,7 @@ impl Screen {
                     (Some(before), Some(after)) => format!("{head}/{before}/{after}"),
                 }
             }
+            Self::Trace { crawl, page } => format!("/trace/{crawl}/{page}"),
             Self::Wacz {
                 archive,
                 path,
@@ -426,6 +439,10 @@ mod tests {
                 path: Some("indexes/index.cdx".to_owned()),
                 line: Some(0),
             },
+            Screen::Trace {
+                crawl: ID.to_owned(),
+                page: "42".to_owned(),
+            },
         ]
     }
 
@@ -476,6 +493,8 @@ mod tests {
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/archive%2Fdata.warc.gz?view=table",
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/pages%2Fpages.jsonl:12",
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/archive/data.warc.gz",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/42",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/123456789012345678?view=table",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -553,6 +572,13 @@ mod tests {
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/x%2F..%2Fy",
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/a%2F",
             "/archive/5b0c0003-6a1e-4000-8000-000000000003/%2Fa:3",
+            "/trace",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/x",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/1234567890123456789",
+            "/trace/a.b/42",
+            "/trace/5b0c0003-6a1e-4000-8000-000000000003/42/more",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -656,7 +682,7 @@ mod tests {
             table_only,
             [
                 false, false, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, true, true, true, true, true, true, true, true
+                true, true, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
     }

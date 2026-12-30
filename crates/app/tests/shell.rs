@@ -7452,3 +7452,383 @@ fn wacz_の中身は_サインインが切れたら_今の_url_へ戻し_長い_
         ))]
     );
 }
+
+/// 経緯の答え（段 2 つ・待ち・capture script・console・要求 4 行・節目の絵 1 枚と、残さなかった時点・失敗の時点の絵）。
+fn trace_json() -> String {
+    let line = |ms: u32, source: &str, level: &str, msg: &str, data: serde_json::Value| serde_json::json!({ "at": "2026-12-01T00:00:10.100Z", "ms": ms, "source": source, "level": level, "msg": msg, "data": data });
+    serde_json::json!({
+        "page": { "url": "https://example.com/page" },
+        "archive": { "id": archive_key(0), "objectKey": "archives/0.wacz" },
+        "reason": null,
+        "capture": {
+            "status": "timeout", "timestamp": "2026-12-01T00:00:14.000Z", "captureProcessingTimeMs": 4000,
+            "failureScreenshot": true, "document": { "url": "https://example.com/doc" },
+            "errorDetails": { "type": "timeout", "message": "took too long" },
+            "settle": { "endedBy": "network-quiet", "waitedMs": 500, "devicePixelRatio": 1, "load": { "atMs": 100 } },
+            "random": { "recorded": true, "draws": 1200 },
+            "screenshots": [
+                { "stage": "after-load", "url": "urn:browserhive:screenshot:after-load:https://example.com/doc", "date": "2026-12-01T00:00:11.500Z", "bytes": 4096 },
+                { "stage": "after-capture-scripts", "skipped": "failed" },
+            ],
+        },
+        "log": { "dropped": 0, "lines": [
+            line(100, "browserhive", "info", "step navigate", serde_json::json!({ "step": "navigate" })),
+            { "at": "x", "ms": 300, "source": "browserhive", "level": "debug", "msg": "settle, dpr=1", "dpr": 1, "data": { "step": "navigate" } },
+            line(900, "page", "warn", "console text", serde_json::Value::Null),
+            line(1000, "browserhive", "info", "step capture-scripts", serde_json::json!({ "step": "capture-scripts" })),
+            line(1100, "browserhive", "debug", "run", serde_json::json!({ "script": "autoscroll", "index": 0 })),
+            line(1500, "browserhive", "warn", "done", serde_json::json!({ "script": "autoscroll", "index": 0, "elapsedMs": 400 })),
+        ] },
+        "trace": { "dropped": 0,
+            "counts": { "finished": 1, "redirected": 0, "failed": 1, "pending": 1, "notArchived": 1, "denied": 0, "evicted": 0 },
+            "lines": [
+                { "ms": 200, "durationMs": 300, "outcome": "finished", "url": "https://example.com/doc", "method": "GET",
+                  "startedAt": "2026-12-01T00:00:10.200Z", "timing": { "dnsMs": 10, "waitMs": 100 },
+                  "response": { "status": 200, "protocol": "h2" }, "encodedBytes": 1234 },
+                { "ms": 150, "outcome": "pending", "url": "https://example.com/slow" },
+                { "ms": 600, "durationMs": 900, "outcome": "failed", "url": "https://example.com/x", "error": "net::ERR_FAILED" },
+                { "ms": 700, "outcome": "not-archived", "url": "https://example.com/skip" },
+            ] },
+    })
+    .to_string()
+}
+
+/// 経緯の画面の、読みの頼み（何の読みか・行き先）。番号は、[`trace_turn`] で引く。
+fn trace_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| {
+            matches!(
+                topic,
+                Topic::Trace | Topic::TraceIndex | Topic::TraceIndexLine | Topic::TraceFailure
+            )
+        })
+        .collect()
+}
+
+/// 経緯の画面を開き、経緯の答えを渡し、その後の頼み（索引の窓・失敗の時点の絵）を取り出した形。
+fn trace_ready(answer: String) -> (App, Vec<(Topic, u32, String)>) {
+    let crawl = crawl_key(0);
+    let mut app = signed_in_at(&format!("/trace/{crawl}/42"), ME_EDITOR);
+    assert_eq!(app.status()["screen"], "trace");
+    app.tick(1.0);
+    let asked = trace_reads(&mut app);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::Trace,
+            format!("/api/crawls/{crawl}/pages/42/trace").as_str()
+        )]
+    );
+    assert_eq!(app.status()["trace"], "asking");
+    app.tell(read_answer(Topic::Trace, asked[0].1, Ok(answer)));
+    app.tick(2.0);
+    let next = trace_reads(&mut app);
+    (app, next)
+}
+
+#[test]
+fn 経緯は_答えを時間軸に並べ_節目の絵の位置を索引から引き_絵を新しいタブで開く() {
+    let (crawl, archive) = (crawl_key(0), archive_key(0));
+    let (mut app, asked) = trace_ready(trace_json());
+    assert_eq!(app.status()["trace"], "6/4");
+    // 絵の項目が在るので、WACZ の索引を読み、失敗の時点の絵も読む。
+    let index = format!("/wacz/{archive}/lines?path=indexes%2Findex.cdxj&from=0&count=500");
+    let failure = format!("/api/crawls/{crawl}/pages/42/trace/failure-screenshot");
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Topic::TraceIndex, index.as_str()),
+            (Topic::TraceFailure, failure.as_str())
+        ]
+    );
+    // 索引の窓: 絵の行は、窓が切った長い行。頭が、絵の鍵に合うので、その行だけを、丸ごと読む。
+    let head = "urn:browserhive:screenshot:after-load:https://example.com/doc 20261201000011 ";
+    let window = serde_json::json!({ "lines": [
+        { "n": 0, "text": "com,example)/ 20261201000010 {}", "binary": false, "bytes": 30, "cut": false },
+        { "n": 1, "text": format!("{head}{{\"mime\":\"ima"), "binary": false, "bytes": 9000, "cut": true },
+        { "n": 2, "text": "urn:other 2026 {", "binary": false, "bytes": 9000, "cut": true },
+    ], "next": 500, "gunzipped": false });
+    app.tell(read_answer(
+        Topic::TraceIndex,
+        asked[0].1,
+        Ok(window.to_string()),
+    ));
+    app.tick(3.0);
+    let whole = trace_reads(&mut app);
+    assert_eq!(
+        whole
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::TraceIndexLine,
+            format!("/wacz/{archive}/line?path=indexes%2Findex.cdxj&n=1").as_str()
+        )]
+    );
+    let fields = serde_json::json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": "2000", "length": "4096" });
+    let line = serde_json::json!({ "bytes": 9000, "cut": false, "binary": false, "text": format!("{head}{fields}"), "fields": [] });
+    app.tell(read_answer(
+        Topic::TraceIndexLine,
+        whole[0].1,
+        Ok(line.to_string()),
+    ));
+    // 絵が、みな見つかったので、続きの窓は、読まない。
+    app.tick(4.0);
+    assert_eq!(trace_reads(&mut app), []);
+    // 失敗の時点の絵（WebP の頭を持つ byte）。
+    let webp = "UklGRgAAAABXRUJQVlA4";
+    app.tell(read_answer(
+        Topic::TraceFailure,
+        asked[1].1,
+        Ok(serde_json::json!({ "contentType": "image/webp", "base64": webp }).to_string()),
+    ));
+    let mut shown = harness(app);
+    // 頭: 結末・全体の長さ・止まった段と訳・乱数の記録。
+    for said in [
+        "TRACE / 00000000 / 42",
+        "https://example.com/page",
+        "時間切れ",
+        "全体 4.00 秒",
+        "止まった段 capture-scripts（took too long）",
+        "乱数を 1,200 回記録した",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 時間軸の図: 行の名と、帯・印（名で引ける）。
+    for said in [
+        "取り込みの段",
+        "待ち",
+        "console",
+        "navigate（0.10 秒 から 900 ms）",
+        "capture-scripts（1.00 秒 から 3.00 秒）",
+        "読み込みの後の待ち（0.50 秒・network-quiet で終わった）",
+        "load（0.40 秒）",
+        "autoscroll（1.10 秒 から 400 ms）",
+        "warn（0.90 秒） console text",
+        "読み終えた https://example.com/doc（0.20 秒 から 300 ms）",
+        "終わらなかった https://example.com/slow（0.15 秒 から。終わりはありません）",
+        "失敗した https://example.com/x（0.60 秒 から 900 ms）",
+        "残さなかった https://example.com/skip（始まり 0.70 秒）",
+        "節目の絵 after-load（1.50 秒）",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 節目の絵と、残さなかった時点の理由。要求の数。
+    for said in [
+        "節目の絵 after-load",
+        "4,096 バイト",
+        "after-capture-scripts の絵はありません —— 撮れなかった（1 枚 2 秒の内に撮れなかったか、先の 1 枚を諦めた後で試さなかった）",
+        "失敗の時点の絵",
+        "image/webp · 15 バイト",
+        "要求 4",
+        "読み終えた 1",
+        "終わらなかった 1",
+        "失敗した 1",
+        "残さなかった 1",
+        "ログ 6",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 絵は、この画面に出さず、新しいタブで開く。節目の絵は、server の、絵の本文の道。失敗の時点の絵は、byte。
+    taken(shown.state_mut());
+    shown.get_by_label("絵を新しいタブで開く").click();
+    shown.run_steps(3);
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Open(format!(
+            "/wacz/{archive}/record/body?path=archive%2Fdata.warc.gz&offset=2000&length=4096"
+        ))]
+    );
+    shown
+        .get_by_label("失敗の時点の絵を新しいタブで開く")
+        .click();
+    shown.run_steps(3);
+    let opened = taken(shown.state_mut());
+    let [Effect::OpenBytes { mime, bytes }] = opened.as_slice() else {
+        panic!("byte を開く頼みでない: {opened:?}");
+    };
+    assert_eq!(
+        (*mime, bytes.len(), &bytes[..4]),
+        ("image/webp", 15, &b"RIFF"[..])
+    );
+    // 要求を選ぶと、その行の欄を出す（図の印を押しても、選べる）。
+    shown.get_by_label("200").click();
+    shown.run_steps(3);
+    for said in [
+        "0.20 秒（取り込みの始まりから）",
+        "2026-12-01T00:00:10.200Z（Chromium の時計）",
+        "名前を引く 10 ms · 応答を待つ 100 ms · ほか（送り出す前の待ち・BrowserHive が止めていた時間） 190 ms",
+        "200 h2",
+        "1,234",
+    ] {
+        shown.get_by_label(said);
+    }
+    shown
+        .get_by_label("失敗した https://example.com/x（0.60 秒 から 900 ms）")
+        .click();
+    shown.run_steps(3);
+    shown.get_by_label("net::ERR_FAILED");
+    // 「失敗と終わらなかった物だけ」に絞る。
+    shown.get_by_label("失敗と終わらなかった物だけ").click();
+    shown.run_steps(3);
+    shown.get_by_label("https://example.com/slow");
+    assert!(shown.query_by_label("https://example.com/skip").is_none());
+    // WACZ の中身へ。
+    shown.get_by_label("WACZ の中身を見る").click();
+    shown.run_steps(3);
+    assert!(
+        taken(shown.state_mut()).contains(&Effect::Visit(format!("/archive/{archive}?view=table")))
+    );
+}
+
+#[test]
+fn 経緯を読めない時_絵を引けない時は_訳を言い_開き直すと読み直す() {
+    let crawl = crawl_key(0);
+    // 取り込みの答えの無いページ: 理由を言う。絵も、失敗の時点の絵も、訊かない。
+    let refused = serde_json::json!({ "page": { "url": "https://example.com/page" }, "archive": null,
+        "reason": "not-captured", "capture": null, "log": null, "trace": null });
+    let (app, asked) = trace_ready(refused.to_string());
+    assert_eq!(asked, []);
+    let shown = harness(app);
+    shown.get_by_label(
+        "このページには取り込みの答えがありません（まだ撮っていない・見送った・断られた）",
+    );
+    shown.get_by_label("WACZ はありません");
+    shown.get_by_label("この取り込みにログはありません（BrowserHive v24.0.0 より前の取り込み）。");
+    // 訊けなかった時は、capture-ledger の言った訳を出す。開き直すと、読み直す。
+    let mut app = signed_in_at(&format!("/trace/{crawl}/42"), ME_EDITOR);
+    app.tick(1.0);
+    let asked = trace_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Trace,
+        asked[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    assert_eq!(app.status()["trace"], "failed");
+    app.tick(2.0);
+    assert_eq!(trace_reads(&mut app), []);
+    let mut shown = harness(app);
+    shown.get_by_label("経緯を読めません: 404 — not found");
+    shown
+        .state_mut()
+        .open(&format!("/trace/{crawl}/42"), "?view=table");
+    shown.run_steps(3);
+    let again = trace_reads(shown.state_mut());
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].0, Topic::Trace);
+    // 索引を読めない: 訳を言い、絵の行に、見つからないと出す。失敗の時点の絵は、capture-ledger が、無いと言った。
+    let (mut app, asked) = trace_ready(trace_json());
+    app.tell(read_answer(
+        Topic::TraceIndex,
+        asked[0].1,
+        refused_with(502, r#"{"error":"validator unreachable"}"#),
+    ));
+    app.tell(read_answer(
+        Topic::TraceFailure,
+        asked[1].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    app.tick(3.0);
+    assert_eq!(trace_reads(&mut app), []);
+    let shown = harness(app);
+    shown.get_by_label("WACZ の索引を読めません: 502 — validator unreachable");
+    shown.get_by_label("WACZ の索引に、この絵のレコードが見つかりません");
+    shown.get_by_label("失敗の時点の絵がありません（capture-ledger が 404 を返しました）");
+    assert!(shown.query_by_label("絵を新しいタブで開く").is_none());
+    // 索引が長い: 窓 20 個（10,000 行）まで読んで、やめる。
+    let (mut app, asked) = trace_ready(trace_json());
+    let mut turn = asked[0].1;
+    for window in 1..=20_u64 {
+        let more = serde_json::json!({ "lines": [], "next": window * 500, "gunzipped": false });
+        app.tell(read_answer(Topic::TraceIndex, turn, Ok(more.to_string())));
+        app.tick(3.0 + window as f64);
+        let next = trace_reads(&mut app);
+        if window < 20 {
+            assert_eq!(next.len(), 1, "窓 {window}");
+            assert!(
+                next[0]
+                    .2
+                    .ends_with(&format!("&from={}&count=500", window * 500))
+            );
+            turn = next[0].1;
+        } else {
+            assert_eq!(next, []);
+        }
+    }
+    harness(app).get_by_label("WACZ の索引が 10,000 行を超えたので、残りは読んでいません");
+    // WebP でない答えは、出さない。見る権限の無い WACZ（鍵が無い）では、索引を読まない。
+    let mut closed: serde_json::Value = serde_json::from_str(&trace_json()).expect("JSON");
+    closed["archive"]["objectKey"] = serde_json::Value::Null;
+    let (mut app, asked) = trace_ready(closed.to_string());
+    assert_eq!(
+        asked.iter().map(|(topic, _, _)| *topic).collect::<Vec<_>>(),
+        [Topic::TraceFailure]
+    );
+    app.tell(read_answer(
+        Topic::TraceFailure,
+        asked[0].1,
+        Ok(r#"{"contentType":"image/svg+xml","base64":"PHN2Zy8+"}"#.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("この WACZ を見る許可がありません（絵は WACZ の中のレコードです）");
+    shown.get_by_label(
+        "失敗の時点の絵を出しません（形式が image/webp ではありません: image/svg+xml）",
+    );
+    assert!(
+        shown
+            .query_by_label("失敗の時点の絵を新しいタブで開く")
+            .is_none()
+    );
+}
+
+#[test]
+fn 作り物のデータでは_作り物の経緯を出し_ページの表から_経緯へ移れる() {
+    let crawl = crawl_key(0);
+    let mut app = App::new(Lang::Ja, &format!("/trace/{crawl}/7"), "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    // server には、訊かない。絵の位置も、作り物の WACZ の索引から引く。
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["trace"], "11/9");
+    let mut shown = harness(app);
+    shown.get_by_label("作り物のデータ（どのページにも、同じ作り物の経緯を出す）");
+    shown.get_by_label("撮れた");
+    shown.get_by_label("節目の絵 after-load");
+    shown.get_by_label("（作り物のデータには、絵が無い）");
+    assert!(shown.query_by_label("絵を新しいタブで開く").is_none());
+    shown.get_by_label("← クロールへ").click();
+    shown.run_steps(3);
+    assert!(
+        shown
+            .state_mut()
+            .take_effects()
+            .contains(&Effect::Visit(format!("/crawls/{crawl}?view=table")))
+    );
+    // 本物のクロールの、ページの表: 取り込みを頼んだページの行にだけ、「経緯」の link が出る。
+    let mut app = table_live(1);
+    app.tick(1.0);
+    assert_eq!(plain(taken(&mut app)), opening(0));
+    let pages = serde_json::json!({ "pages": [
+        { "id": "41", "url": "https://example.com/", "depth": 0, "state": "captured", "taskId": "t1" },
+        { "id": "42", "url": "https://example.com/skipped", "depth": 1, "state": "skipped", "reason": "robots" },
+    ], "next": null });
+    tell_rows(&mut app, 0, Ok(pages.to_string()));
+    let crawl = crawl_key(0);
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    shown.get_by_label("経緯").click();
+    shown.run_steps(3);
+    assert!(
+        taken(shown.state_mut()).contains(&Effect::Visit(format!("/trace/{crawl}/41?view=table")))
+    );
+    assert_eq!(shown.state().status()["screen"], "trace");
+}

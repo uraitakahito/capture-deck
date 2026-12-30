@@ -335,6 +335,8 @@ pub struct Row {
     /// 走らせたスクリプトの記録の、気を付ける行・誤りの行の数。
     pub warnings: u32,
     pub errors: u32,
+    /// 取り込みを頼んだか（答えの `taskId` が在る）。頼んだページだけが、経緯を持つ。
+    pub traced: bool,
 }
 
 /// ページの表の 1 ページぶんと、続きの印（無ければ、終わり）。
@@ -399,6 +401,7 @@ fn row(at: usize, item: &Value) -> Result<Row, Unreadable> {
         captured: optional("capturedAt").map(|stamp| clock(&stamp)),
         warnings: count("warn"),
         errors: count("error"),
+        traced: item.get("taskId").is_some_and(|task| !task.is_null()),
     })
 }
 
@@ -1301,8 +1304,11 @@ mod tests {
                 captured: Some("12-27 00:13Z".to_owned()),
                 warnings: 3,
                 errors: 4,
+                traced: true,
             }
         );
+        // 取り込みを頼んでいないページ（`taskId` が無い・null）は、経緯を持たない。
+        assert!(!read.rows[1].traced && !read.rows[2].traced);
         assert_eq!(
             (
                 read.rows[1].id.as_str(),

@@ -163,6 +163,27 @@ impl Shell {
                     log::error!("{url} を開けない: {error:?}");
                 }
             }
+            // byte を、ブラウザの中の物（Blob）にして、その URL を、新しいタブで開く。型は、画面が確かめた、絵の型。
+            Effect::OpenBytes { mime, bytes } => {
+                let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
+                let options = web_sys::BlobPropertyBag::new();
+                options.set_type(mime);
+                let url = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+                    .and_then(|blob| web_sys::Url::create_object_url_with_blob(&blob));
+                let opened = url.and_then(|url| match web_sys::window() {
+                    Some(window) => window
+                        .open_with_url_and_target_and_features(
+                            &url,
+                            "_blank",
+                            "noopener,noreferrer",
+                        )
+                        .map(|_| ()),
+                    None => Ok(()),
+                });
+                if let Err(error) = opened {
+                    log::error!("絵を開けない: {error:?}");
+                }
+            }
             Effect::Go(url) => {
                 let moved = web_sys::window().map(|window| window.location().assign(&url));
                 if let Some(Err(error)) = moved {

@@ -279,6 +279,7 @@ pub fn answer(target: &str) -> Option<String> {
             .or_else(|| script_answer(path))
             .or_else(|| change_answer(path))
             .or_else(|| wacz_answer(path, query))
+            .or_else(|| trace_answer(path))
             .or_else(|| pair_answer(path, &query_value(query, "since")?)),
     }
 }
@@ -962,6 +963,8 @@ fn wacz_text_line(path: &str, n: u64) -> Option<(u64, String)> {
         "indexes/index.cdx.gz" => {
             (n < WACZ_INDEX_LINES).then(|| (WACZ_INDEX_LINES, wacz_index_line(n).0))
         }
+        // 経緯の画面が、節目の絵の位置を引く索引（絵の行だけ）。
+        "indexes/index.cdxj" => fixed(&[TRACE_SHOT_LINE]),
         _ => None,
     }
 }
@@ -1088,6 +1091,97 @@ fn wacz_answer(path: &str, query: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// 作り物の、節目の絵の、索引の行（作り物の WACZ の、絵のレコードを指す）。
+const TRACE_SHOT_LINE: &str = r#"urn:browserhive:screenshot:after-load:https://news.example.jp/ 20261229190321 {"mime":"image/webp","filename":"data.warc.gz","offset":"4140","length":"41000"}"#;
+
+/// 作り物の、経緯の答え（`/api/crawls/<クロール>/pages/<ページ>/trace`。どのページにも、同じ中身を返す）。
+fn trace_answer(path: &str) -> Option<String> {
+    let (crawl, page) = path
+        .strip_prefix("/api/crawls/")?
+        .strip_suffix("/trace")?
+        .split_once("/pages/")?;
+    if !crate::screen::is_id(crawl) || !crate::links::is_page(page) {
+        return None;
+    }
+    let at = |ms: u32| format!("2026-12-29T19:03:{:02}.{:03}Z", 20 + ms / 1000, ms % 1000);
+    let line = |ms: u32, source: &str, level: &str, msg: &str, data: serde_json::Value| serde_json::json!({ "at": at(ms), "ms": ms, "source": source, "level": level, "msg": msg, "data": data });
+    let step = |name: &str| serde_json::json!({ "step": name });
+    let request = |ms: u32,
+                   duration: Option<u32>,
+                   outcome: &str,
+                   url: &str,
+                   status: Option<u16>| {
+        let mut request = serde_json::json!({
+            "id": format!("r{ms}"), "hop": 0, "kind": "request", "method": "GET", "url": url, "outcome": outcome,
+            "startedAt": at(ms), "ms": ms, "resourceType": "Document",
+        });
+        if let Some(duration) = duration {
+            request["durationMs"] = duration.into();
+            request["timing"] = serde_json::json!({
+                "dnsMs": 4, "connectMs": 12, "tlsMs": 18, "sendMs": 1, "waitMs": duration / 2, "receiveMs": duration / 5,
+            });
+            request["encodedBytes"] = (duration * 37).into();
+        }
+        if let Some(status) = status {
+            request["response"] =
+                serde_json::json!({ "status": status, "protocol": "h2", "fromCache": false });
+        }
+        request
+    };
+    Some(
+        serde_json::json!({
+            "page": { "url": "https://news.example.jp/" },
+            "archive": { "id": id(321), "objectKey": "sample/history-0.wacz" },
+            "reason": null,
+            "capture": {
+                "status": "success", "timestamp": at(4200), "captureProcessingTimeMs": 4200, "httpStatusCode": 200,
+                "failureScreenshot": false,
+                "document": { "url": "https://news.example.jp/" },
+                "random": { "recorded": true, "draws": 14, "truncated": false },
+                "settle": {
+                    "strategy": "quiet", "endedBy": "network-quiet", "waitedMs": 900, "devicePixelRatio": 1,
+                    "load": { "atMs": 250 }, "network": { "quietAtMs": 820 }, "dom": { "quietAtMs": 600 }, "cpu": {},
+                },
+                "screenshots": [
+                    { "stage": "after-load", "url": "urn:browserhive:screenshot:after-load:https://news.example.jp/",
+                      "date": at(1400), "bytes": 41000, "record": "<urn:uuid:00000000-0000-4000-8000-000000004140>" },
+                    { "stage": "after-capture-scripts", "skipped": "task-budget" },
+                ],
+            },
+            "log": { "dropped": 0, "lines": [
+                line(0, "browserhive", "info", "step navigate", step("navigate")),
+                line(40, "browserhive", "debug", "goto", step("navigate")),
+                { "at": at(420), "ms": 420, "source": "browserhive", "level": "debug", "msg": "settle, dpr=1", "dpr": 1, "data": step("navigate") },
+                line(900, "page", "warn", "作り物の警告: 画像が遅い", serde_json::Value::Null),
+                line(1340, "browserhive", "debug", "snapshot after-load", step("navigate")),
+                line(1500, "browserhive", "info", "step capture-scripts", step("capture-scripts")),
+                line(1520, "browserhive", "debug", "run autoscroll", serde_json::json!({ "script": "autoscroll", "index": 0 })),
+                line(2300, "script", "log", "作り物の capture script の行", serde_json::Value::Null),
+                line(3100, "browserhive", "debug", "done autoscroll", serde_json::json!({ "script": "autoscroll", "index": 0, "elapsedMs": 1580 })),
+                line(3200, "browserhive", "debug", "snapshot after-capture-scripts", step("capture-scripts")),
+                line(3300, "browserhive", "info", "step package", step("package")),
+            ] },
+            "trace": {
+                "dropped": 0,
+                "counts": { "finished": 4, "redirected": 1, "failed": 1, "pending": 2, "notArchived": 1, "denied": 0, "evicted": 0 },
+                "lines": [
+                    request(60, Some(180), "redirected", "http://news.example.jp/", Some(301)),
+                    request(250, Some(310), "finished", "https://news.example.jp/", Some(200)),
+                    request(580, Some(140), "finished", "https://news.example.jp/style.css", Some(200)),
+                    request(600, Some(1250), "finished", "https://news.example.jp/hero.jpg", Some(200)),
+                    request(640, Some(90), "failed", "https://news.example.jp/missing.png", Some(404)),
+                    request(700, None, "not-archived", "https://ads.example.net/pixel", None),
+                    request(1600, Some(400), "finished", "https://news.example.jp/more.json", Some(200)),
+                    request(2400, None, "pending", "https://news.example.jp/stream", None),
+                    { "id": "r2500", "hop": 0, "kind": "request", "method": "GET", "url": "https://frame.example.org/",
+                      "outcome": "pending", "endUnobservable": true, "startedAt": at(2500), "ms": 2500 },
+                ],
+            },
+        })
+        .to_string(),
+    )
 }
 
 /// 作り物の、検証の報告（中のファイル・指摘・warcinfo）。
@@ -1227,6 +1321,11 @@ mod tests {
         .and_then(|json| crate::wacz::record(&json).ok())
         .expect("読める");
         assert!(matches!(image.body, Some(crate::wacz::Body::Image { .. })));
+        // 経緯の画面が引く、節目の絵の、索引の行。
+        let index = answer(&crate::trace::index_lines_path(ID, 0).expect("組める"))
+            .and_then(|json| crate::wacz::lines(&json).ok())
+            .expect("読める");
+        assert_eq!(index.lines.len(), 1);
         // id の形でない字・知らない道・無い位置には、答えない。
         assert!(answer("/wacz/a.b/validate").is_none());
         assert!(ask("unknown").is_none());
@@ -1371,5 +1470,48 @@ mod tests {
         assert!(
             tally.captured > 900 && tally.pending > 200 && tally.failed > 10 && tally.skipped > 10
         );
+    }
+
+    #[test]
+    fn 作り物の経緯は_本物と同じ読み方で読め_絵の位置を_作り物の_wacz_から引ける() {
+        const CRAWL: &str = "00000000-0000-4000-8000-000000000001";
+        let target = crate::trace::trace_path(CRAWL, "7").expect("組める");
+        let read = crate::trace::answer(&answer(&target).expect("作り物が在る")).expect("読める");
+        let axis = crate::trace::axis(&read).expect("軸を組める");
+        assert_eq!((axis.end_ms, axis.from_log), (4200.0, true));
+        let lines = read.log.as_deref().expect("ログ");
+        assert_eq!(crate::trace::steps(lines, axis.end_ms).len(), 3);
+        assert_eq!(crate::trace::scripts(lines, axis.end_ms).len(), 1);
+        assert!(
+            crate::trace::settle(
+                read.capture
+                    .as_ref()
+                    .and_then(|capture| capture.settle.as_ref()),
+                lines
+            )
+            .is_some()
+        );
+        assert_eq!(
+            crate::trace::requests(read.trace.as_ref(), axis.end_ms).len(),
+            9
+        );
+        assert_eq!(crate::trace::counts(read.trace.as_ref()).total, 9.0);
+        // 節目の絵: 1 枚は在り、1 枚は残さなかった。在る絵の位置は、索引の行から引ける。
+        assert!(crate::trace::reads_screenshots(&read));
+        let shots = crate::trace::screenshots(&read).expect("欄が在る");
+        let crate::trace::Shot::Kept { url, date, .. } = &shots[0] else {
+            panic!("絵が在る");
+        };
+        let archive = &read.archive.as_ref().expect("archive").id;
+        let index = answer(&crate::trace::index_lines_path(archive, 0).expect("組める"))
+            .and_then(|json| crate::wacz::lines(&json).ok())
+            .expect("読める");
+        assert_eq!(
+            crate::trace::place_of(&index.lines[0].text, url, date),
+            Some(("archive/data.warc.gz".to_owned(), 4140, 41_000))
+        );
+        // id の形でない字には、答えない。
+        assert!(answer("/api/crawls/a.b/pages/7/trace").is_none());
+        assert!(answer(&format!("/api/crawls/{CRAWL}/pages/x/trace")).is_none());
     }
 }
