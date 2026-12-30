@@ -438,6 +438,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 年の付いた時刻は_端末の暦の年で出す() {
+        // UTC の 12-31 15:00 は、+09:00 では、次の年の 01-01 の 0 時。
+        let at = epoch_ms("2026-12-31T15:00:00.000Z").expect("時刻");
+        assert_eq!(local_date_clock(at, 540), "2027-01-01 00:00+09:00");
+        assert_eq!(local_date_clock(at, 0), "2026-12-31 15:00Z");
+        // 西の暦では、前の年に残る。
+        let new_year = epoch_ms("2027-01-01T03:00:00.000Z").expect("時刻");
+        assert_eq!(local_date_clock(new_year, -300), "2026-12-31 22:00-05:00");
+    }
+
+    #[test]
     fn 画面の_url_から条件を読む() {
         let read = Conditions::parse(
             "?view=table&url=+example.com%2Fa+b+&since=2026-12-01&until=2026-12-27&complete=no",

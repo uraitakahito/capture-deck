@@ -18,12 +18,15 @@ pub struct Exemptions {
     pub spot: Option<String>,
     /// 行（状態の順に、並べ替えた物）。
     pub list: Reading<Vec<Row>>,
-    /// capture-ledger に、例外の道が無い（古い capture-ledger）。
+    /// capture-ledger に、例外の道が無い（古い capture-ledger）。登録の欄を出すかを決めるのに使う。
     pub no_route: bool,
     /// 権限での出し分け（名乗りの答えから）。
     pub access: Access,
     /// 名乗りの答えの読み（読めなかった訳を持つ）。
     pub me: Reading<()>,
+    /// この画面が、名乗りの答えを、自分で訊いた事が在る。在れば、起きた時の答え（番号が無く、どちらが新しいかを
+    /// 見分けられない）では、権限を書き替えない。
+    asked_me: bool,
 }
 
 impl Exemptions {
@@ -56,7 +59,9 @@ impl App {
         }
         if self.screens.exemptions.me.due() {
             let turn = self.next_turn();
-            self.screens.exemptions.me.asked(turn);
+            let screen = &mut self.screens.exemptions;
+            screen.me.asked(turn);
+            screen.asked_me = true;
             self.read(Topic::ExemptionsMe, turn, exemptions::ME_PATH.to_owned());
         }
     }
@@ -112,20 +117,35 @@ impl App {
         }
     }
 
-    /// 名乗りの答えから、例外の権限を決める（起きた時の答えと、例外の画面を開いた時の答えの、どちらからも）。
+    /// 起きた時の名乗りの答え（番号の無い頼み）から、例外の権限を決める。**この画面が、自分で訊いた後は、使わない**:
+    /// 番号が無いので、画面の答えより古いかを見分けられず、後から届いた古い答えで、新しい権限を書き替えてしまう。
+    pub(in crate::app) fn learn_startup_access(&mut self, result: &Result<String, Refusal>) {
+        if !self.screens.exemptions.asked_me {
+            self.learn_exemptions_access(result);
+        }
+    }
+
+    /// 名乗りの答えから、例外の権限を決める。
     ///
-    /// 読めなかった時は、権限が無いとは言わずに、訳を 1 行で言う。サインインへ移れと言う断りの間は、まだ、何も
-    /// 言わない。
-    pub(in crate::app) fn learn_exemptions_access(&mut self, result: &Result<String, Refusal>) {
+    /// 読めなかった時（断り・届かない・JSON の object でない本文）は、権限が無いとは言わずに、訳を 1 行で言う。
+    /// サインインへ移れと言う断りの間は、まだ、何も言わない。
+    fn learn_exemptions_access(&mut self, result: &Result<String, Refusal>) {
         let lang = self.lang;
         let (access, said) = match result {
-            Ok(body) => (exemptions::access(Me::Read(body)), None),
+            Ok(body) => {
+                let access = exemptions::access(Me::Read(body));
+                // 通った答えなのに、読めなかった（JSON の object でない）。
+                let unreadable = access.note == Some(exemptions::Note::MeFailed);
+                let said =
+                    unreadable.then(|| text::trouble(lang, &Trouble::Unreadable("me".to_owned())));
+                (access, said)
+            }
             Err(Refusal::Status { body, .. }) if ledger::asks_login(body) => {
                 (exemptions::access(Me::Pending), None)
             }
             Err(Refusal::Status { status, body }) => (
                 exemptions::access(Me::Failed),
-                Some(text::exemptions_refused(lang, *status, body)),
+                Some(text::refused_plain(lang, *status, body)),
             ),
             Err(Refusal::Unreachable) => (
                 exemptions::access(Me::Failed),

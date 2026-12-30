@@ -905,7 +905,7 @@ impl App {
             // 始めてよいかを訊けなかった時は、分からないまま（始める時に、capture-ledger が断れば、その訳を出す）。
             Answer::Me(result) => {
                 // 同じ答えで、例外の画面の権限（タブを出すか・書けるか）も決める。
-                self.learn_exemptions_access(&result);
+                self.learn_startup_access(&result);
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
                 // 始められない人と分かった: 絞りの条件を付けて訊いていたら、条件を外して、読み直す（付けた答えは、空）。
                 if self.viewer() && self.shelf.conds.any() {

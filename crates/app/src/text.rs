@@ -480,7 +480,7 @@ pub fn exemptions_note(
 /// 例外: capture-ledger が断った訳。道の無い capture-ledger・権限を決められなかった時は、そう言う。ほかは、状態の番号と、
 /// capture-ledger の言う文。
 pub fn exemptions_refused(lang: Lang, status: u16, body: &str) -> String {
-    use capture_deck_core::exemptions::{Undecided, no_route};
+    use capture_deck_core::exemptions::no_route;
     if no_route(status, body) {
         return t(
             lang,
@@ -489,6 +489,13 @@ pub fn exemptions_refused(lang: Lang, status: u16, body: &str) -> String {
         )
         .to_owned();
     }
+    refused_plain(lang, status, body)
+}
+
+/// 断りの訳: 権限を決められなかった時は、そう言う。ほかは、状態の番号と、capture-ledger の言う文（道の無い 404 かは、
+/// 見ない。名乗りの答えの断りに使う）。
+pub fn refused_plain(lang: Lang, status: u16, body: &str) -> String {
+    use capture_deck_core::exemptions::Undecided;
     if let Some(undecided) = Undecided::of_refusal(body) {
         return exemptions_undecided(lang, undecided).to_owned();
     }

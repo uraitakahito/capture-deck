@@ -3860,3 +3860,90 @@ fn サインインの設定が無ければ_例外は_作り物の答えを出す
     harness.get_by_label("1,234");
     harness.get_by_label("24 時間で外した数（撮れなかった物も）");
 }
+
+#[test]
+fn 起きた時の名乗りの答えは_例外の画面が訊いた答えを_書き替えない() {
+    // 例外の画面を、じかに開く: 起きた時の頼み（番号が無い）と、画面の頼みが、同時に飛ぶ。
+    let opened = || {
+        let mut app = App::new(Lang::Ja, "/exemptions", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        let (list, me) = exemptions_asked(&mut app, 1.0);
+        app.tell(read_answer(
+            Topic::Exemptions,
+            list,
+            Ok(exemptions_json(&[exemption_item(1, "active", "acme")])),
+        ));
+        (app, me)
+    };
+    // 画面の答え（見られる）が先に届き、起きた時の答えは、後から、届かなかった。
+    let (mut app, me) = opened();
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_EDITOR.to_owned()),
+    ));
+    app.tell(Answer::Me(Err(Refusal::Unreachable)));
+    let shown = harness(app);
+    assert!(
+        shown
+            .query_by_label_contains("権限を確かめられない")
+            .is_none()
+    );
+    shown.get_by_label("#1");
+    // 起きた時の答え（見られない）が、画面の答えより後に届いても、タブと表は、消えない。
+    let (mut app, me) = opened();
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_EDITOR.to_owned()),
+    ));
+    app.tell(Answer::Me(Ok(ME_DENIED.to_owned())));
+    let shown = harness(app);
+    shown.get_by_label("#1");
+    assert!(
+        shown
+            .query_by_label_contains("この画面を見る権限が無い")
+            .is_none()
+    );
+    // 起きた時の答えが先でも、画面の答えが、後から決める。
+    let (mut app, me) = opened();
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_DENIED.to_owned()),
+    ));
+    harness(app).get_by_label("この画面を見る権限が無い（組織の管理者に頼む）");
+}
+
+#[test]
+fn 名乗りの答えを読めない時は_書けるとも_見られないとも言わない() {
+    // 通った答えなのに、JSON の object でない（間の何かが、別の物を返した）。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (list, me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(1, "active", "acme")])),
+    ));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok("<html>not json</html>".to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("権限を確かめられない（server の答えを読めない（me））");
+    shown.get_by_label("#1");
+    // 名乗りの道が断った時の訳は、例外の道の話にしない（道の無い 404 でも、状態と、言われた文だけ）。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (_, me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Err(Refusal::Status {
+            status: 404,
+            body: r#"{"message":"Route GET:/api/me not found","error":"Not Found"}"#.to_owned(),
+        }),
+    ));
+    harness(app).get_by_label("権限を確かめられない（404 — Route GET:/api/me not found）");
+}

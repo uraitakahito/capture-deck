@@ -319,11 +319,18 @@ impl Default for Access {
 }
 
 /// 名乗りの答えから、例外の画面に何を出すかを決める。
+///
+/// capture-workbench と違える所: 通った答えの本文が、JSON の object として読めない時（間の何かが、別の物を返した時
+/// など）は、読めなかった事にする（[`Note::MeFailed`]。書く操作は、出さない）。capture-workbench は、空の object として
+/// 読み、権限の欄の無い、古い capture-ledger と同じに扱う（欄とボタンを出す）。
 pub fn access(me: Me<'_>) -> Access {
     let body = match me {
         Me::Pending => return Access::waiting(None),
         Me::Failed => return Access::waiting(Some(Note::MeFailed)),
-        Me::Read(body) => serde_json::from_str::<Value>(body).unwrap_or(Value::Null),
+        Me::Read(body) => match serde_json::from_str::<Value>(body) {
+            Ok(body) if body.is_object() => body,
+            _ => return Access::waiting(Some(Note::MeFailed)),
+        },
     };
     let granted = match body.get("robotsExemptions") {
         None | Some(Value::Null) => {
@@ -466,6 +473,12 @@ mod tests {
         let pending = access(Me::Pending);
         assert!(pending.tab && pending.table && !pending.writes() && pending.note.is_none());
         assert_eq!(access(Me::Failed).note, Some(Note::MeFailed));
+        // 通った答えでも、JSON の object として読めなければ、読めなかった事にする（書く操作は、出さない）。
+        for unreadable in ["<html>", "null", "[]", "\"ok\"", ""] {
+            let access = access(Me::Read(unreadable));
+            assert_eq!(access.note, Some(Note::MeFailed), "{unreadable}");
+            assert!(access.tab && access.table && !access.writes());
+        }
         // 権限の欄の無い capture-ledger: 名乗りの組織で、欄とボタンを出す。
         let old = access(Me::Read(r#"{"canSubmit":true}"#));
         assert_eq!(old.edit_orgs, None);
