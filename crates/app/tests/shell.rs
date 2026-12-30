@@ -3,7 +3,7 @@
 
 use capture_deck_app::{
     Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
-    LINKS_PACE, Lang, ROWS_PAGE, Refusal, theme,
+    LINKS_PACE, Lang, ROWS_PAGE, Refusal, Topic, theme,
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
@@ -3088,4 +3088,418 @@ fn 木に無い辺を読んで_数を出し_クロールを替えたら捨てる
     harness.get_by_label("古い方 ▶").click();
     harness.run_steps(3);
     assert_eq!(harness.state().status()["cross"], "0");
+}
+
+/// capture-ledger の検索の答え（作り物）。偶数の行は写しの行、奇数の行は文書の行。
+fn search_json(count: usize) -> String {
+    let hits: Vec<_> = (0..count)
+        .map(|at| {
+            serde_json::json!({
+                "archiveId": archive_key(at),
+                "stage": if at % 2 == 0 { serde_json::json!("after-load") } else { serde_json::Value::Null },
+                "url": format!("https://example.com/found-{at}"),
+                "title": format!("Found {at}"),
+                "objectKey": format!("archives/{at}.wacz"),
+                "capturedAt": "2026-12-27T00:13:05.123Z",
+                "textTruncated": at == 2,
+                "textWithheld": serde_json::Value::Null,
+                "highlight": [format!("before <em>mark-{at}</em> after <b>bold-{at}</b>")],
+            })
+        })
+        .collect();
+    serde_json::json!({ "hits": hits, "total": count }).to_string()
+}
+
+/// 表の「検索」を開いた画面（サインインしている）。
+fn search_open(search: &str) -> App {
+    let mut app = App::new(Lang::Ja, "/search", search);
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":true}"#.to_owned()
+    )));
+    app.take_effects();
+    app
+}
+
+/// 積んだ頼みのうち、検索への頼み（番号と、行き先）。
+fn search_asks(app: &mut App) -> Vec<(u32, String)> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic: Topic::Search,
+                turn,
+                target,
+            }) => Some((turn, target)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 検索の、`turn` 番の頼みへの答え。
+fn search_answer(turn: u32, result: Result<String, Refusal>) -> Answer {
+    Answer::Read {
+        topic: Topic::Search,
+        turn,
+        result,
+    }
+}
+
+#[test]
+fn 検索を_語の付いた_url_で開くと_訊いて_当たりを出す() {
+    let mut app = search_open("?view=table&q=mark+0");
+    assert_eq!(app.status()["screen"], "search");
+    app.tick(1.0);
+    let asks = search_asks(&mut app);
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].1, "/api/search?q=mark+0");
+    assert_eq!(app.status()["search"], "asking");
+    // 答えを待つ間は、もう 1 度訊かない。
+    app.tick(2.0);
+    assert_eq!(search_asks(&mut app), []);
+    app.tell(search_answer(asks[0].0, Ok(search_json(3))));
+    assert_eq!(app.status()["search"], "3");
+    // 間を置いても、訊き直さない（訊くのは、押した時と、URL で開いた時だけ）。
+    app.tick(1000.0);
+    assert_eq!(search_asks(&mut app), []);
+
+    let mut harness = harness(app);
+    harness.get_by_label("「mark 0」の当たり: 3 件");
+    harness.get_by_label("Found 0");
+    harness.get_by_label("https://example.com/found-1");
+    // 断片は、印だけを分けて出す。ほかの tag は、字のまま。
+    harness.get_by_label("mark-0");
+    harness.get_by_label_contains("<b>bold-0</b>");
+    // 文書の行（時点の名が無い）は「文書」。途中までを索引に入れた行は、そう言う。
+    assert_eq!(harness.query_all_by_label("文書").count(), 1);
+    assert_eq!(
+        harness
+            .query_all_by_label("本文は、途中までを索引に入れている")
+            .count(),
+        1
+    );
+    // 同じ語でも、押せば訊き直す（索引は、後から増える）。URL は、進めない。
+    harness.state_mut().take_effects();
+    harness.get_by_label("検索する").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Visit(_))),
+        "{effects:?}"
+    );
+    let again: Vec<u32> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read { turn, target, .. }) if target == "/api/search?q=mark+0" => {
+                Some(*turn)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again.len(), 1, "{effects:?}");
+    // 当たりの行から、アーカイブの画面へ移れる。
+    harness
+        .state_mut()
+        .tell(search_answer(again[0], Ok(search_json(1))));
+    harness.run_steps(3);
+    harness.get_by_label("アーカイブを開く").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["screen"], "archive");
+}
+
+#[test]
+fn 検索の欄に打って押すと_url_を進めて_訊く() {
+    let mut harness = harness(search_open("?view=table"));
+    // 語が無い間は、訊かない。
+    assert_eq!(search_asks(harness.state_mut()), []);
+    assert_eq!(harness.state().status()["search"], "none");
+    let line = egui::accesskit::Role::TextInput;
+    harness.get_by_role(line).focus();
+    harness.run_steps(2);
+    harness.get_by_role(line).type_text(" typed words ");
+    harness.run_steps(3);
+    harness.get_by_label("検索する").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    // 前後の空白は落とす。語は、URL の `?q=` に書く。
+    assert!(
+        effects.contains(&Effect::Visit(
+            "/search?view=table&q=typed+words".to_owned()
+        )),
+        "{effects:?}"
+    );
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Ask(Ask::Read { topic: Topic::Search, target, .. }) if target == "/api/search?q=typed+words"
+        )),
+        "{effects:?}"
+    );
+    // 空白だけを押したら、当たりを消して、訊かない。
+    harness.state_mut().search("   ");
+    harness.run_steps(3);
+    assert_eq!(search_asks(harness.state_mut()), []);
+    assert_eq!(harness.state().status()["search"], "none");
+}
+
+#[test]
+fn 検索の答えは_いちばん新しい頼みの物だけを出す() {
+    let mut app = search_open("?view=table&q=first");
+    app.tick(1.0);
+    let first = search_asks(&mut app);
+    assert_eq!(first.len(), 1);
+    // 答えを待つ間に、語を替えて押す: URL が進み、新しい語を訊く。
+    app.search("second");
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Visit("/search?view=table&q=second".to_owned())]
+    );
+    app.tick(2.0);
+    let second = search_asks(&mut app);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1, "/api/search?q=second");
+    assert_ne!(first[0].0, second[0].0);
+    // 逆の順で届く: 新しい方が先。古い方は、後から届いても、出さない。
+    app.tell(search_answer(second[0].0, Ok(search_json(2))));
+    assert_eq!(app.status()["search"], "2");
+    app.tell(search_answer(first[0].0, Ok(search_json(5))));
+    assert_eq!(app.status()["search"], "2");
+
+    // 行き先が同じ 2 つの頼み（同じ語を、続けて 2 度押した）でも、古い方の答えは、受けない。
+    app.search("second");
+    app.tick(3.0);
+    let third = search_asks(&mut app);
+    app.search("second");
+    app.tick(4.0);
+    let fourth = search_asks(&mut app);
+    assert_eq!(third[0].1, fourth[0].1);
+    assert_ne!(third[0].0, fourth[0].0);
+    app.tell(search_answer(fourth[0].0, Ok(search_json(1))));
+    assert_eq!(app.status()["search"], "1");
+    app.tell(search_answer(third[0].0, Ok(search_json(4))));
+    assert_eq!(app.status()["search"], "1");
+    // 同じ答えが 2 度届いても、変わらない。
+    app.tell(search_answer(fourth[0].0, Ok(search_json(3))));
+    assert_eq!(app.status()["search"], "1");
+}
+
+#[test]
+fn 検索の_url_へ戻っただけでは_訊き直さず_語が替われば訊く() {
+    let mut app = search_open("?view=table&q=first");
+    app.tick(1.0);
+    let first = search_asks(&mut app);
+    app.tell(search_answer(first[0].0, Ok(search_json(2))));
+    // ブラウザの「戻る」「進む」で、同じ語の URL が来ても、訊き直さない。
+    app.open("/search", "?view=table&q=first");
+    app.tick(2.0);
+    assert_eq!(search_asks(&mut app), []);
+    assert_eq!(app.status()["search"], "2");
+    // 語の違う URL が来たら、前の当たりを捨てて、訊く。
+    app.open("/search", "?view=table&q=%E5%A4%A9%E6%B0%97");
+    assert_eq!(app.status()["search"], "asking");
+    app.tick(3.0);
+    let second = search_asks(&mut app);
+    assert_eq!(second[0].1, "/api/search?q=%E5%A4%A9%E6%B0%97");
+    app.tell(search_answer(second[0].0, Ok(search_json(1))));
+
+    // タブで、ほかの画面へ移って戻っても、語と当たりは残り、訊き直さない。URL にも、語が載る。
+    let mut harness = harness(app);
+    harness.state_mut().take_effects();
+    harness.get_by_label("アーカイブ").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["screen"], "archives");
+    harness.state_mut().take_effects();
+    harness.get_by_label("検索").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert_eq!(
+        effects,
+        [Effect::Visit(
+            "/search?view=table&q=%E5%A4%A9%E6%B0%97".to_owned()
+        )]
+    );
+    assert_eq!(harness.state().status()["search"], "1");
+    harness.get_by_label("「天気」の当たり: 1 件");
+}
+
+#[test]
+fn 検索を断られたら_訳を出し_サインインが切れていれば_語ごと戻る() {
+    let refused = |status: u16, body: &str| {
+        let mut app = search_open("?view=table&q=x");
+        app.tick(1.0);
+        let asks = search_asks(&mut app);
+        app.tell(search_answer(
+            asks[0].0,
+            Err(Refusal::Status {
+                status,
+                body: body.to_owned(),
+            }),
+        ));
+        app
+    };
+    // 503: 検索の索引が答えない。capture-ledger の言う文を、添える。
+    let app = refused(
+        503,
+        r#"{"error":"search unavailable","message":"OpenSearch did not answer"}"#,
+    );
+    assert_eq!(app.status()["search"], "failed");
+    harness(app).get_by_label("検索の索引が、答えない — OpenSearch did not answer");
+    // 404: この capture-ledger に、検索の道が無い。
+    let app = refused(404, r#"{"message":"Route GET:/api/search not found"}"#);
+    harness(app)
+        .get_by_label("この capture-ledger には、検索が無い — Route GET:/api/search not found");
+    // ほかの断りは、いつもの訳。
+    harness(refused(500, "{}")).get_by_label("server が 500 で答えた");
+    // 読めない答えは、どの欄かを言う。
+    let mut app = search_open("?view=table&q=x");
+    app.tick(1.0);
+    let asks = search_asks(&mut app);
+    app.tell(search_answer(asks[0].0, Ok(r#"{"total":1}"#.to_owned())));
+    harness(app).get_by_label("server の答えを読めない（search.hits）");
+    // サインインが切れていたら、サインインへ移り、戻り先に、語を載せる。
+    let mut app = refused(401, r#"{"error":"sign in","login":"/login"}"#);
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable%26q%3Dx".to_owned()
+        )]
+    );
+    // 届かない。
+    let mut app = search_open("?view=table&q=x");
+    app.tick(1.0);
+    let asks = search_asks(&mut app);
+    app.tell(search_answer(asks[0].0, Err(Refusal::Unreachable)));
+    harness(app).get_by_label("server に届かない");
+}
+
+#[test]
+fn 長すぎる語は_送らずに_訳を出す() {
+    let mut app = search_open("?view=table");
+    app.search(&"a".repeat(9000));
+    app.take_effects();
+    app.tick(1.0);
+    assert_eq!(search_asks(&mut app), []);
+    assert_eq!(app.status()["search"], "failed");
+    harness(app).get_by_label("語が長すぎて、訊けない");
+}
+
+#[test]
+fn サインインの設定が無ければ_検索は_作り物の答えを_同じ読み方で出す() {
+    let mut app = App::new(Lang::Ja, "/search", "?view=table&q=%E5%A4%A9%E6%B0%97");
+    // server の様子が分かるまでは、訊かない（待つ）。
+    app.tick(0.5);
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["search"], "asking");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    // server には、訊かない。作り物の答えを読む。
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["session"], "off");
+    assert_eq!(app.status()["search"], "4");
+    let mut harness = harness(app);
+    harness.get_by_label("作り物のデータ（何を訊いても、同じ作り物の当たりを出す）");
+    harness.get_by_label("「天気」の当たり: 4 件");
+    // 語は、断片の印の中に入っている。
+    assert_eq!(harness.query_all_by_label("天気").count(), 3);
+    // 押して訊き直しても、server には、訊かない。
+    harness.state_mut().search("ほかの語");
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert_eq!(
+        effects,
+        [Effect::Visit(
+            "/search?view=table&q=%E3%81%BB%E3%81%8B%E3%81%AE%E8%AA%9E".to_owned()
+        )]
+    );
+    assert_eq!(harness.state().status()["search"], "4");
+}
+
+#[test]
+fn server_の様子が分からない間は_検索を訊かず_探しているとも言わない() {
+    // server の様子を訊いている間。
+    let mut app = App::new(Lang::Ja, "/search", "?view=table&q=x");
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), []);
+    let mut checking = harness(app);
+    assert!(checking.query_by_label_contains("探している").is_none());
+    assert!(checking.query_by_label_contains("作り物のデータ").is_none());
+    // server の様子を読めなかった: 訊かないので、「探している」を出したままにしない。
+    checking
+        .state_mut()
+        .tell(Answer::Health(Err(Refusal::Unreachable)));
+    checking.run_steps(3);
+    assert_eq!(checking.state().status()["session"], "unknown");
+    assert_eq!(search_asks(checking.state_mut()), []);
+    assert!(checking.query_by_label_contains("探している").is_none());
+    assert!(checking.query_by_label_contains("作り物のデータ").is_none());
+    // 語の欄は、出ている。
+    checking.get_by_label("検索する");
+}
+
+#[test]
+fn 検索の当たりが無いかは_行で決め_数の字にだけ_答えの数を使う() {
+    let told = |json: &str| {
+        let mut app = search_open("?view=table&q=x");
+        app.tick(1.0);
+        let asks = search_asks(&mut app);
+        app.tell(search_answer(asks[0].0, Ok(json.to_owned())));
+        app
+    };
+    // 行が無ければ、数が何でも「無い」。
+    harness(told(r#"{"hits":[],"total":3}"#)).get_by_label("「x」に当たる物は無い");
+    // 行が在れば、数が 0 でも「無い」とは言わない。
+    let mut body: serde_json::Value = serde_json::from_str(&search_json(2)).unwrap();
+    body["total"] = serde_json::json!(0);
+    let shown = harness(told(&body.to_string()));
+    shown.get_by_label("「x」の当たり: 0 件");
+    shown.get_by_label("Found 1");
+}
+
+#[test]
+fn サインインの戻り先が長すぎる時は_語を落として_検索の画面へ戻す() {
+    let signed_out = |words: &str| {
+        let mut app = search_open("?view=table");
+        app.search(words);
+        app.take_effects();
+        app.tick(1.0);
+        let asks = search_asks(&mut app);
+        assert_eq!(asks.len(), 1, "訊ける長さ");
+        app.tell(search_answer(
+            asks[0].0,
+            Err(Refusal::Status {
+                status: 401,
+                body: r#"{"error":"sign in","login":"/login"}"#.to_owned(),
+            }),
+        ));
+        app.take_effects()
+    };
+    // 戻り先（path と `?…`）が、ちょうど上限（2,000 字）なら、語ごと戻る。
+    let head = "/search?view=table&q=";
+    let fits = "a".repeat(2000 - head.len());
+    assert_eq!(
+        signed_out(&fits),
+        [Effect::Go(format!(
+            "/login?back=%2Fsearch%3Fview%3Dtable%26q%3D{fits}"
+        ))]
+    );
+    // 1 字でも越えたら、語を落として、検索の画面へ戻す（server は、長い戻り先を捨てて、入口へ戻すので）。
+    let long = format!("{fits}a");
+    assert_eq!(
+        signed_out(&long),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable".to_owned()
+        )]
+    );
+    // 日本語の語は、符号にすると長い（1 字が 9 字）: 230 字ほどで、越える。
+    assert_eq!(
+        signed_out(&"語".repeat(230)),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable".to_owned()
+        )]
+    );
 }

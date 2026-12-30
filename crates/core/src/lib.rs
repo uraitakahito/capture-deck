@@ -9,6 +9,7 @@
 //! - [`events`] は、出来事の流れ（読み直しの前と後を比べて、変わった事を出す）。
 //! - [`ledger`] は、server の答え（JSON）を、その型に読む所。
 //! - [`ring`] は、リンクの構成の置き方（深さの輪）。
+//! - [`search`] は、検索（語の読み書き・答えの読み方）。
 //! - [`space`] は、リンクの構成を空間（3D）に置く計算と、画面への写し。
 //! - [`sample`] は、作り物のデータ（画面が、起きた時に出す。クロールの一覧を読めたら、本物に替える）。
 pub mod archives;
@@ -20,5 +21,6 @@ pub mod ledger;
 pub mod ring;
 pub mod sample;
 pub mod screen;
+pub mod search;
 pub mod space;
 pub mod view;

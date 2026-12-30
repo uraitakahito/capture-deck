@@ -189,6 +189,11 @@ async fn サインインしていなければ_画面は_login_へ回し_戻り�
             "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
             "/login?back=%2Fcheck%2F5b0c0003-6a1e-4000-8000-000000000003%2Fbrowserhive",
         ),
+        // 検索の語（符号にした字と `+`）も、そのまま戻り先に載る。
+        (
+            "/search?q=%E5%A4%A9%E6%B0%97+a",
+            "/login?back=%2Fsearch%3Fq%3D%25E5%25A4%25A9%25E6%25B0%2597%2Ba",
+        ),
     ] {
         let response = open(&deck, path, None).await;
         assert_eq!(response.status(), StatusCode::FOUND, "{path}");

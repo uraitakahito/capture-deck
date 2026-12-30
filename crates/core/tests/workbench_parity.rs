@@ -23,6 +23,7 @@ use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::ledger;
+use capture_deck_core::search;
 use serde_json::{Value, json};
 
 /// capture-workbench の checkout の場所。渡されていなければ `None`（CI では、渡されていなければ落とす）。
@@ -589,4 +590,120 @@ fn 検証の報告の決めは_capture_workbench_と同じ() {
     }
     // 結論の 3 つの色が、みな出ている（比べが、片寄っていない）。
     assert!(verdicts.len() >= 4, "{verdicts:?}");
+}
+
+/// capture-workbench の `public/<module>` を読み込む `script` を、Node で流して、標準出力の JSON を読む。`script` は、
+/// `process.argv` の 1 つ目に module の URL を、2 つ目に `input`（JSON の字）を受ける。
+fn node(dir: &Path, module: &str, script: &str, input: &Value) -> Value {
+    let file = format!("file://{}", dir.join("public").join(module).display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(input.to_string())
+        // 時刻の字は、端末の暦に依る。比べる側と同じ、UTC にする。
+        .env("TZ", "UTC")
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("node の答えを読める")
+}
+
+#[test]
+fn 検索の語の読み書きと_答えの読み方は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let words = [
+        "",
+        "a",
+        "東京 天気",
+        "a&b=c",
+        "..",
+        "100%",
+        "x+y",
+        "#frag?",
+        " 前後 ",
+        "*-._~!'()",
+        "\u{3000}東京\u{3000}天気\u{3000}",
+    ];
+    let searches = [
+        "",
+        "?",
+        "?q=",
+        "?q=a",
+        "?q=+a+b++",
+        "?view=table&q=%E6%9D%B1%E4%BA%AC+%E5%A4%A9%E6%B0%97",
+        "?q=a&q=b",
+        "?lang=ja",
+        "?q=%zz",
+        "?x=1&q=100%25",
+        // 全角の空白（日本語の入力で、語の前後と間に入りやすい）。前後は落とし、間は残す。
+        "?q=%E3%80%80%E6%9D%B1%E4%BA%AC%E3%80%80%E5%A4%A9%E6%B0%97%E3%80%80",
+    ];
+    let fragments = [
+        "",
+        "plain",
+        "前 <em>当たり</em> 後",
+        "<b>x</b><em>y</em><script>",
+        "a<em></em>b",
+        "a<em>b",
+        "<em><em>x</em>y</em>",
+        "<em>a</em><em>b</em>",
+        "x</em><em>y</em>",
+        "<EM>x</EM>",
+        "<em>改\n行</em>",
+    ];
+    let hit = json!({
+        "archiveId": "5b0c0003-6a1e-4000-8000-000000000003",
+        "stage": "after-load",
+        "url": "https://example.com/",
+        "title": "Example",
+        "objectKey": "archives/a.wacz",
+        "capturedAt": "2026-12-27T00:13:05.123Z",
+        "textTruncated": false,
+        "textWithheld": null,
+    });
+    let answers = [
+        json!({ "hits": [], "total": 0 }),
+        json!({ "hits": [hit, hit], "total": 7 }),
+        json!({ "hits": [hit] }),
+        json!({ "hits": [hit], "total": "3" }),
+    ];
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const { searchPath, searchHref, parseSearchHref, answerOf, highlightParts } = await import(file);
+        const { words, searches, fragments, answers } = JSON.parse(input);
+        console.log(JSON.stringify({
+          paths: words.map((each) => searchPath(each)),
+          hrefs: words.map((each) => searchHref(each)),
+          parsed: searches.map((each) => parseSearchHref("/search", each)),
+          parts: fragments.map((each) => highlightParts(each).map((part) => [part.text, part.mark])),
+          totals: answers.map((each) => { const { hits, total } = answerOf(each); return [hits.length, total]; }),
+        }));
+    "#;
+    let input =
+        json!({ "words": words, "searches": searches, "fragments": fragments, "answers": answers });
+    let workbench = node(&dir, "search.js", script, &input);
+    let deck = json!({
+        "paths": words.map(search::ledger_path),
+        "hrefs": words.map(search::href),
+        "parsed": searches.map(search::parse),
+        "parts": fragments.map(|each| {
+            search::highlight_parts(each)
+                .into_iter()
+                .map(|(text, mark)| json!([text, mark]))
+                .collect::<Vec<_>>()
+        }),
+        "totals": answers.clone().map(|each| {
+            let found = search::found(&each.to_string()).expect("答えを読める");
+            json!([found.hits.len(), found.total])
+        }),
+    });
+    for name in ["paths", "hrefs", "parsed", "parts", "totals"] {
+        assert_eq!(deck[name], workbench[name], "{name}");
+    }
+    // 印の付く断片が在る（比べが、空どうしでない）。
+    assert!(workbench["parts"].to_string().contains("true"));
 }

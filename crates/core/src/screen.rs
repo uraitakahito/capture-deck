@@ -59,11 +59,13 @@ pub enum Screen {
     Archive(String),
     /// アーカイブの検証（`/check/<id>`。BrowserHive の決まりでは `/check/<id>/browserhive`）。
     Check { archive: String, profile: Profile },
+    /// 検索（`/search`。語は、`?q=` に書く。[`crate::search`]）。
+    Search,
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 4] = ["crawls", "start", "archives", "check"];
+    pub const HEADS: [&'static str; 5] = ["crawls", "start", "archives", "check", "search"];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
     pub fn parse(path: &str) -> Option<Self> {
@@ -91,6 +93,7 @@ impl Screen {
                 archive,
                 profile: Profile::Browserhive,
             }),
+            ["search"] => Some(Self::Search),
             _ => None,
         }
     }
@@ -108,6 +111,7 @@ impl Screen {
                 profile: Profile::Spec,
             } => format!("/check/{archive}"),
             Self::Check { archive, profile } => format!("/check/{archive}/{}", profile.name()),
+            Self::Search => "/search".to_owned(),
         }
     }
 
@@ -172,6 +176,7 @@ mod tests {
                 archive: ID.to_owned(),
                 profile: Profile::Browserhive,
             },
+            Screen::Search,
         ]
     }
 
@@ -201,6 +206,8 @@ mod tests {
             "/archives?url=example.com&complete=yes",
             "/archives/5b0c0003-6a1e-4000-8000-000000000003",
             "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
+            "/search",
+            "/search?view=table&q=%E6%9D%B1%E4%BA%AC+%E5%A4%A9%E6%B0%97",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -236,6 +243,8 @@ mod tests {
             "/check/../api/crawls",
             "/check/5b0c0003-6a1e-4000-8000-000000000003/other",
             "/start/x",
+            "/search/x",
+            "/search/..",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -313,6 +322,9 @@ mod tests {
         );
         // 表だけが持つ画面。
         let table_only: Vec<bool> = every().iter().map(Screen::table_only).collect();
-        assert_eq!(table_only, [false, false, true, true, true, true, true]);
+        assert_eq!(
+            table_only,
+            [false, false, true, true, true, true, true, true]
+        );
     }
 }

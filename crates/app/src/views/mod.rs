@@ -2,6 +2,7 @@
 pub mod archives;
 pub mod check;
 pub mod deck;
+pub mod search;
 pub mod space;
 pub mod start;
 pub mod table;
@@ -96,6 +97,10 @@ pub struct Panes<'a> {
     pub archives: ArchivesPane<'a>,
     pub archive: ArchivePane<'a>,
     pub check: CheckPane<'a>,
+    /// 後から足した画面（検索）の様子。その画面が、欄の字と、人がした事を、ここに書く。
+    pub screens: &'a mut crate::app::screens::Screens,
+    /// 後から足した画面が読む先（本物・作り物・まだ分からない）。
+    pub source: crate::app::screens::Source,
     /// その時刻の、端末の暦の UTC からのずれ（分。クロールの一覧の「始めた時刻」に使う）。
     pub offset: fn(i64) -> i32,
 }
@@ -647,6 +652,8 @@ mod tests {
                         asking: false,
                         said: None,
                     },
+                    screens: &mut crate::app::screens::Screens::default(),
+                    source: crate::app::screens::Source::Sample,
                     offset: |_| 0,
                 },
             );

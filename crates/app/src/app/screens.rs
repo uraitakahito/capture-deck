@@ -1,0 +1,126 @@
+//! 表だけが持つ画面のうち、後から足した物の様子（画面ごとに file を 1 つ）と、その画面が共に使う「読む」の形。
+//!
+//! 画面は、行き先（path と `?…`）を言って、殻に読ませる（[`Ask::Read`](super::Ask::Read)）。殻は、頼みに番号を振り、
+//! 答えに、その番号を付けて返す（[`Answer::Read`](super::Answer::Read)）。画面は、**待っている番号の答えだけ**を
+//! 受ける（[`Reading`]）: 語を替えて訊き直した後に、前の語の答えが遅れて届いても、出さない。行き先が同じで、中身だけが
+//! 違う頼みも、番号で見分けられる。
+//!
+//! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
+//! 画面は、どちらの答えも、同じ読み方で読む。
+pub mod search;
+
+/// どの画面の、何の読みか（答えを、その画面に渡すための名）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic {
+    /// 検索の当たり（`GET /api/search?q=`）。
+    Search,
+}
+
+/// 画面が読む先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// サインインしていて、capture-ledger の本物を読む。
+    Live,
+    /// サインインの設定が無い。作り物の答えを読む。
+    Sample,
+    /// まだ、どちらとも分からない（server の様子を訊いている・読めなかった）。訊かないので、「読んでいる」とも
+    /// 「作り物」とも、言わない。
+    Unknown,
+}
+
+/// 読み 1 つの様子: 読めた物・訳・読み直すか・待っている頼みの番号。
+#[derive(Debug)]
+pub struct Reading<T> {
+    /// 読めた物（まだなら、無い）。
+    pub got: Option<T>,
+    /// 訳（訊けなかった・読めなかった）。
+    pub said: Option<String>,
+    /// 読み直す（次に時が進んだ時に、訊く）。
+    stale: bool,
+    /// 待っている頼みの番号。
+    waiting: Option<u32>,
+}
+
+impl<T> Default for Reading<T> {
+    fn default() -> Self {
+        Self {
+            got: None,
+            said: None,
+            stale: false,
+            waiting: None,
+        }
+    }
+}
+
+impl<T> Reading<T> {
+    /// 読み直す、と決める。
+    pub fn refresh(&mut self) {
+        self.stale = true;
+    }
+
+    /// 訊く時か。答えを待っている間でも、読み直すと決まれば、訊き直す（前の頼みの答えは、番号が違うので、受けない）。
+    pub fn due(&self) -> bool {
+        self.stale
+    }
+
+    /// `turn` 番の頼みを出した。
+    pub fn asked(&mut self, turn: u32) {
+        self.stale = false;
+        self.waiting = Some(turn);
+    }
+
+    /// `turn` 番の答えを受ける。待っている番号の答えでなければ、受けない（`false`）。
+    pub fn take(&mut self, turn: u32) -> bool {
+        let ours = self.waiting == Some(turn);
+        if ours {
+            self.waiting = None;
+        }
+        ours
+    }
+
+    /// これから訊く・答えを待っている。
+    pub fn busy(&self) -> bool {
+        self.stale || self.waiting.is_some()
+    }
+
+    /// 読めた物・訳・待ちを、みな捨てる（待っていた答えが後から届いても、受けない）。
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// 後から足した画面の様子の、まとめ。
+#[derive(Default)]
+pub struct Screens {
+    pub search: search::Search,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 待っている番号の答えだけを受ける() {
+        let mut reading = Reading::<u8>::default();
+        assert!(!reading.due() && !reading.busy());
+        reading.refresh();
+        assert!(reading.due());
+        reading.asked(1);
+        assert!(!reading.due() && reading.busy());
+        // 答えを待つ間に、読み直すと決まれば、訊き直す。前の番号の答えは、受けない。
+        reading.refresh();
+        assert!(reading.due());
+        reading.asked(2);
+        assert!(!reading.take(1));
+        assert!(reading.busy());
+        assert!(reading.take(2));
+        assert!(!reading.busy());
+        // 同じ答えが 2 度届いても、2 度目は受けない。
+        assert!(!reading.take(2));
+        // 捨てた後に届いた答えも、受けない。
+        reading.refresh();
+        reading.asked(3);
+        reading.clear();
+        assert!(!reading.take(3));
+    }
+}

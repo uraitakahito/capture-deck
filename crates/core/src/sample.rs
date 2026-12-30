@@ -2,6 +2,10 @@
 //!
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
+//!
+//! 表だけが持つ画面のうち、後から足した物（検索）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! capture-ledger の答えと同じ読み方で読む。
+use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
 
 /// 決まった並びの数を出す（線形合同法）。同じ種からは、いつも同じ並びが出る。
@@ -256,9 +260,80 @@ pub fn cross(pages: &[Page]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// 作り物の答え: サインインの設定が無い時に、表だけが持つ画面が、capture-ledger の代わりに読む物。`target` は、
+/// 訊く行き先（path と `?…`）。その行き先の作り物が無ければ、`None`。
+///
+/// 形は、capture-ledger の答えと同じ（画面は、本物と同じ読み方で読む）。中身は、ここで作った物で、host は example の物。
+pub fn answer(target: &str) -> Option<String> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    match path {
+        "/api/search" => Some(search_answer(&query_value(query, "q")?)),
+        _ => None,
+    }
+}
+
+/// 作り物の id（UUID の形。`n` 番目）。
+fn id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+/// 作り物の、検索の答え。語を、断片の印の中に入れる（何を訊いても、同じ 4 件が当たる）。
+fn search_answer(words: &str) -> String {
+    let hit = |n: usize, stage: Option<&str>, path: &str, title: &str, day: u32| {
+        let source = format!("https://news.example.jp{path}");
+        let url = match stage {
+            Some(stage) => format!("urn:browserhive:snapshot:{stage}:{source}"),
+            None => source.clone(),
+        };
+        serde_json::json!({
+            "archiveId": id(n),
+            "stage": stage,
+            "url": url,
+            "title": title,
+            "objectKey": format!("sample/{}.wacz", id(n)),
+            "capturedAt": format!("2026-12-{day:02}T03:15:00.000Z"),
+            "sourceUrl": source,
+            "textTruncated": n == 3,
+            "textWithheld": (n == 4).then_some("no-archive"),
+            "highlight": if n == 4 {
+                serde_json::json!([])
+            } else {
+                serde_json::json!([format!("…作り物の本文の中の <em>{words}</em> の辺り…")])
+            },
+        })
+    };
+    serde_json::json!({
+        "hits": [
+            hit(1, Some("after-load"), "/world/01/", "World 01", 27),
+            hit(1, Some("after-capture-scripts"), "/world/01/", "World 01", 27),
+            hit(3, None, "/tech/03/00.html", "", 26),
+            hit(4, Some("after-load"), "/economy/01/", "Economy 01", 25),
+        ],
+        "total": 4,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 作り物の検索の答えは_本物と同じ読み方で読める() {
+        let json = answer("/api/search?q=%E5%A4%A9%E6%B0%97+a").expect("作り物が在る");
+        let found = crate::search::found(&json).expect("読める");
+        assert_eq!(found.total, 4);
+        assert_eq!(found.hits.len(), 4);
+        // 語は、断片の印の中に入る。
+        assert_eq!(
+            crate::search::highlight_parts(&found.hits[0].highlight[0])[1],
+            ("天気 a", true)
+        );
+        assert!(found.hits.iter().all(|hit| hit.captured_ms.is_some()));
+        // 語の無い問い合わせ・知らない行き先には、作り物が無い。
+        assert_eq!(answer("/api/search"), None);
+        assert_eq!(answer("/api/unknown"), None);
+    }
 
     #[test]
     fn ページは_親が前に在り_深さが親より_1_つ深い() {
