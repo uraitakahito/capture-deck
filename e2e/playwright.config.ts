@@ -45,9 +45,15 @@ export default defineConfig({
     },
     {
       name: 'firefox',
-      // GPU の無い所（CI の runner）の Firefox は、WebGL を使わせない事が在る（画面は、WebGL2 が無いと起きない）。
-      // 試験では、強いて使わせる。本物の Firefox の既定とは違うので、GPU の無い機械で起きるかは、ここでは分からない。
-      use: { browserName: 'firefox', launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } },
+      // GPU の無い所（CI の runner）の Firefox は、WebGL2 を作れない（画面は、WebGL2 が無いと起きない）: 設定で強いて
+      // 使わせても、画面の無い（headless の）形では、作れなかった。だから、CI では、仮の画面（Xvfb）の上で、画面の在る形で
+      // 起こし（DECK_E2E_FIREFOX_HEADED=1）、WebGL をソフトで描かせる。本物の Firefox の既定とは違うので、GPU の無い
+      // 機械で起きるかは、ここでは分からない。
+      use: {
+        browserName: 'firefox',
+        headless: process.env.DECK_E2E_FIREFOX_HEADED ? false : undefined,
+        launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
+      },
     },
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
