@@ -59,7 +59,7 @@ pub fn show(
             "Sample data (made-up schedules)",
         )));
     }
-    // 読めなかった訳は、上の帯が言う（どの表の画面にも出る帯。ここで、同じ文を、もう 1 度出さない）。
+    // 読めなかった訳は、定期実行の帯が言う（どの表の画面にも出る帯。ここで、同じ文を、もう 1 度出さない）。
     // 操作の答え（送っている間は、そう言う）。
     if screen.writes.acting.busy() {
         ui.label(mute(t(lang, "送っている…", "Sending…")));

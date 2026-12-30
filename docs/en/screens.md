@@ -25,7 +25,7 @@ The URLs have the same shape as the same screens of capture-workbench, so the sa
 What appears depends on the rights of the signed-in person.
 
 - People who cannot start crawls cannot press the start button on New crawl (the screen says why), and cannot use the filters of the archive list.
-- The Exemptions tab appears only for people allowed to see it.
+- The Exemptions tab is hidden from people once it is known that there is no organisation they may see (until then, it is shown).
 
 ## How long the screen waits
 

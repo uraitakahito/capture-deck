@@ -16,7 +16,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// 積んだ頼みを、取り出す。**予定の、間を置いた読み（[`Topic::Schedules`]）は、除く**: サインインしている間は、どの画面
-/// でも、時計が、予定を読む（上の帯と、タブの数のため）。ほかの物を見る試験は、それを数えない。予定の読みを見る試験は、
+/// でも、時計が、予定を読む（定期実行の帯と、タブの数のため）。ほかの物を見る試験は、それを数えない。予定の読みを見る試験は、
 /// [`schedule_asks`] を使う。
 fn taken(app: &mut App) -> Vec<Effect> {
     app.take_effects()
@@ -4978,7 +4978,7 @@ fn 定期実行の画面は_予定と_直近の回を出す() {
     shown.get_by_label("中身の変化（3 / 40 ページ）");
     shown.get_by_label("変化なし（40 ページ）");
     shown.get_by_label("初回（前の回が無い）");
-    // 撮れていない予定は、上の帯と、タブの数に出る。
+    // 撮れていない予定は、定期実行の帯と、タブの数に出る。
     shown.get_by_label(
         "定期実行「shop-weekly」: 直近の回が、失敗した（the flow failed without saying why）",
     );
