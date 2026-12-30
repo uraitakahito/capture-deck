@@ -1,7 +1,8 @@
 //! 前回からの変化の画面の様子と、殻とのつなぎ。
 //!
-//! 読むのは 2 つ: 回の一覧（一覧を開くたび）と、回 1 本（開く回が替わった時に、1 度だけ）。間を置いた読み直しは、
-//! しない（capture-workbench と同じ）。ページを選ぶ・前後へ移るのは、URL が替わるだけで、読み直さない。
+//! 読むのは 2 つ: 回の一覧（一覧を開くたび）と、回 1 本（開く回が替わった時に、1 度だけ。一覧へ戻ると、開いていた
+//! 回を捨てるので、一覧から同じ回を開き直せば、また読む）。間を置いた読み直しは、しない（capture-workbench と同じ）。
+//! ページを選ぶ・前後へ移るのは、URL が替わるだけで、読み直さない。
 use capture_deck_core::changes::{self, Detail, Run};
 use capture_deck_core::ledger;
 use capture_deck_core::screen::Screen;
@@ -29,7 +30,14 @@ impl Changes {
     /// 一覧（`crawl` が無い）か、回 1 本を、ページ `page` を名指した形で開く。
     pub fn open(&mut self, crawl: Option<&str>, page: Option<String>) {
         match crawl {
-            None => self.list.refresh(),
+            // 一覧を開いたら、開いていた回を捨てる: 一覧から、同じ回を開き直せば、また読む（読めなかった訳・比べて
+            // いる途中の様子を、残さない。capture-workbench と同じ）。
+            None => {
+                self.list.refresh();
+                self.crawl = None;
+                self.detail.clear();
+                self.quote = None;
+            }
             Some(crawl) if self.crawl.as_deref() != Some(crawl) => {
                 self.crawl = Some(crawl.to_owned());
                 self.detail.clear();

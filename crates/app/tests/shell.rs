@@ -5798,3 +5798,43 @@ fn 変化を読めない時は_訳を言い_定期実行の回から_その回�
     assert_eq!(sample.status()["change"], "3");
     harness(sample).get_by_label("作り物のデータ（作り物の変化を出す）");
 }
+
+#[test]
+fn 変化の一覧から_同じ回を開き直すと_読み直す() {
+    // 回を読めなかった。
+    let mut app = signed_in_at(&format!("/changes/{LINKS_CRAWL}"), ME_EDITOR);
+    app.tick(1.0);
+    let first = change_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Change,
+        first[0].1,
+        Err(Refusal::Unreachable),
+    ));
+    assert_eq!(app.status()["change"], "failed");
+    // 一覧へ戻って、同じ回を開き直す: 訳を残さず、もう 1 度訊く。
+    app.open("/changes", "?view=table");
+    app.tick(2.0);
+    let listed = change_reads(&mut app);
+    assert_eq!(listed[0].0, Topic::Changes);
+    app.open(&format!("/changes/{LINKS_CRAWL}"), "?view=table");
+    assert_eq!(app.status()["change"], "asking");
+    app.tick(3.0);
+    let again = change_reads(&mut app);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].2, format!("/api/crawls/{LINKS_CRAWL}/changes"));
+    app.tell(read_answer(
+        Topic::Change,
+        again[0].1,
+        Ok(change_detail_json()),
+    ));
+    assert_eq!(app.status()["change"], "3");
+    // 同じ回の中で、ページを替えるだけなら、読み直さない。
+    app.open(
+        &format!("/changes/{LINKS_CRAWL}/a0000000-0000-4000-8000-000000000002"),
+        "?view=table",
+    );
+    app.tick(4.0);
+    assert_eq!(change_reads(&mut app), []);
+    // 引用の見出しも、証拠ではない、と言う。
+    harness(change_ready("")).get_by_label("Claude の引用（証拠ではない。押すと差分の行へ）:");
+}

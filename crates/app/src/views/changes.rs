@@ -127,8 +127,11 @@ fn list(
                 ui.end_row();
                 for run in runs {
                     ui.label(run.schedule.as_str());
-                    // 始まった時刻から、その回の変化へ移る。
-                    if ui.link(run_time(lang, run, offset)).clicked() {
+                    // 始まった時刻から、その回の変化へ移る（id が、URL に書ける形の時だけ）。
+                    let time = run_time(lang, run, offset);
+                    if !capture_deck_core::screen::is_id(&run.crawl) {
+                        ui.label(time);
+                    } else if ui.link(time).clicked() {
                         acts.go = Some(Screen::Changes {
                             crawl: Some(run.crawl.clone()),
                             page: None,
@@ -189,11 +192,15 @@ fn one(
     head(ui, lang, palette, detail, offset);
     let toc = changes::toc(detail);
     let (shown, missing) = changes::pick(&toc, named.as_deref());
+    // ページを名指す行き先（id が、URL に書ける形の時だけ）。
     let go = |row: &TocRow| {
-        row.id.as_ref().map(|id| Screen::Changes {
-            crawl: Some(crawl.to_owned()),
-            page: Some(id.clone()),
-        })
+        row.id
+            .as_ref()
+            .filter(|id| capture_deck_core::screen::is_id(id))
+            .map(|id| Screen::Changes {
+                crawl: Some(crawl.to_owned()),
+                page: Some(id.clone()),
+            })
     };
     Panel::left("changes-toc")
         .default_size(420.0)
@@ -406,10 +413,11 @@ fn page_pane(
     }
     if !page.quotes.is_empty() {
         ui.horizontal_wrapped(|ui| {
+            // 引用も、Claude の字。差分の行と照らして、無い物は「差分に無い」と言うが、選んだのは Claude。
             ui.label(mute(t(
                 lang,
-                "引用（押すと差分の行へ）:",
-                "Quotes (click to go to the diff line):",
+                "Claude の引用（証拠ではない。押すと差分の行へ）:",
+                "Claude's quotes (not evidence; click to go to the diff line):",
             )));
             for each in &page.quotes {
                 // 差分の行に在る引用だけ、押せる（照らしで外れた引用は、そう言う）。
