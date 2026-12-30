@@ -3,7 +3,7 @@
 //! 決めは、capture-workbench の `public/schedules.js` と同じ。**ここは、判定しない**: 状態の語（`health`）を決めるのは
 //! capture-ledger で、ここは、語を、画面が字にできる形に分けるだけ。
 //!
-//! 上の帯に出すのは、3 つの語（走ったまま・遅れている・直近の回が失敗）だけ。順番待ちは、待っているだけなので、出さない。
+//! 定期実行の帯に出すのは、3 つの語（走ったまま・遅れている・直近の回が失敗）だけ。順番待ちは、待っているだけなので、出さない。
 //! ページの一部だけ失敗した回は、回の欄に出し、帯には出さない（同じサイトが毎日落ちると、帯が出続け、誰も見なくなる）。
 use serde_json::Value;
 
@@ -157,7 +157,7 @@ impl Health {
         }
     }
 
-    /// 上の帯に出す状態か。
+    /// 定期実行の帯に出す状態か。
     pub fn in_band(self) -> bool {
         matches!(self, Self::Stuck | Self::Overdue | Self::Failing)
     }
@@ -441,7 +441,7 @@ fn run(item: &Value) -> Option<Run> {
     })
 }
 
-/// 上の帯に出す予定（走ったまま・遅れている・直近の回が失敗）。並びは、一覧のまま。
+/// 定期実行の帯に出す予定（走ったまま・遅れている・直近の回が失敗）。並びは、一覧のまま。
 pub fn in_band(schedules: &[Schedule]) -> impl Iterator<Item = &Schedule> {
     schedules
         .iter()
