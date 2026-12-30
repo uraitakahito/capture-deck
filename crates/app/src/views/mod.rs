@@ -97,6 +97,9 @@ pub struct TableActs {
     pub pack: Option<String>,
     /// ページの表で、ログの、気を付ける行・誤りの行の数を押した（移る先は、`go` の経緯の画面。ログを、その行だけに絞る）。
     pub log_trouble: bool,
+    /// クロールの詳細で、このクロール専用の script の「欄に戻す」を押した（クロールの id・名前・中身をアーカイブに
+    /// 残さなかったか）。
+    pub put_back: Option<(String, String, bool)>,
     /// 検証の画面で、「検証し直す」を押した。
     pub recheck: bool,
     /// 検証の画面で、仕様の節・出典の link を押した（新しいタブで開く URL）。
@@ -190,6 +193,9 @@ pub struct StartPane<'a> {
     pub allowed: Option<bool>,
     /// 知らせ（読めなかった訳・server の答え）。
     pub said: Option<&'a (Tone, String)>,
+    /// 欄の下の 1 行（TypeScript の行の数・送る本文の大きさ）と、書く道の本文の上限（知らなければ、無い）。
+    pub size: Option<capture_deck_core::run::Size>,
+    pub limit: Option<usize>,
 }
 
 /// 表のクロールの画面の下の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
@@ -205,6 +211,9 @@ pub struct CrawlPane<'a> {
     pub loading: bool,
     /// 今の時刻（UNIX のミリ秒。かかった時間の「今まで」に使う）。
     pub now_ms: Option<i64>,
+    /// 「欄に戻す」の TypeScript を、読んでいるか。読めなかった訳。
+    pub back_busy: bool,
+    pub back_said: Option<&'a str>,
 }
 
 /// ページの結末の字。
@@ -641,6 +650,8 @@ mod tests {
                         busy: false,
                         allowed: None,
                         said: None,
+                        size: None,
+                        limit: None,
                     },
                     archives: ArchivesPane {
                         draft: &mut capture_deck_core::archives::Conditions::default(),

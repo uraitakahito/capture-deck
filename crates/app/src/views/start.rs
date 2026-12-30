@@ -6,14 +6,27 @@
 //! 欄の下に、「定期にする」（今の欄の中身で、予定を作る）を置く。
 use capture_deck_core::command::{self, Form, MAX_DEPTH, MAX_PAGES, Preset};
 use capture_deck_core::ledger;
-use egui::{ComboBox, Grid, RichText, TextEdit, Ui};
+use capture_deck_core::reading::{Listed, Target};
+use capture_deck_core::run::{self, Declared, Hosts, INLINE_ROW, Kind, Size};
+use capture_deck_core::screen::Screen;
+use egui::{CollapsingHeader, ComboBox, Grid, RichText, TextEdit, Ui};
 
 use super::{Check, StartPane, TableActs, Tone};
+use crate::app::screens::Source;
+use crate::app::screens::run::RunForm;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
-/// 画面を描く。欄の字は、ここで書き替える。「始める」を押したら、`acts.start` に書く。
-pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, acts: &mut TableActs) {
+/// 画面を描く。欄の字は、ここで書き替える。「始める」を押したら、`acts.start` に書く。`running` は、走らせるもの
+/// （capture scripts）の欄の様子と、読む先。
+pub fn show(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    pane: StartPane<'_>,
+    (running, source): (&mut RunForm, Source),
+    acts: &mut TableActs,
+) {
     let form: &mut Form = pane.form;
     ui.label(
         RichText::new(t(
@@ -72,11 +85,20 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
     }
     ui.add_space(6.0);
     user_agent(ui, lang, palette, form);
+    ui.add_space(6.0);
+    let sized = (pane.size, pane.limit, source);
+    run_section(ui, lang, palette, &form.seeds, running, sized, acts);
     ui.add_space(8.0);
-    // 答えを待つ間・始める権限が無い時・起点が空の時・辿るのに、確かめが「始められない」と答えた時は、押せない
-    // （capture-workbench と同じ）。確かめられなかった時・確かめている途中は、止めない（始める時に、capture-ledger が言う）。
+    // 答えを待つ間・始める権限が無い時・起点が空の時・辿るのに、確かめが「始められない」と答えた時・送る本文が上限を
+    // 越えた時は、押せない（capture-workbench と同じ）。確かめられなかった時・確かめている途中は、止めない（始める時に、
+    // capture-ledger が言う）。
     let refused = form.follow && matches!(pane.check, Check::Read(read) if !read.ok);
-    let can = !pane.busy && pane.allowed != Some(false) && !form.seed_list().is_empty() && !refused;
+    let over = pane.size.is_some_and(|size| size.over);
+    let can = !pane.busy
+        && pane.allowed != Some(false)
+        && !form.seed_list().is_empty()
+        && !refused
+        && !over;
     if ui
         .add_enabled(
             can,
@@ -103,6 +125,416 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
         };
         ui.label(RichText::new(said).color(color));
     }
+}
+
+/// 走らせるもの（capture scripts）の欄: 走る列（番号の順）・選ぶ列・このクロール専用の script（その場で書く
+/// TypeScript）・クロールごとの値。畳んである（既定のままなら、開かなくてよい）。
+///
+/// 選び・順・字は、ここで書き替える（押した行の操作は、描き終えてから行う）。
+fn run_section(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    seeds: &str,
+    pane: &mut RunForm,
+    (size, limit, source): (Option<Size>, Option<usize>, Source),
+    acts: &mut TableActs,
+) {
+    let hosts = run::seed_hosts(seeds);
+    let scripts: Vec<Listed> = pane.scripts().to_vec();
+    let live = pane.run.live(&scripts, &hosts);
+    let default = pane.run.scripts_of(&scripts, &hosts).is_none();
+    let header = text::run_header(lang, default, live.len(), pane.run.inline.written());
+    let mut fold = CollapsingHeader::new(header).id_salt("start-run");
+    if std::mem::take(&mut pane.unfold) {
+        fold = fold.open(Some(true));
+    }
+    // 上限を越えた事と、下敷き・欄に戻すの知らせは、畳んでいても、出す。
+    let over = size.filter(|size| size.over);
+    fold.show(ui, |ui| {
+        run_lists(ui, lang, palette, (&scripts, &hosts), pane, source, acts);
+        ui.add_space(4.0);
+        inline_field(ui, lang, palette, pane, (size, limit, source));
+        ui.add_space(4.0);
+        values(ui, lang, palette, (&scripts, &hosts), pane);
+    });
+    if let Some(size) = over {
+        ui.label(
+            RichText::new(text::run_size(lang, &size, limit))
+                .color(palette.bad)
+                .small(),
+        );
+    }
+    if let Some((tone, said)) = &pane.said {
+        let color = match tone {
+            Tone::Ok => palette.ok,
+            Tone::Warn => palette.warn,
+            Tone::Bad => palette.bad,
+            Tone::Plain => palette.mute,
+        };
+        ui.label(RichText::new(said).color(color).small());
+    }
+}
+
+/// 走る列（番号の順）と、選ぶ列。
+fn run_lists(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    (scripts, hosts): (&[Listed], &Hosts),
+    pane: &mut RunForm,
+    source: Source,
+    acts: &mut TableActs,
+) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(mute(t(lang, "走る（番号の順）", "Runs (in this order)")));
+        if ui
+            .small_button(t(lang, "一覧を読み直す", "Reload the list"))
+            .clicked()
+        {
+            pane.reload = true;
+        }
+        if source == Source::Sample {
+            ui.label(mute(t(
+                lang,
+                "作り物のデータ（作り物の capture scripts を出す）",
+                "Sample data (showing sample capture scripts)",
+            )));
+        }
+    });
+    if let Some(said) = &pane.catalogue.said {
+        ui.label(
+            RichText::new(text::run_catalogue_unreadable(lang, said))
+                .color(palette.bad)
+                .small(),
+        );
+    } else if pane.catalogue.got.is_none() && pane.catalogue.busy() && source != Source::Unknown {
+        ui.label(mute(t(lang, "読んでいる…", "Loading…")));
+    }
+    // 走る列: 走る物（番号）と、走らない物（人が付けたのに、起点に合わない）。
+    let rows = pane.run.rows(scripts, hosts);
+    let runs = rows.iter().filter(|(_, runs)| *runs).count();
+    let mut shift: Option<(String, isize)> = None;
+    let mut n = 0;
+    for (id, running) in &rows {
+        if !running {
+            let sites = scripts
+                .iter()
+                .find(|script| script.id == *id)
+                .map_or(&[][..], |script| script.sites.as_slice());
+            ui.label(
+                RichText::new(text::run_stranded(lang, id, sites))
+                    .color(palette.warn)
+                    .small(),
+            );
+            continue;
+        }
+        n += 1;
+        let name = if id == INLINE_ROW {
+            text::run_inline_row(lang)
+        } else {
+            id.as_str()
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(text::run_row(n, name)).monospace());
+            // 矢印のボタンは、どの行の物かを、名で引ける（読み上げも、行の名を言う）。
+            for (arrow, delta, can) in [("↑", -1, n > 1), ("↓", 1, n < runs)] {
+                let tip = text::run_move(lang, name, delta < 0);
+                let button = ui.add_enabled(can, egui::Button::new(arrow).small());
+                button.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, can, tip.clone())
+                });
+                if button.on_hover_text(tip).clicked() {
+                    shift = Some((id.clone(), delta));
+                }
+            }
+        });
+    }
+    if runs == 0 {
+        ui.label(mute(t(
+            lang,
+            "走る capture scripts はありません",
+            "No capture scripts will run",
+        )));
+    }
+    if let Some((id, delta)) = shift {
+        pane.run.moved = Some(pane.run.moved_by(scripts, hosts, &id, delta));
+    }
+    // 選ぶ列: 登録済みの capture scripts（capture-ledger の並び）。起点に合わないサイト用の物は、選べない。
+    if scripts.is_empty() {
+        if pane.catalogue.got.is_some() {
+            ui.label(mute(t(
+                lang,
+                "登録済みの capture scripts がありません（Capture scripts の画面を見てください）",
+                "There are no registered capture scripts (see the Capture scripts screen)",
+            )));
+        }
+        return;
+    }
+    ui.label(mute(t(lang, "選ぶ", "Choose")));
+    for script in scripts {
+        let on_seed = run::on_seed(script, hosts);
+        let mut wanted = on_seed && pane.run.wants(script);
+        ui.horizontal_wrapped(|ui| {
+            let name = RichText::new(text::run_pick(&script.id, script.version)).monospace();
+            let tick = ui.add_enabled(on_seed, egui::Checkbox::new(&mut wanted, name));
+            if tick.changed() {
+                pane.run.chosen.insert(script.id.clone(), wanted);
+            }
+            if !script.sites.is_empty() {
+                ui.label(mute(&text::run_sites(lang, &script.sites)));
+            }
+            if !script.enabled {
+                ui.label(mute(t(lang, "既定では走らない", "not run by default")));
+            }
+            if pane.run.added_by_seed(script, hosts) {
+                ui.label(
+                    RichText::new(t(lang, "起点で足した", "added by the seed"))
+                        .color(palette.ok)
+                        .small(),
+                );
+            }
+            if !on_seed {
+                ui.label(mute(&text::run_off_seed(
+                    lang,
+                    hosts.is_empty(),
+                    &script.sites,
+                )));
+            }
+            if ui
+                .link(RichText::new(text::run_read(lang, &script.id)).small())
+                .clicked()
+            {
+                acts.go = Some(Screen::Scripts(Some(Target::Script {
+                    id: script.id.clone(),
+                    version: Some(script.version),
+                    sha: None,
+                    line: None,
+                })));
+            }
+        });
+    }
+}
+
+/// このクロール専用の script（その場で書く TypeScript）の欄: 名前・走る時・型の検査を外す印・アーカイブに残さない・
+/// TypeScript・大きさの 1 行・宣言の確かめの 1 行。
+fn inline_field(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    pane: &mut RunForm,
+    (size, limit, source): (Option<Size>, Option<usize>, Source),
+) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    ui.label(RichText::new(text::run_inline_row(lang)).strong());
+    let inline = &mut pane.run.inline;
+    ui.horizontal_wrapped(|ui| {
+        let name = ui.label(mute(t(
+            lang,
+            "Capture script の名前",
+            "Capture script name",
+        )));
+        ui.label(RichText::new(run::INLINE_PREFIX).monospace());
+        ui.add(
+            TextEdit::singleline(&mut inline.name)
+                .desired_width(160.0)
+                .font(egui::TextStyle::Monospace),
+        )
+        .labelled_by(name.id);
+        ui.radio_value(
+            &mut inline.preload,
+            false,
+            t(lang, "読み込みの後", "After load"),
+        );
+        ui.radio_value(
+            &mut inline.preload,
+            true,
+            t(lang, "遷移の前", "Before navigation"),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        // 印は、TypeScript の 1 行目に在る（見えている物が、送る物）。
+        let mut unchecked = run::has_nocheck(&inline.source);
+        if ui
+            .checkbox(&mut unchecked, t(lang, "型を検査しない", "Skip type checking"))
+            .changed()
+        {
+            inline.source = run::with_nocheck(&inline.source, unchecked);
+        }
+        ui.checkbox(
+            &mut inline.hidden,
+            t(
+                lang,
+                "中身をアーカイブに残さない",
+                "Keep the contents out of the archive",
+            ),
+        )
+        .on_hover_text(t(
+            lang,
+            "アーカイブに、名前と JavaScript の代わりに、別名（hidden-1 など）と指紋だけを残します。",
+            "The archive keeps only an alias (such as hidden-1) and a fingerprint instead of the name and the JavaScript.",
+        ));
+    });
+    let label = ui.label(mute("TypeScript"));
+    ui.add(
+        TextEdit::multiline(&mut inline.source)
+            .code_editor()
+            .desired_rows(8)
+            .desired_width(560.0),
+    )
+    .labelled_by(label.id);
+    if let Some(size) = size {
+        let color = if size.over { palette.bad } else { palette.mute };
+        ui.label(
+            RichText::new(text::run_size(lang, &size, limit))
+                .color(color)
+                .small(),
+        );
+    }
+    // 宣言の確かめ: 欄が出ない訳だけを言う（ふつうの型の誤りは、言わない）。
+    if let Some(said) = &pane.check_said {
+        ui.label(
+            RichText::new(text::run_check_failed(lang, said))
+                .color(palette.warn)
+                .small(),
+        );
+    } else if !pane.checked.blocking.is_empty() {
+        ui.label(
+            RichText::new(text::run_blocking(lang, &pane.checked.blocking))
+                .color(palette.warn)
+                .small(),
+        );
+    } else if pane.checking() {
+        ui.label(mute(t(
+            lang,
+            "宣言を確かめている…",
+            "Checking the declarations…",
+        )));
+    } else if source == Source::Sample && pane.run.inline.written() {
+        ui.label(mute(t(
+            lang,
+            "作り物のデータでは、宣言を確かめません",
+            "Declarations are not checked with sample data",
+        )));
+    }
+    ui.label(mute(text::run_inline_note(lang)));
+}
+
+/// クロールごとの値: 選んだ capture scripts と、このクロール専用の script が宣言した変数（値の欄）と、シークレット
+/// （名前だけ。値は、ここには書かない）。宣言が無ければ、何も出さない。
+fn values(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    (scripts, hosts): (&[Listed], &Hosts),
+    pane: &mut RunForm,
+) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    let params = &pane.checked.params;
+    let variables = pane.run.declared(scripts, hosts, params, Kind::Variable);
+    let secrets = pane.run.declared(scripts, hosts, params, Kind::Secret);
+    if variables.is_empty() && secrets.is_empty() {
+        return;
+    }
+    ui.label(RichText::new(t(lang, "クロールごとの値", "Per-crawl values")).strong());
+    let required = t(lang, "必須", "required");
+    if !variables.is_empty() {
+        Grid::new("start-values")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                for one in &variables {
+                    let name = ui
+                        .horizontal(|ui| {
+                            let name = ui.label(RichText::new(&one.name).monospace());
+                            if one.required {
+                                ui.label(RichText::new(required).color(palette.warn).small());
+                            }
+                            if !one.summary.is_empty() {
+                                ui.label(mute(&one.summary));
+                            }
+                            name
+                        })
+                        .inner;
+                    value_field(ui, lang, one, pane, name.id);
+                    ui.end_row();
+                }
+            });
+        ui.label(mute(text::run_values_note(lang)));
+    }
+    if !secrets.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mute(t(lang, "使うシークレット:", "Secrets used:")));
+            for one in &secrets {
+                ui.label(RichText::new(&one.name).monospace());
+                if one.required {
+                    ui.label(RichText::new(required).color(palette.warn).small());
+                }
+                if let Some(keeping) = &one.keeping {
+                    let (said, about) = text::run_keeping(lang, keeping);
+                    let color = if *keeping == run::Keeping::Keep {
+                        palette.warn
+                    } else {
+                        palette.mute
+                    };
+                    let shown = ui.label(RichText::new(said).color(color).small());
+                    if !about.is_empty() {
+                        shown.on_hover_text(about);
+                    }
+                }
+            }
+        });
+        ui.label(mute(text::run_secrets_note(lang)));
+    }
+}
+
+/// 値の欄 1 つ。宣言が、選べる値を持てば、選ぶ欄（頭に、空の行: 選ばなければ、送らない）。ほかは、字の欄。
+fn value_field(ui: &mut Ui, lang: Lang, one: &Declared, pane: &mut RunForm, name: egui::Id) {
+    let value = pane.run.values.entry(one.name.clone()).or_default();
+    if one.choices.is_empty() {
+        let hint = if one.required {
+            t(lang, "必須", "required")
+        } else {
+            ""
+        };
+        ui.add(
+            TextEdit::singleline(value)
+                .hint_text(hint)
+                .desired_width(260.0)
+                .min_size(egui::vec2(260.0, 0.0)),
+        )
+        .labelled_by(name);
+        return;
+    }
+    // 覚えていた値が、選べる値に無ければ、空の行に（見えている物が、送る物）。
+    if !value.is_empty() && !one.choices.contains(value) {
+        value.clear();
+    }
+    let empty = if one.required {
+        t(lang, "必須", "required")
+    } else {
+        t(lang, "渡さない", "not passed")
+    };
+    let shown = if value.is_empty() {
+        empty.to_owned()
+    } else {
+        value.clone()
+    };
+    ComboBox::from_id_salt(("start-value", one.name.as_str()))
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(value.is_empty(), empty).clicked() {
+                value.clear();
+            }
+            for choice in &one.choices {
+                if ui.selectable_label(value == choice, choice).clicked() {
+                    choice.clone_into(value);
+                }
+            }
+        })
+        .response
+        .labelled_by(name);
 }
 
 /// 規則の表の、「当てる物」の欄の幅。

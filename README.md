@@ -45,7 +45,7 @@ ci/check-hygiene.sh                     # 入れてはいけない字（home の
 DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck --test compare
 ```
 
-同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方・検索の語の読み書きと答えの読み方・例外の並べ方と権限の出し分け・予定の帯と読み直しの間・リンクの構成の内訳と木の畳み方・変化の目次と差分の行・URL の履歴の行の印と 2 本の選び・Capture scripts の URL と既定の版・WACZ の中身の木と印とレコードの種別・経緯の軸と帯と要求の並べ方・クロールの規則の判断の数と robots.txt の行の印）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`・`search.js`・`exemptions.js`・`schedules.js`・`links.js`・`changes.js`・`history.js`・`reading.js`・`wacz-view.js`・`timeline.js`・`decisions.js`・`robots.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
+同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方・検索の語の読み書きと答えの読み方・例外の並べ方と権限の出し分け・予定の帯と読み直しの間・リンクの構成の内訳と木の畳み方・変化の目次と差分の行・URL の履歴の行の印と 2 本の選び・Capture scripts の URL と既定の版・WACZ の中身の木と印とレコードの種別・経緯の軸と帯と要求の並べ方・クロールの規則の判断の数と robots.txt の行の印・新しいクロールの、走らせる capture scripts の顔ぶれと順と変数）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`・`search.js`・`exemptions.js`・`schedules.js`・`links.js`・`changes.js`・`history.js`・`reading.js`・`wacz-view.js`・`timeline.js`・`decisions.js`・`robots.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
 
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 

@@ -151,6 +151,55 @@ pub struct Listed {
     pub sites: Vec<String>,
     /// 既定の顔ぶれに入るか。
     pub enabled: bool,
+    /// 宣言した、クロールごとの値（変数とシークレット）。
+    pub params: Vec<Param>,
+}
+
+/// capture script が宣言した、クロールごとの値 1 つ（capture-scripts の `catalog.json` の `params`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Param {
+    pub name: String,
+    /// 種類（`variable` か `secret`。知らない字は、そのまま持つ: どちらの欄にも出ない）。
+    pub kind: String,
+    pub required: bool,
+    /// 説明（無ければ、空）。
+    pub summary: String,
+    /// 選べる値（`schema.enum`。無ければ、空）。
+    pub choices: Vec<String>,
+    /// シークレットの値を、WARC に残すか（`keep`。宣言が言わなければ、無い: 隠す）。
+    pub archive: Option<String>,
+}
+
+impl Param {
+    /// 宣言 1 つを読む。名前の無い物は、読まない。
+    pub fn read(value: &Value) -> Option<Self> {
+        let choices = value
+            .get("schema")
+            .and_then(|schema| schema.get("enum"))
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|choice| choice.as_str().map(str::to_owned))
+            .collect();
+        Some(Self {
+            name: text(value, "name")?,
+            kind: text(value, "kind").unwrap_or_default(),
+            required: value.get("required").and_then(Value::as_bool) == Some(true),
+            summary: text(value, "summary").unwrap_or_default(),
+            choices,
+            archive: text(value, "archive"),
+        })
+    }
+}
+
+fn params_of(value: &Value) -> Vec<Param> {
+    value
+        .get("params")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(Param::read)
+        .collect()
 }
 
 fn text(value: &Value, name: &str) -> Option<String> {
@@ -190,6 +239,7 @@ pub fn list(json: &str) -> Result<Vec<Listed>, Unreadable> {
                 sha256: text(script, "sha256").unwrap_or_default(),
                 sites: sites_of(script),
                 enabled: script.get("enabled").and_then(Value::as_bool) == Some(true),
+                params: params_of(script),
             })
         })
         .collect()

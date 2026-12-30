@@ -44,6 +44,11 @@ pub struct Start {
     pub rules: Option<Vec<(String, String)>>,
     /// 名乗る User-Agent（書いた時だけ）。
     pub user_agent: Option<String>,
+    /// 走らせる capture scripts（表の「新しいクロール」の欄で、既定から替えた時だけ。`None` なら、送らない:
+    /// capture-ledger が、起点から、既定の顔ぶれを選ぶ）。コマンドの行からは、送らない。
+    pub scripts: Option<Vec<crate::run::Item>>,
+    /// クロールごとの変数（名前と値。1 つでも在る時だけ、送る）。
+    pub variables: Vec<(String, String)>,
 }
 
 impl Start {
@@ -69,9 +74,21 @@ impl Start {
                 .collect();
             body.insert("rules".to_owned(), serde_json::json!(rules));
         }
+        if let Some(scripts) = &self.scripts {
+            let scripts: Vec<_> = scripts.iter().map(crate::run::Item::json).collect();
+            body.insert("scripts".to_owned(), serde_json::json!(scripts));
+        }
         body.insert("seeds".to_owned(), serde_json::json!(self.seeds));
         if let Some(user_agent) = &self.user_agent {
             body.insert("userAgent".to_owned(), serde_json::json!(user_agent));
+        }
+        if !self.variables.is_empty() {
+            let variables: serde_json::Map<String, serde_json::Value> = self
+                .variables
+                .iter()
+                .map(|(name, value)| (name.clone(), serde_json::json!(value)))
+                .collect();
+            body.insert("variables".to_owned(), serde_json::Value::Object(variables));
         }
         serde_json::Value::Object(body).to_string()
     }
@@ -162,6 +179,8 @@ fn crawl<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Start, Mistake>
         max_pages: None,
         rules: None,
         user_agent: None,
+        scripts: None,
+        variables: Vec::new(),
     };
     // 規則の旗を、書いた順に足す。
     let rule = |start: &mut Start, action: &str, pattern: &str| {
@@ -410,6 +429,8 @@ impl Form {
                 max_pages: None,
                 rules: None,
                 user_agent,
+                scripts: None,
+                variables: Vec::new(),
             });
         }
         // 数の範囲は、capture-ledger の決め（深さ 0〜10・ページ数 1〜10000）。capture-workbench は、書いた字を数にして、
@@ -435,6 +456,8 @@ impl Form {
             max_pages,
             rules: Some(self.rules()),
             user_agent,
+            scripts: None,
+            variables: Vec::new(),
         })
     }
 
@@ -511,6 +534,8 @@ mod tests {
             max_pages,
             rules: None,
             user_agent: None,
+            scripts: None,
+            variables: Vec::new(),
         })
     }
 

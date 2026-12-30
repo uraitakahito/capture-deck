@@ -12,6 +12,7 @@ pub mod decided;
 pub mod exemptions;
 pub mod history;
 pub mod links;
+pub mod run;
 pub mod schedules;
 pub mod scripts;
 pub mod search;
@@ -79,6 +80,12 @@ pub enum Topic {
     Decided,
     /// 撮った時の robots.txt の本文（`GET /api/crawls/<id>/robots-txt/<sha256>`。字のまま）。
     RobotsTxt,
+    /// 「新しいクロール」が読む、登録済みの capture scripts の一覧（`GET /api/capture-scripts`）。
+    RunScripts,
+    /// 書きかけの TypeScript の確かめ（`POST /api/capture-scripts/check`）。
+    RunCheck,
+    /// 「欄に戻す」の、このクロール専用の script の TypeScript（`GET /api/crawls/<id>/inline/<名前>`）。
+    RunBack,
 }
 
 /// 画面が読む先。
@@ -213,6 +220,7 @@ pub struct Screens {
     pub wacz: wacz::Wacz,
     pub trace: trace::Trace,
     pub decided: decided::Decided,
+    pub run: run::RunForm,
 }
 
 #[cfg(test)]

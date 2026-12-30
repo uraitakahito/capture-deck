@@ -303,7 +303,7 @@ impl App {
         let said = if self.can_submit == Some(false) {
             Some((Tone::Bad, text::start_not_allowed(lang).to_owned()))
         } else {
-            match self.form.start() {
+            match self.start_of_form() {
                 Err(mistake) => Some((Tone::Bad, text::form_mistake(lang, &mistake))),
                 Ok(start) => {
                     let draft = &self.screens.schedules.writes.draft;

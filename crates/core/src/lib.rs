@@ -29,6 +29,7 @@ pub mod links;
 pub mod number;
 pub mod reading;
 pub mod ring;
+pub mod run;
 pub mod sample;
 pub mod schedules;
 pub mod screen;

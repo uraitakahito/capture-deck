@@ -35,6 +35,10 @@ pub struct Scripts {
     pub line: Option<u32>,
     /// 名指した行まで、巻くか（開いた直後の 1 度だけ）。
     pub jump: bool,
+    /// 「下敷きにする」を押した（偽）・「置き換える」を押した（真）。view が立て、殻が受ける。
+    pub template: Option<bool>,
+    /// 置き換えるかを訊いている（新しいクロールの欄の、書きかけの行の数）。
+    pub replace_ask: Option<usize>,
 }
 
 impl Scripts {
@@ -67,6 +71,10 @@ impl Scripts {
         self.jump = target
             .as_ref()
             .is_some_and(|target| target.line().is_some());
+        // 別の物を開いたら、置き換えるかの問いは、下ろす（問いは、開いていた版の物）。
+        if self.target != target {
+            self.replace_ask = None;
+        }
         self.target = target;
     }
 
@@ -306,6 +314,13 @@ impl App {
 
     /// Capture scripts の画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
     pub(in crate::app) fn act_scripts(&mut self) -> bool {
+        // 「下敷きにする」: 開いている 1 版を、新しいクロールの、このクロール専用の script の欄に写す。
+        if let Some(replace) = self.screens.scripts.template.take() {
+            if matches!(self.screen, Some(Screen::Scripts(_))) {
+                self.put_template(replace);
+            }
+            return true;
+        }
         let Some(line) = self.screens.scripts.line.take() else {
             return false;
         };

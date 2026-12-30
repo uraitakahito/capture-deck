@@ -41,6 +41,8 @@ pub struct Health {
     pub sign_in: bool,
     /// この要求の人（サインインしていなければ無い）。
     pub signed_in: Option<Who>,
+    /// 書く道の本文の上限（byte。`writeLimit`。答えに無ければ、無い: 画面は、止めない）。
+    pub write_limit: Option<usize>,
 }
 
 /// 断りの答え（401 の本文）が、サインインへ移れと言っているか（`{"login": "/login", …}`）。
@@ -83,7 +85,15 @@ pub fn health(json: &str) -> Result<Health, Unreadable> {
                 .unwrap_or_default(),
         }),
     };
-    Ok(Health { sign_in, signed_in })
+    let write_limit = body
+        .get("writeLimit")
+        .and_then(Value::as_u64)
+        .and_then(|limit| usize::try_from(limit).ok());
+    Ok(Health {
+        sign_in,
+        signed_in,
+        write_limit,
+    })
 }
 
 /// `GET /api/crawls` の答え（`{"crawls": [...]}`）を読む。並びは、答えのまま（新しい順）。
@@ -285,6 +295,56 @@ pub struct Detail {
     pub seeds: Vec<String>,
     /// いちばん新しい段を、Windmill に投げた様子（欄の無い答えでは、無い）。
     pub dispatch: Option<Dispatch>,
+    /// 走らせた capture scripts（並びが、走る順）。
+    pub scripts: Vec<Ran>,
+}
+
+/// クロールが走らせた capture script 1 本。登録済みの物は、身元（id と版）だけ。このクロール専用の物は、名前と大きさ
+/// （TypeScript は、答えに無い。「欄に戻す」の時に、名前で引く）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    pub id: String,
+    pub version: Option<u32>,
+    /// 走る時（`preload` か `behavior`）。
+    pub phase: String,
+    pub sha256: String,
+    /// 対象サイト。
+    pub sites: Vec<String>,
+    /// 中身を、アーカイブに残さなかったか（`archive` が `digest`）と、アーカイブでの別名。
+    pub hidden: bool,
+    pub alias: Option<String>,
+    /// このクロール専用の script なら、名前と、TypeScript の大きさ（byte）。
+    pub inline: Option<(String, u64)>,
+}
+
+fn ran_of(script: &Value) -> Option<Ran> {
+    let text = |name: &str| script.get(name).and_then(Value::as_str).map(str::to_owned);
+    let inline = script.get("inline").and_then(|inline| {
+        let name = inline.get("name")?.as_str()?.to_owned();
+        Some((
+            name,
+            inline.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+        ))
+    });
+    Some(Ran {
+        id: text("id")?,
+        version: script
+            .get("version")
+            .and_then(Value::as_u64)
+            .and_then(|version| u32::try_from(version).ok()),
+        phase: text("phase").unwrap_or_default(),
+        sha256: text("sha256").unwrap_or_default(),
+        sites: script
+            .get("sites")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|site| site.as_str().map(str::to_owned))
+            .collect(),
+        hidden: text("archive").as_deref() == Some("digest"),
+        alias: text("alias"),
+        inline,
+    })
 }
 
 /// いちばん新しい段を、Windmill に投げた様子。
@@ -406,6 +466,13 @@ pub fn detail(json: &str) -> Result<Detail, Unreadable> {
                         .map(str::to_owned),
                 }
             }),
+        scripts: body
+            .get("scripts")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(ran_of)
+            .collect(),
     })
 }
 
@@ -1054,6 +1121,7 @@ mod tests {
                     user: "alice".to_owned(),
                     groups: vec!["acme".to_owned()],
                 }),
+                write_limit: Some(1_048_576),
             }
         );
         let off = r#"{"ok":true,"signIn":"off","signedIn":null}"#;
@@ -1061,7 +1129,8 @@ mod tests {
             health(off).unwrap(),
             Health {
                 sign_in: false,
-                signed_in: None
+                signed_in: None,
+                write_limit: None,
             }
         );
         let nobody = r#"{"ok":true,"signIn":"on"}"#;
@@ -1069,7 +1138,8 @@ mod tests {
             health(nobody).unwrap(),
             Health {
                 sign_in: true,
-                signed_in: None
+                signed_in: None,
+                write_limit: None,
             }
         );
         for (json, field) in [
@@ -1374,7 +1444,41 @@ mod tests {
                     "https://example.org/".to_owned()
                 ],
                 dispatch: None,
+                scripts: Vec::new(),
             }
+        );
+        // 走らせた capture scripts: 登録済みの物は、身元だけ。このクロール専用の物は、名前と大きさ。
+        let ran = serde_json::json!({ "crawlId": "c", "scripts": [
+            { "id": "autoscroll", "version": 2, "phase": "behavior", "sha256": "ab12", "sites": ["shop.example.com"], "archive": "source", "alias": null },
+            { "id": "inline-probe", "version": 1, "phase": "preload", "sha256": "cd34", "sites": [], "archive": "digest", "alias": "hidden-1",
+              "inline": { "name": "probe", "phase": "preload", "bytes": 120 } },
+            { "version": 3 },
+        ] });
+        let scripts = detail(&ran.to_string()).unwrap().scripts;
+        assert_eq!(scripts.len(), 2);
+        assert_eq!(
+            (
+                scripts[0].id.as_str(),
+                scripts[0].version,
+                scripts[0].hidden,
+                &scripts[0].inline
+            ),
+            ("autoscroll", Some(2), false, &None)
+        );
+        assert_eq!(scripts[0].sites, ["shop.example.com"]);
+        assert_eq!(
+            (
+                scripts[1].phase.as_str(),
+                scripts[1].hidden,
+                scripts[1].alias.as_deref(),
+                &scripts[1].inline
+            ),
+            (
+                "preload",
+                true,
+                Some("hidden-1"),
+                &Some(("probe".to_owned(), 120))
+            )
         );
         // 段を、Windmill に投げた様子: 1 回で受け取られた段には、何も言わない。送り直しは、その回数。諦めた段は、
         // 送った回数。

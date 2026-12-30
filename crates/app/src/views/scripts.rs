@@ -336,6 +336,8 @@ fn one(
         doc,
         line: picked,
         jump,
+        template,
+        replace_ask,
         ..
     } = screen;
     let Some(doc) = &doc.got else {
@@ -369,12 +371,36 @@ fn one(
         if ui.small_button(t(lang, "写す", "Copy")).clicked() {
             ui.ctx().copy_text(doc.source.clone());
         }
+        // 新しいクロールの、このクロール専用の script の欄に写して、その画面へ移る（書く道は、通らない）。
+        if ui
+            .small_button(t(lang, "下敷きにする", "Use as a template"))
+            .on_hover_text(t(
+                lang,
+                "この版を、新しいクロールの「このクロール専用の script」の欄に写す",
+                "Copy this version into the one-off script field of a new crawl",
+            ))
+            .clicked()
+        {
+            *template = Some(false);
+        }
         ui.label(mute(t(
             lang,
             "走った JS（アーカイブの custom.jsonl。「遷移の前」の物は scripts.jsonl）とは行が合いません",
             "Lines do not match the JS that ran (the archive's custom.jsonl; scripts.jsonl for scripts that run before navigation)",
         )));
     });
+    // 書きかけを、黙って消さない: 欄が空でなければ、置き換えるかを訊く。
+    if let Some(lines) = *replace_ask {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(text::run_replace_ask(lang, lines)).color(palette.warn));
+            if ui.small_button(t(lang, "置き換える", "Replace")).clicked() {
+                *template = Some(true);
+            }
+            if ui.small_button(t(lang, "やめる", "Cancel")).clicked() {
+                *replace_ask = None;
+            }
+        });
+    }
     // URL の sha256 の頭（クロールの「読む」が付ける）が、開いた版と食い違えば、言う。本文は、出す。
     if reading::sha_mismatch(doc, sha) {
         let registered: String = doc.sha256.chars().take(12).collect();
