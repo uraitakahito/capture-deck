@@ -1,0 +1,39 @@
+種類: やりとり
+題: サインインして使えるまでの、認証と認可
+相手 browser: ブラウザ | 今
+相手 deck: capture-deck | 新
+相手 idp: IdP | 中
+相手 ledger: capture-ledger | 良
+区切り: 認証（誰なのか）: IdP が本人を確かめ、capture-deck の server がセッションを作る
+線 browser -> deck: 画面を開く
+線 deck -> browser: /login へリダイレクト | 戻り
+注: セッションの cookie が無い時
+線 browser -> deck: GET /login
+線 deck -> browser: IdP へリダイレクト | 戻り
+注: state と、PKCE の challenge を付ける。verifier は、server に残す
+線 browser -> idp: サインインする
+注: パスワードなどを入れるのは、IdP の画面だけ
+線 idp -> browser: /callback へリダイレクト | 戻り
+注: 認可コード（code）と state を付ける
+線 browser -> deck: GET /callback
+注: server は、state が自分の発行した物かを確かめる
+線 deck -> idp: code と verifier
+線 idp -> deck: token | 戻り
+注: access token と refresh token。server のセッションに置く
+線 deck -> browser: cookie と、元の画面 | 戻り
+注: cookie の中身は、セッション ID だけ。token は渡さない
+区切り終わり
+区切り: 認可（何をしてよいか）: capture-ledger が、token を検証して決める
+線 browser -> deck: /api/* ＋ cookie
+線 deck -> ledger: /api/* ＋ access token
+注: server は、cookie のセッションから、その人の token を付けて中継する
+線 ledger -> deck: 結果、または拒否 | 戻り
+注: capture-ledger が、見てよい物と、してよい操作を決める
+線 deck -> browser: 応答をそのまま返す | 戻り
+区切り終わり
+区切り: access token の期限が切れた時
+線 ledger -> deck: 401 | 誤り
+線 deck -> idp: refresh token
+線 idp -> deck: 新しい token | 戻り
+注: 同じリクエストを、1 度だけ送り直す。IdP が断ったら、サインインからやり直す
+区切り終わり

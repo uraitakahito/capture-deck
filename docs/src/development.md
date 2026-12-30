@@ -66,10 +66,31 @@ ci/docs-build.sh           # mdbook が要る（バージョンは .github/workf
 - 2 冊の章の file の名が、揃っているか
 - 章の中の相対の link が、同じ冊の中の、在る file を指すか
 - 本の中の絵が、重すぎないか（1 枚 150 KiB・合わせて 1 MiB まで）
+- 図の SVG が、元の file と揃っているか
 - mdbook が、警告を出さないか
 - 英語の本に、日本語が残っていないか
 
 本は、バージョンの tag（`v*`）を push した時に、GitHub Pages に出ます。
+
+### 図
+
+図は、[Archify](https://github.com/tt-a1i/archify) で描いた SVG です。描くのには、[roster](https://github.com/uraitakahito/roster) の `roster figure` を使います。`docs/figures/` に、1 つの図につき、次の 3 つを置きます。英語の図は、名の後ろに `-en` を付けます。
+
+| file | 何か |
+|---|---|
+| `<名>.draft` | 下書き。人が書いて直すのは、これだけ |
+| `<名>.json` | 下書きから作った、Archify の入力 |
+| `<名>.svg` | 描いた図。本に埋まる |
+
+章には、`<figure data-archify="<名>"></figure>` を 1 行で書きます。`ci/docs-build.sh` が、そこに SVG を埋めます。図を直す時は、日本語と英語の下書きを両方直し、それぞれ描き直して、3 つとも commit します。
+
+```sh
+roster figure setup                                  # 初めの 1 度だけ（Archify を取ってくる）
+roster figure draft docs/figures/sign-in.draft       # .json を作る
+roster figure svg docs/figures/sign-in.draft --out docs/figures/sign-in.svg
+```
+
+SVG は、元の file の hash を持っています。描き直し忘れると、`ci/docs-build.sh` が落ちます。本を作るだけなら、Archify も roster も要りません。
 
 ### 画面の写し
 

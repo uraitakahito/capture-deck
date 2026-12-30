@@ -91,6 +91,35 @@ html {
   padding-block: 0.2em;
 }
 
+/* 図（Archify の SVG。ci/docs-figures.pl が埋める）: SVG の色の変数を、本の theme の色に結ぶ。狭い画面では、縮めすぎずに横に送る。 */
+svg[data-fig="archify"] {
+  --mute: color-mix(in srgb, var(--fg) 70%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 30%, var(--bg));
+  --card: var(--quote-bg);
+  --a: var(--links);
+  --ok: #1a7f37;
+  --mid: #bf8700;
+  --ng: #cf222e;
+  display: block;
+  height: auto;
+  margin-inline: auto;
+}
+
+html:is(.coal, .navy, .ayu) svg[data-fig="archify"] {
+  --ok: #3fb950;
+  --mid: #d29922;
+  --ng: #f85149;
+}
+
+svg[data-fig="archify"] text {
+  fill: var(--fg);
+}
+
+.archify-figure {
+  margin: 1.6rem 0;
+  overflow-x: auto;
+}
+
 /* 上の帯の言葉の切り替え（theme/site.js が足す）。artifact-shelf の本と同じ形。 */
 .lang-link {
   margin: 0 0.6rem;

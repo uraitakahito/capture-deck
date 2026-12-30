@@ -66,10 +66,31 @@ Before and after building, the script checks:
 - that both books have the same chapter file names
 - that relative links in chapters point to existing files in the same book
 - that images in the book are not too heavy (150 KiB each, 1 MiB in total)
+- that the SVG figures match their source files
 - that mdbook prints no warnings
 - that no Japanese is left in the English book
 
 The book is published to GitHub Pages when a version tag (`v*`) is pushed.
+
+### Figures
+
+Figures are SVGs drawn with [Archify](https://github.com/tt-a1i/archify), through the `roster figure` command of [roster](https://github.com/uraitakahito/roster). Each figure has three files in `docs/figures/`. English figures have `-en` at the end of the name.
+
+| File | What it is |
+|---|---|
+| `<name>.draft` | The draft. This is the only one you write and edit |
+| `<name>.json` | The input for Archify, made from the draft |
+| `<name>.svg` | The drawn figure that goes into the book |
+
+In a chapter, write `<figure data-archify="<name>"></figure>` on one line. `ci/docs-build.sh` puts the SVG there. To change a figure, edit both the Japanese and the English draft, redraw each one, and commit all three files.
+
+```sh
+roster figure setup                                  # only the first time (downloads Archify)
+roster figure draft docs/figures/sign-in-en.draft    # makes the .json
+roster figure svg docs/figures/sign-in-en.draft --out docs/figures/sign-in-en.svg
+```
+
+Each SVG carries a hash of its source files, so `ci/docs-build.sh` fails if you forget to redraw. Building the book needs neither Archify nor roster.
 
 ### Screenshots
 

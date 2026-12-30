@@ -52,6 +52,19 @@ Register these two redirect URLs with the IdP.
 
 When sign-in is on, the server relays the screen's `/api/*` requests to capture-ledger with that person's token. **The token is never handed to the browser.**
 
+### From sign-in to use
+
+Authentication (who you are) and authorization (what you may do) are handled in different places.
+
+- **Authentication**: the IdP checks who the person is. The capture-deck server keeps the tokens it receives from the IdP and gives the browser only a cookie with the session ID.
+- **Authorization**: capture-ledger verifies the token and decides what the person may see and do. capture-deck makes no permission decisions.
+
+<figure data-archify="sign-in-en"></figure>
+
+Figure: signing in with the OpenID Connect authorization code flow (with PKCE), then using `/api/*`. Solid lines are requests, dashed lines are responses and redirects, and red is the 401 for an expired token.
+
+When the access token has expired, the server uses the refresh token to get new tokens and sends the same request once more. If the IdP refuses, the server deletes the session and the screen starts again from sign-in.
+
 ## The session file
 
 Sessions (the tokens of signed-in people) live in the server's memory. With `DECK_SESSION_FILE`, they are also mirrored to that file.

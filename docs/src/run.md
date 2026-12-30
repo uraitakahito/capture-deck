@@ -52,6 +52,19 @@ IdP に登録する戻り先は、次の 2 つです。
 
 サインインが有効な時、画面が訊く `/api/*` は、server が、その人の token を付けて、capture-ledger へ中継します。**token は、ブラウザへ渡しません。**
 
+### サインインして、使えるようになるまで
+
+認証（誰なのか）と、認可（何をしてよいか）は、別の所が受け持ちます。
+
+- **認証**: IdP が、本人を確かめます。capture-deck の server は、IdP から受け取った token を持ち、ブラウザには、セッション ID の cookie だけを渡します。
+- **認可**: capture-ledger が、token を検証して、見てよい物と、してよい操作を決めます。capture-deck は、権限を決めません。
+
+<figure data-archify="sign-in"></figure>
+
+図: OpenID Connect の認可コードフロー（PKCE 付き）でサインインし、`/api/*` を使うまで。実線はリクエスト、破線は応答とリダイレクト、赤は、期限の切れた token への 401。
+
+access token の期限が切れたら、server が、refresh token で新しい token を受け取り、同じリクエストを 1 度だけ送り直します。IdP が断ったら、そのセッションを消し、画面は、サインインからやり直します。
+
 ## セッションの file
 
 セッション（サインインした人の token）は、server のメモリに持ちます。`DECK_SESSION_FILE` を書くと、その file にも写します。
