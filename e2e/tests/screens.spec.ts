@@ -122,3 +122,17 @@ test('起動の演出は、開いた時に 1 度出て、終わる（boot=off �
   expect(await state(page, 'boot')).toBe('idle');
   expect(problems).toEqual([]);
 });
+
+test('音を入れて開いても、誤りを出さない（押した時に、鳴らせるようにする）', async ({ page }) => {
+  const problems = await collectProblems(page);
+  await open(page, '/crawls?view=space&sound=on&boot=off', 'crawls', 'space');
+  await expectState(page, 'sound', 'on');
+  // 押す・キーを打つ（音を鳴らす所を作り、動かすよう頼む）。鳴ったかは、ここでは見られない。
+  await page.locator('#screen').click({ position: { x: 640, y: 700 } });
+  await page.keyboard.press('ArrowLeft');
+  await painted(page);
+  // 初めは、鳴らさない。
+  await open(page, '/crawls?view=space&boot=off', 'crawls', 'space');
+  await expectState(page, 'sound', 'off');
+  expect(problems).toEqual([]);
+});
