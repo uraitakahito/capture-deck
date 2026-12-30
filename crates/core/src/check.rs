@@ -156,8 +156,9 @@ pub struct Issue {
     pub message: String,
     /// 場所の字（`<entry>:<行> @<byte の位置>`。entry が分からなければ、無い）。
     pub place: Option<String>,
-    /// 場所の、WACZ の中のファイルの path（分からなければ、無い）。
+    /// 場所の、WACZ の中のファイルの path（分からなければ、無い）と、行（1 始まり。分からなければ、無い）。
     pub entry: Option<String>,
+    pub line: Option<u64>,
     /// 仕様の節の URL。
     pub spec_url: Option<String>,
     /// 詳しい物（JSON を、字にした物）。
@@ -330,10 +331,9 @@ fn issue(item: &Value) -> Option<Issue> {
     let entry = location
         .and_then(|location| location.get("entry"))
         .and_then(Value::as_str);
+    // 行は 1 始まり。0 と、整数でない物は、出さない。
+    let line = whole(location.and_then(|location| location.get("line"))).filter(|line| *line > 0);
     let place = entry.map(|entry| {
-        // 行は 1 始まり。0 と、整数でない物は、出さない。
-        let line =
-            whole(location.and_then(|location| location.get("line"))).filter(|line| *line > 0);
         let offset = whole(location.and_then(|location| location.get("offset")));
         let mut place = entry.to_owned();
         if let Some(line) = line {
@@ -355,6 +355,7 @@ fn issue(item: &Value) -> Option<Issue> {
         message: text("message")?.to_owned(),
         place,
         entry: entry.map(str::to_owned),
+        line: line.filter(|_| entry.is_some()),
         spec_url: text("specUrl").filter(|url| is_web(url)).map(str::to_owned),
         details: item
             .get("details")
@@ -446,6 +447,19 @@ fn warcinfo(item: &Value) -> Option<Warcinfo> {
         date: text(item, "date"),
         content_type: text(item, "contentType"),
         fields,
+    })
+}
+
+/// 指摘の場所を開く、WACZ の中身の画面（中のファイルと、行が分かれば、その行。報告の行は 1 始まりで、画面の行は
+/// 0 始まり）。場所の無い指摘と、URL に書けない形の id・path は、`None`。byte の位置で開く URL は、無い。
+pub fn place_screen(archive: &str, issue: &Issue) -> Option<crate::screen::Screen> {
+    let entry = issue.entry.as_deref()?;
+    (crate::screen::is_id(archive) && crate::wacz::is_path(entry)).then(|| {
+        crate::screen::Screen::Wacz {
+            archive: archive.to_owned(),
+            path: Some(entry.to_owned()),
+            line: issue.line.map(|line| line - 1),
+        }
     })
 }
 
@@ -696,11 +710,27 @@ mod tests {
                 message: "位置が合わない".to_owned(),
                 place: Some("indexes/index.cdx:3 @120".to_owned()),
                 entry: Some("indexes/index.cdx".to_owned()),
+                line: Some(3),
                 spec_url: Some("https://example.com/spec#cdxj".to_owned()),
                 details: Some("{\n  \"want\": 1\n}".to_owned()),
             }
         );
         assert_eq!(read.issues[1].place.as_deref(), Some("indexes/index.cdx"));
+        // 場所から、WACZ の中身の画面を開ける（行は、0 始まりに直す）。場所の無い指摘は、開けない。
+        let opens: Vec<Option<String>> = read
+            .issues
+            .iter()
+            .map(|issue| place_screen("a-1", issue).map(|screen| screen.path()))
+            .collect();
+        assert_eq!(
+            opens,
+            [
+                Some("/archive/a-1/indexes%2Findex.cdx:2".to_owned()),
+                Some("/archive/a-1/indexes%2Findex.cdx".to_owned()),
+                None
+            ]
+        );
+        assert_eq!(place_screen("a.1", &read.issues[0]), None);
         assert_eq!(
             (
                 read.issues[2].severity,

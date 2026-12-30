@@ -665,6 +665,7 @@ fn 検証の報告の決めは_capture_workbench_と同じ() {
             marks: rules.map((rule) => m.outcomeMark(rule.outcome).glyph),
             opens: rules.map((rule) => m.opensFirst(rule)),
             places: report.issues.map((issue) => m.issuePlaceOf("id", issue)?.text ?? null),
+            placeHrefs: report.issues.map((issue) => m.issuePlaceOf("id", issue)?.href ?? null),
             flagged: m.flaggedEntries(report.entries),
           };
         });
@@ -743,6 +744,13 @@ fn 検証の報告の決めは_capture_workbench_と同じ() {
             .map(|issue| issue.place.as_deref())
             .collect();
         assert_eq!(json!(places), said["places"], "場所: {at}");
+        // 場所から開く、WACZ の中身の画面の URL。
+        let hrefs: Vec<Option<String>> = read
+            .issues
+            .iter()
+            .map(|issue| check::place_screen("id", issue).map(|screen| screen.path()))
+            .collect();
+        assert_eq!(json!(hrefs), said["placeHrefs"], "場所の行き先: {at}");
         assert_eq!(
             json!(check::flagged_entries(&read.entries)),
             said["flagged"],
