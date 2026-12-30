@@ -24,6 +24,8 @@ pub struct Changes {
     /// 押した引用の在る行（差分のかたまりの番号と、行の番号）と、その行まで、巻くか（押した直後の 1 度だけ）。
     pub quote: Option<(usize, usize)>,
     pub jump: bool,
+    /// 「URL の履歴を開く」の欄に書いている字。
+    pub history_url: String,
 }
 
 impl Changes {

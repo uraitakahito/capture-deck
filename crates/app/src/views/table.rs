@@ -8,8 +8,8 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, links, page_color,
-    schedules, search, start, state_color,
+    CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
+    page_color, schedules, search, start, state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -64,7 +64,8 @@ pub fn show(
                         crawl: None,
                         page: None,
                     },
-                    matches!(screen, Screen::Changes { .. }),
+                    // URL の履歴は、変化の画面から開くので、変化のタブを灯す。
+                    matches!(screen, Screen::Changes { .. } | Screen::History { .. }),
                 ),
                 (
                     text::tab_search(lang),
@@ -149,6 +150,10 @@ pub fn show(
                 env,
                 &mut acts,
             );
+        }
+        Screen::History { .. } => {
+            let (screens, env) = (panes.screens, (panes.source, panes.offset));
+            history::show(ui, lang, palette, &mut screens.history, env, &mut acts);
         }
         Screen::Links { crawl, .. } => {
             let listed = data.crawls.iter().find(|each| each.key == *crawl);

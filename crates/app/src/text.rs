@@ -1065,6 +1065,152 @@ pub fn change_toc(lang: Lang, compared: u64) -> String {
     }
 }
 
+/// 履歴: capture-ledger に、履歴の道が無い（古い capture-ledger）。
+pub fn history_no_route(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "この capture-ledger は URL の履歴を返しません（履歴のエンドポイントが無い古い capture-ledger）",
+        "This capture-ledger does not return the history of a URL (an older capture-ledger without the history endpoint)",
+    )
+}
+
+/// 履歴: 読めなかった。
+pub fn history_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("履歴を読めません: {said}"),
+        Lang::En => format!("Cannot read the history: {said}"),
+    }
+}
+
+/// 履歴: 読めた取り込みの数。`more` は、続きが在るか。
+pub fn history_loaded(lang: Lang, n: usize, more: bool) -> String {
+    match (lang, more) {
+        (Lang::Ja, false) => format!("取り込み {n} 本"),
+        (Lang::Ja, true) => format!("取り込み {n} 本を読みました（続きがあります）"),
+        (Lang::En, false) if n == 1 => "1 capture".to_owned(),
+        (Lang::En, false) => format!("{n} captures"),
+        (Lang::En, true) if n == 1 => "1 capture read (there are more)".to_owned(),
+        (Lang::En, true) => format!("{n} captures read (there are more)"),
+    }
+}
+
+/// 履歴: どこで撮ったか。
+pub fn history_origin(lang: Lang, origin: &capture_deck_core::history::Origin) -> String {
+    use capture_deck_core::history::Origin;
+    match (lang, origin) {
+        (Lang::Ja, Origin::Schedule(Some(name))) => format!("予定「{name}」"),
+        (Lang::En, Origin::Schedule(Some(name))) => format!("Schedule \"{name}\""),
+        (_, Origin::Schedule(None)) => t(lang, "予定（消された）", "Schedule (deleted)").to_owned(),
+        (_, Origin::Manual) => t(lang, "手で始めたクロール", "Crawl started by hand").to_owned(),
+        (_, Origin::Unknown) => t(
+            lang,
+            "分からない（クロールの記録なし）",
+            "Unknown (no crawl on record)",
+        )
+        .to_owned(),
+    }
+}
+
+/// 履歴: 比べられない訳の字。知らない訳は、届いた字のまま。
+pub fn history_reason(lang: Lang, reason: &str) -> String {
+    match reason {
+        "not_inspected" => t(lang, "まだ検めていない", "not inspected yet").to_owned(),
+        "no_text" => t(lang, "文字の記録が無い", "no text was recorded").to_owned(),
+        "withheld" => t(
+            lang,
+            "方針で文字を伏せた",
+            "the text was withheld by policy",
+        )
+        .to_owned(),
+        "wacz_missing" => t(lang, "WACZ が保管庫に無い", "the WACZ is not in the store").to_owned(),
+        "too_large" => t(lang, "大きすぎる", "too large").to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// 履歴: 行の「1 つ前から」の字。
+pub fn history_since(lang: Lang, since: &capture_deck_core::history::Since) -> String {
+    use capture_deck_core::history::Since;
+    match since {
+        Since::Same => t(lang, "同じ", "The same").to_owned(),
+        Since::Changed => t(lang, "変わった", "Changed").to_owned(),
+        Since::First => t(lang, "最初", "First").to_owned(),
+        Since::Unknown => t(lang, "続きを読むと分かる", "Read on to find out").to_owned(),
+        Since::NotComparable(reason) => {
+            let reason = history_reason(lang, reason);
+            match lang {
+                Lang::Ja => format!("比べられない（{reason}）"),
+                Lang::En => format!("Cannot be compared ({reason})"),
+            }
+        }
+    }
+}
+
+/// 履歴: 行を、「今」（`after` が真）か「前」に選ぶ丸の説明。`at` は、その行の撮った時刻。
+pub fn history_pick(lang: Lang, after: bool, at: &str) -> String {
+    match (lang, after) {
+        (Lang::Ja, true) => format!("「今」に選ぶ: {at}"),
+        (Lang::Ja, false) => format!("「前」に選ぶ: {at}"),
+        (Lang::En, true) => format!("Pick as After: {at}"),
+        (Lang::En, false) => format!("Pick as Before: {at}"),
+    }
+}
+
+/// 履歴: 差分の見出しの印の字。
+pub fn history_diff_mark(lang: Lang, mark: &capture_deck_core::history::DiffMark) -> String {
+    use capture_deck_core::history::DiffMark;
+    match mark {
+        DiffMark::Same => t(lang, "同じ", "The same").to_owned(),
+        DiffMark::Changed => t(lang, "変わった", "Changed").to_owned(),
+        DiffMark::Significance(significance) => significance_text(lang, significance),
+    }
+}
+
+/// 履歴: 差分の題（前と今の、撮った時刻）。
+pub fn history_diff_title(lang: Lang, before: &str, after: &str) -> String {
+    match lang {
+        Lang::Ja => format!("前 {before} → 今 {after}"),
+        Lang::En => format!("Before {before} → After {after}"),
+    }
+}
+
+/// 履歴: 2 本が比べられない。
+pub fn history_not_comparable(lang: Lang, reason: &str) -> String {
+    let reason = history_reason(lang, reason);
+    match lang {
+        Lang::Ja => format!("この 2 本は比べられません（{reason}）。"),
+        Lang::En => format!("These two captures cannot be compared ({reason})."),
+    }
+}
+
+/// 履歴: 要約を頼めない（Claude の鍵の無い配備には、道ごと無い）。
+pub fn history_summary_no_route(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "404 — この capture-ledger では要約を使えません（Claude の鍵の無い配備）。Claude は呼んでいません",
+        "404 — this capture-ledger cannot summarize (a deployment without a Claude key). Claude was not called",
+    )
+}
+
+/// 履歴: 要約の頼みを断られた。`budget` は、この月に使った額と、上限（月の上限で断られた時）。
+pub fn history_summary_refused(
+    lang: Lang,
+    status: u16,
+    said: Option<&str>,
+    budget: Option<(f64, f64)>,
+) -> String {
+    let said = said.unwrap_or(t(lang, "訳の文なし", "no reason given"));
+    match (lang, budget) {
+        (Lang::Ja, Some((spent, limit))) => format!(
+            "{status} — {said}（この月 ${spent:.4}・上限 ${limit}。Claude は呼んでいません）"
+        ),
+        (Lang::En, Some((spent, limit))) => format!(
+            "{status} — {said} (this month ${spent:.4}, limit ${limit}; Claude was not called)"
+        ),
+        (_, None) => format!("{status} — {said}"),
+    }
+}
+
 /// 新しいクロール: 規則の行の、欄とボタンの説明（「2 行目を上へ移す」）。
 pub fn rule_row(lang: Lang, n: usize, what: &str) -> String {
     match lang {

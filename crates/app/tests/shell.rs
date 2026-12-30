@@ -5838,3 +5838,383 @@ fn 変化の一覧から_同じ回を開き直すと_読み直す() {
     // 引用の見出しも、証拠ではない、と言う。
     harness(change_ready("")).get_by_label("Claude の引用（証拠ではない。押すと差分の行へ）:");
 }
+
+/// 履歴の画面の path（URL は `https://example.com/`）。
+const HISTORY_PATH: &str = "/history/https%3A%2F%2Fexample.com%2F";
+
+/// 履歴の行（id・文字の digest・撮り方の digest・比べられない訳・12 月の日）。
+fn history_row(
+    id: &str,
+    text: Option<&str>,
+    recipe: Option<&str>,
+    reason: Option<&str>,
+    day: u32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "capturedAt": format!("2026-12-{day:02}T19:00:00.000Z"), "objectKey": "k", "crawlId": null,
+        "origin": if day.is_multiple_of(2) {
+            serde_json::json!({ "kind": "schedule", "scheduleId": "s", "scheduleName": "毎朝" })
+        } else {
+            serde_json::json!({ "kind": "manual", "scheduleId": null, "scheduleName": null })
+        },
+        "recipeSha256": recipe, "browserhiveVersion": "35.1.2",
+        "text": text.map(|sha| serde_json::json!({ "stage": null, "sha256": sha, "chars": 10 })),
+        "notComparable": reason,
+    })
+}
+
+/// 履歴の一覧の答え: 新しい順に a（x）・b（比べられない）・c（x）・d（y）。`next` は、続きの字。
+fn history_json(url: &str, next: Option<&str>) -> String {
+    serde_json::json!({ "url": url, "next": next, "archives": [
+        history_row("a", Some("x"), Some("r2"), None, 30),
+        history_row("b", Some("x"), None, Some("withheld"), 29),
+        history_row("c", Some("x"), Some("r2"), None, 28),
+        history_row("d", Some("y"), Some("r1"), None, 27),
+    ] })
+    .to_string()
+}
+
+/// 2 本の差分の答え（差分あり。要約は、`summary` が真の時だけ）。
+fn compared_json(summary: bool) -> String {
+    serde_json::json!({
+        "url": "https://example.com/", "state": "diffed", "reason": null, "sameBy": null,
+        "added": 1, "removed": 1, "hunks": [[" same", "-old text", "+new text"]],
+        "recipeDiffers": true, "stageDiffers": false,
+        "before": { "archiveId": "d", "browserhiveVersion": "35.1.2" },
+        "after": { "archiveId": "c", "browserhiveVersion": "35.1.2" },
+        "summary": summary.then(|| serde_json::json!({ "model": "claude-x", "promptVersion": 3, "usd": 0.02 })),
+        "significance": summary.then_some("minor"),
+        "headline": summary.then_some("文が 1 つ替わった"),
+        "quotes": [],
+    })
+    .to_string()
+}
+
+/// 履歴の画面の、読みの頼み（何の読みか・番号・行き先）。
+fn history_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| matches!(topic, Topic::History | Topic::HistoryPair))
+        .collect()
+}
+
+/// 履歴を、`tail`（空か、`/<今>`・`/<前>/<今>`）で開き、一覧（続き無し）を読み終え、2 本の差分の頼みを取り出した形。
+fn history_ready(tail: &str) -> (App, Vec<(Topic, u32, String)>) {
+    let mut app = signed_in_at(&format!("{HISTORY_PATH}{tail}"), ME_EDITOR);
+    app.tick(1.0);
+    let asked = history_reads(&mut app);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, Topic::History);
+    assert_eq!(asked[0].2, "/api/history?url=https%3A%2F%2Fexample.com%2F");
+    app.tell(read_answer(
+        Topic::History,
+        asked[0].1,
+        Ok(history_json("https://example.com/", None)),
+    ));
+    app.tick(2.0);
+    let pair = history_reads(&mut app);
+    (app, pair)
+}
+
+#[test]
+fn url_の履歴は_取り込みを並べ_比べられる_2_本の差分を出す() {
+    let (mut app, pair) = history_ready("");
+    assert_eq!(app.status()["screen"], "history");
+    assert_eq!(app.status()["history"], "4");
+    // 名指しが無ければ、新しい方から、比べられる 2 本（a と c。比べられない b は、飛ばす）。
+    assert_eq!(pair.len(), 1);
+    assert_eq!(pair[0].0, Topic::HistoryPair);
+    assert_eq!(pair[0].2, "/api/archives/a/changes?since=c");
+    app.tell(read_answer(
+        Topic::HistoryPair,
+        pair[0].1,
+        Ok(compared_json(false)),
+    ));
+    assert_eq!(app.status()["compared"], "diffed");
+    let mut shown = harness(app);
+    shown.get_by_label("取り込み 4 本");
+    // 行の印: 1 つ前の比べられる行と比べる。撮り方が替わった行に、印。
+    for said in [
+        "比べられない（方針で文字を伏せた）",
+        "変わった",
+        "最初",
+        "ここで替わった",
+        "手で始めたクロール",
+    ] {
+        assert!(shown.query_all_by_label(said).count() >= 1, "{said}");
+    }
+    assert_eq!(shown.query_all_by_label("予定「毎朝」").count(), 2);
+    shown.get_by_label("前 12-28 19:00Z → 今 12-30 19:00Z");
+    shown.get_by_label("撮り方が違います");
+    shown.get_by_label("+ new text");
+    // 要約は、押した時だけ頼む。「今」の id は行き先に、「前」の id は本文に入る。待つ間は、もう 1 度送らない。
+    shown.state_mut().take_effects();
+    shown.get_by_label("Claude に要約させる").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Topic::HistorySummary);
+    assert_eq!(sent[0].2, "/api/archives/a/changes/summary");
+    assert_eq!(sent[0].3, r#"{"since":"c"}"#);
+    shown.get_by_label("要約させています…");
+    shown.state_mut().summarize();
+    assert_eq!(writes(shown.state_mut()), []);
+    // 要約が付いた: 重さと、出どころ（証拠ではない、と言う）。
+    shown.state_mut().tell(wrote(
+        Topic::HistorySummary,
+        sent[0].1,
+        Ok(compared_json(true)),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("小さい変化");
+    shown.get_by_label("Claude の要約（証拠ではない）・claude-x・3・$0.0200");
+    shown.get_by_label("Claude の 1 行（証拠ではない）: 文が 1 つ替わった");
+    assert!(shown.query_by_label("Claude に要約させる").is_none());
+}
+
+#[test]
+fn url_の履歴は_名指した_2_本を選び_選び直すと_url_が進む() {
+    // 「今」だけを名指す: それより古い、最初の比べられる行が「前」。
+    let (mut app, pair) = history_ready("/c");
+    assert_eq!(pair[0].2, "/api/archives/c/changes?since=d");
+    // 「今」を a に選び直す: 「前」（d）は、a より古いので、残る。URL が、その 2 本を名指す形に進む。
+    app.pick_history("a", true);
+    assert_eq!(
+        taken(&mut app),
+        [Effect::Visit(format!("{HISTORY_PATH}/d/a?view=table"))]
+    );
+    app.tick(3.0);
+    let next = history_reads(&mut app);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].2, "/api/archives/a/changes?since=d");
+    // 前の 2 本の答えが、後から届いても、出さない。
+    app.tell(read_answer(
+        Topic::HistoryPair,
+        pair[0].1,
+        Ok(compared_json(false)),
+    ));
+    assert_eq!(app.status()["compared"], "asking");
+    // 「前」に選べるのは、「今」より古い、比べられる行だけ（b は、比べられない。a は、「今」自身）。
+    app.pick_history("b", false);
+    app.pick_history("a", false);
+    assert_eq!(taken(&mut app), []);
+    app.pick_history("c", false);
+    assert_eq!(
+        taken(&mut app),
+        [Effect::Visit(format!("{HISTORY_PATH}/c/a?view=table"))]
+    );
+
+    // 2 本を替えた後に届いた、前の 2 本の要約の答えは、受けない。
+    let (mut app, pair) = history_ready("/d/a");
+    assert_eq!(pair[0].2, "/api/archives/a/changes?since=d");
+    app.tell(read_answer(
+        Topic::HistoryPair,
+        pair[0].1,
+        Ok(compared_json(false)),
+    ));
+    app.summarize();
+    let sent = writes(&mut app);
+    assert_eq!(sent[0].3, r#"{"since":"d"}"#);
+    app.pick_history("c", false);
+    app.tick(3.0);
+    let other = history_reads(&mut app);
+    app.tell(read_answer(
+        Topic::HistoryPair,
+        other[0].1,
+        Ok(compared_json(false)),
+    ));
+    app.tell(wrote(
+        Topic::HistorySummary,
+        sent[0].1,
+        Ok(compared_json(true)),
+    ));
+    let shown = harness(app);
+    assert!(shown.query_by_label_contains("Claude の要約").is_none());
+    shown.get_by_label("Claude に要約させる");
+
+    // 名指した取り込みが、この URL の履歴に無い・比べられない。
+    let (app, pair) = history_ready("/zz");
+    assert_eq!(pair, []);
+    assert!(
+        harness(app)
+            .query_by_label_contains("名指した取り込みは、この URL の履歴にありません")
+            .is_some()
+    );
+    let (app, _) = history_ready("/b");
+    harness(app).get_by_label("名指した取り込みは比べられません（訳は行に出ています）。");
+}
+
+#[test]
+fn url_の履歴は_比べる_2_本が見つかるまで_続きを読み足し_url_を正規の形に直す() {
+    let mut app = signed_in_at("/history/HTTPS%3A%2F%2FExample.com/zz", ME_EDITOR);
+    app.tick(1.0);
+    let first = history_reads(&mut app);
+    assert_eq!(first[0].2, "/api/history?url=HTTPS%3A%2F%2FExample.com");
+    // 最初の答え: URL を、capture-ledger が正規の形に直した物に書き替える（履歴は増やさない）。名指した zz が、
+    // まだ無く、続きが在るので、読み足す。
+    app.tell(read_answer(
+        Topic::History,
+        first[0].1,
+        Ok(history_json(
+            "https://example.com/",
+            Some("2026-12-27T19:00:00.000Z"),
+        )),
+    ));
+    assert_eq!(
+        taken(&mut app),
+        [Effect::Url(format!("{HISTORY_PATH}/zz?view=table"))]
+    );
+    app.tick(2.0);
+    let second = history_reads(&mut app);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        second[0].2,
+        "/api/history?url=https%3A%2F%2Fexample.com%2F&before=2026-12-27T19%3A00%3A00.000Z"
+    );
+    // 続きに、名指した行が在った: 足して、読み足しを止め、差分を訊く。
+    let more = serde_json::json!({ "url": "https://example.com/", "next": "2026-12-20T00:00:00.000Z", "archives": [
+        history_row("zz", Some("z"), Some("r1"), None, 26),
+        history_row("e", Some("y"), Some("r1"), None, 25),
+    ] });
+    app.tell(read_answer(
+        Topic::History,
+        second[0].1,
+        Ok(more.to_string()),
+    ));
+    assert_eq!(app.status()["history"], "6");
+    app.tick(3.0);
+    let pair = history_reads(&mut app);
+    assert_eq!(pair.len(), 1);
+    assert_eq!(pair[0].2, "/api/archives/zz/changes?since=e");
+    // 続きは、まだ在る: 「続きを読む」で、読む。
+    let mut shown = harness(app);
+    shown.get_by_label("取り込み 6 本を読みました（続きがあります）");
+    shown.state_mut().take_effects();
+    shown.get_by_label("続きを読む").click();
+    shown.run_steps(3);
+    let third = history_reads(shown.state_mut());
+    assert_eq!(
+        third[0].2,
+        "/api/history?url=https%3A%2F%2Fexample.com%2F&before=2026-12-20T00%3A00%3A00.000Z"
+    );
+}
+
+#[test]
+fn url_の履歴を読めない時_要約を頼めない時は_訳を言う() {
+    let open = |result: Result<String, Refusal>| {
+        let mut app = signed_in_at(HISTORY_PATH, ME_EDITOR);
+        app.tick(1.0);
+        let asked = history_reads(&mut app);
+        app.tell(read_answer(Topic::History, asked[0].1, result));
+        app
+    };
+    // 履歴の道が無い capture-ledger。
+    harness(open(refused_with(
+        404,
+        r#"{"message":"Route GET:/api/history not found","error":"Not Found"}"#,
+    )))
+    .get_by_label(
+        "履歴を読めません: この capture-ledger は URL の履歴を返しません（履歴のエンドポイントが無い古い capture-ledger）",
+    );
+    harness(open(refused_with(400, r#"{"error":"invalid url"}"#)))
+        .get_by_label("履歴を読めません: 400 — invalid url");
+    // 取り込みが 1 本も無い: 末尾の / の有無だけが違う URL を、勧める。
+    let mut app = signed_in_at("/history/https%3A%2F%2Fexample.com%2Fgroup", ME_EDITOR);
+    app.tick(1.0);
+    let asked = history_reads(&mut app);
+    app.tell(read_answer(
+        Topic::History,
+        asked[0].1,
+        Ok(r#"{"url":"https://example.com/group","archives":[],"next":null}"#.to_owned()),
+    ));
+    let mut shown = harness(app);
+    shown.get_by_label("この URL の取り込みは、見える所にありません。");
+    shown.state_mut().take_effects();
+    shown.get_by_label("https://example.com/group/").click();
+    shown.run_steps(3);
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit(
+        "/history/https%3A%2F%2Fexample.com%2Fgroup%2F?view=table".to_owned()
+    )));
+
+    // 要約の断り。
+    let refused = |result: Result<String, Refusal>| {
+        let (mut app, pair) = history_ready("");
+        app.tell(read_answer(
+            Topic::HistoryPair,
+            pair[0].1,
+            Ok(compared_json(false)),
+        ));
+        app.summarize();
+        let sent = writes(&mut app);
+        app.tell(wrote(Topic::HistorySummary, sent[0].1, result));
+        app
+    };
+    harness(refused(refused_with(
+        404,
+        r#"{"message":"Route POST:/api/archives/a/changes/summary not found","error":"Not Found"}"#,
+    )))
+    .get_by_label(
+        "404 — この capture-ledger では要約を使えません（Claude の鍵の無い配備）。Claude は呼んでいません",
+    );
+    harness(refused(refused_with(
+        429,
+        r#"{"error":"claude budget exhausted","spentUsd":1.25,"budgetUsd":5}"#,
+    )))
+    .get_by_label(
+        "429 — claude budget exhausted（この月 $1.2500・上限 $5。Claude は呼んでいません）",
+    );
+    harness(refused(refused_with(
+        422,
+        r#"{"error":"nothing to summarize"}"#,
+    )))
+    .get_by_label("422 — nothing to summarize");
+    // 作り物のデータでは、要約を頼まずに、そう言う。差分は、作り物を読む。
+    let mut app = App::new(Lang::Ja, HISTORY_PATH, "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    app.tick(2.0);
+    assert_eq!(app.status()["history"], "4");
+    assert_eq!(app.status()["compared"], "same");
+    app.pick_history("00000000-0000-4000-8000-000000000323", false);
+    app.tick(3.0);
+    assert_eq!(app.status()["compared"], "diffed");
+    app.summarize();
+    assert_eq!(
+        app.take_effects()
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Write { .. }))
+            .count(),
+        0
+    );
+    harness(app).get_by_label("作り物のデータでは、送らない（サインインの設定が無い）");
+}
+
+#[test]
+fn 変化の画面から_url_の履歴へ移れる() {
+    // 変化の一覧の上の欄に、URL を書いて開く。
+    let mut app = signed_in_at("/changes", ME_EDITOR);
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Changes,
+        asked[0].1,
+        Ok(change_runs_json()),
+    ));
+    let mut shown = harness(app);
+    shown.get_by_label("開く");
+    shown.state_mut().open_history(" https://example.com/a b ");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit(
+        "/history/https%3A%2F%2Fexample.com%2Fa%20b?view=table".to_owned()
+    )));
+    assert_eq!(shown.state().status()["screen"], "history");
+    // 変化の 1 ページの見出しの「履歴」。
+    let mut shown = harness(change_ready(""));
+    shown.state_mut().take_effects();
+    shown.get_by_label("履歴").click();
+    shown.run_steps(3);
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit(
+        "/history/https%3A%2F%2Fexample.com%2Ftop?view=table".to_owned()
+    )));
+}

@@ -24,6 +24,7 @@ use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{self, Form, Preset, Rule};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::exemptions;
+use capture_deck_core::history;
 use capture_deck_core::ledger;
 use capture_deck_core::links;
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
@@ -1834,4 +1835,226 @@ fn 変化の_目次_名指し_前後_差分の行_色は_capture_workbench_と�
         .path(),
     ];
     assert_eq!(json!(hrefs), workbench["hrefs"]);
+}
+
+#[test]
+fn url_の履歴の_行の印_2_本の選び_行き先_符号は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let row = |id: &str, text: Option<&str>, recipe: Option<&str>, reason: Option<&str>| {
+        json!({
+            "id": id, "capturedAt": "2026-12-30T00:00:00.000Z",
+            "origin": { "kind": "manual", "scheduleId": null, "scheduleName": null },
+            "recipeSha256": recipe, "browserhiveVersion": "35.1.2",
+            "text": text.map(|sha| json!({ "stage": null, "sha256": sha, "chars": 10 })),
+            "notComparable": reason,
+        })
+    };
+    // 新しい順: a（x）・b（比べられない）・c（x）・d（y）・e（digest が無い）・f（y）・g（文字の欄が無い）。
+    let rows = json!([
+        row("a", Some("x"), Some("r2"), None),
+        row("b", Some("x"), None, Some("withheld")),
+        row("c", Some("x"), Some("r2"), None),
+        row("d", Some("y"), Some("r1"), None),
+        row("e", None, None, None),
+        row("f", Some("y"), Some("r1"), None),
+        row("g", None, Some("r0"), Some("not_inspected")),
+    ]);
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "z"];
+    // 名指し（前・今）の、みなの組と、名指し無し・「今」だけ。
+    let mut named: Vec<Value> = vec![json!([null, null])];
+    for after in ids {
+        named.push(json!([null, after]));
+        for before in ids {
+            named.push(json!([before, after]));
+        }
+    }
+    let urls = json!([
+        "https://example.com/group",
+        "https://example.com/group/",
+        "http://example.com/a/b?q=1#top",
+        "https://example.com/",
+        "https://example.com",
+        "https://example.com/?q=1",
+        "ftp://example.com/a",
+        "not a url",
+    ]);
+    let texts = json!(["https://example.com/a b/日本?q=1&r=(x)*'!~._-", "a", "100%"]);
+    let coded = json!(["a%2fb", "%", "%2", "%zz", "%E6%97", "%ff", "a%20b"]);
+    let refusals = json!([
+        [404, { "message": "Route GET:/api/history not found", "error": "Not Found" }],
+        [404, { "error": "not found" }], [404, {}], [400, { "message": "Route x" }], [404, { "message": 7 }],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { rows, named, urls, texts, coded, refusals } = JSON.parse(input);
+        const noRoute = m.historyError(404, { message: "Route x" });
+        const pair = (p) => [p.beforeId ?? null, p.afterId ?? null];
+        const decode = (text) => { try { return decodeURIComponent(text); } catch { return null; } };
+        console.log(JSON.stringify({
+          comparable: rows.map((row) => m.comparable(row)),
+          marks: [false, true].map((more) => m.marksOf(rows, more).map((mark) =>
+            [mark.change, mark.reason ?? null, mark.recipeChanged, m.changeMarkOf(mark).kind])),
+          picks: named.map(([beforeId, afterId]) => {
+            const p = m.pickPair(rows, { beforeId: beforeId ?? undefined, afterId: afterId ?? undefined });
+            return [pair(p), p.missing, p.unusable, p.wanting];
+          }),
+          tail: m.pickPair(rows.slice(4), {}).wanting,
+          // 選び直し: 今の 2 本（d と a）から。
+          again: rows.map((row) => {
+            const now = { beforeId: "d", afterId: "a" };
+            return [pair(m.withAfter(rows, now, row.id)), pair(m.withBefore(rows, now, row.id)), m.mayBeBefore(rows, now, row.id)];
+          }),
+          slash: urls.map((url) => m.slashVariantOf(url) ?? null),
+          encoded: texts.map((text) => encodeURIComponent(text)),
+          decoded: coded.map(decode),
+          noRoute: refusals.map(([status, body]) => m.historyError(status, body) === noRoute),
+          paths: [
+            m.historyPath("https://example.com/a b?q=1"),
+            m.historyPath("https://example.com/", "2026-12-30T00:00:00.000Z"),
+            m.archiveChangesPath("a-1", "b-2"), m.summaryPath("a-1"), JSON.stringify(m.summaryBody("b-2")),
+          ],
+          hrefs: [
+            m.historyHref("https://example.com/a b"),
+            m.historyHref("https://example.com/", { afterId: "5b0c0003-6a1e-4000-8000-000000000003" }),
+            m.historyHref("https://example.com/", { beforeId: "5b0c0003-6a1e-4000-8000-000000000004", afterId: "5b0c0003-6a1e-4000-8000-000000000003" }),
+            m.historyHref("https://example.com/", { beforeId: "5b0c0003-6a1e-4000-8000-000000000004" }),
+          ],
+        }));
+    "#;
+    let input = json!({ "rows": rows, "named": named, "urls": urls, "texts": texts, "coded": coded, "refusals": refusals });
+    let workbench = node(&dir, "history.js", script, &input);
+
+    let listing = history::read(
+        &json!({ "url": "https://example.com/", "next": null, "archives": rows }).to_string(),
+    )
+    .expect("一覧を読める");
+    let read = listing.rows;
+    let comparable: Vec<bool> = read.iter().map(history::Row::comparable).collect();
+    assert_eq!(json!(comparable), workbench["comparable"]);
+    let marks: Vec<Vec<Value>> = [false, true]
+        .into_iter()
+        .map(|more| {
+            history::marks(&read, more)
+                .iter()
+                .map(|mark| {
+                    let reason = match &mark.since {
+                        history::Since::NotComparable(reason) => Some(reason.clone()),
+                        _ => None,
+                    };
+                    json!([
+                        mark.since.word(),
+                        reason,
+                        mark.recipe_changed,
+                        mark.since.kind().word()
+                    ])
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(json!(marks), workbench["marks"]);
+
+    let pair = |pair: &history::Pair| json!([pair.before, pair.after]);
+    let name = |value: &Value| value.as_str().map(str::to_owned);
+    let picks: Vec<Value> = named
+        .iter()
+        .map(|each| {
+            let picked = history::pick(
+                &read,
+                &history::Pair {
+                    before: name(&each[0]),
+                    after: name(&each[1]),
+                },
+            );
+            json!([
+                pair(&picked.pair),
+                picked.missing,
+                picked.unusable,
+                picked.wanting
+            ])
+        })
+        .collect();
+    assert_eq!(json!(picks), workbench["picks"]);
+    assert_eq!(
+        json!(history::pick(&read[4..], &history::Pair::default()).wanting),
+        workbench["tail"]
+    );
+    let now = history::Pair {
+        before: Some("d".to_owned()),
+        after: Some("a".to_owned()),
+    };
+    let again: Vec<Value> = read
+        .iter()
+        .map(|row| {
+            json!([
+                pair(&history::with_after(&read, &now, &row.id)),
+                pair(&history::with_before(&read, &now, &row.id)),
+                history::may_be_before(&read, &now, &row.id),
+            ])
+        })
+        .collect();
+    assert_eq!(json!(again), workbench["again"]);
+
+    let strings = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .expect("並び")
+            .iter()
+            .map(|each| each.as_str().expect("字").to_owned())
+            .collect()
+    };
+    let slash: Vec<Option<String>> = strings(&urls)
+        .iter()
+        .map(|url| history::slash_variant(url))
+        .collect();
+    assert_eq!(json!(slash), workbench["slash"]);
+    let encoded: Vec<String> = strings(&texts)
+        .iter()
+        .map(|text| history::encode_component(text))
+        .collect();
+    assert_eq!(json!(encoded), workbench["encoded"]);
+    let decoded: Vec<Option<String>> = strings(&coded)
+        .iter()
+        .map(|text| history::decode_component(text))
+        .collect();
+    assert_eq!(json!(decoded), workbench["decoded"]);
+    let no_route: Vec<bool> = refusals
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|each| {
+            let status = u16::try_from(each[0].as_u64().expect("数")).expect("数");
+            history::route_missing(status, &each[1].to_string())
+        })
+        .collect();
+    assert_eq!(json!(no_route), workbench["noRoute"]);
+    let (summary_path, summary_body) = history::summary_request("a-1", "b-2").expect("行き先");
+    assert_eq!(
+        json!([
+            history::list_path("https://example.com/a b?q=1", None),
+            history::list_path("https://example.com/", Some("2026-12-30T00:00:00.000Z")),
+            history::pair_path("a-1", "b-2"),
+            summary_path,
+            summary_body,
+        ]),
+        workbench["paths"]
+    );
+    let id = |n: u8| format!("5b0c0003-6a1e-4000-8000-00000000000{n}");
+    let href = |url: &str, before: Option<String>, after: Option<String>| {
+        Screen::History {
+            url: url.to_owned(),
+            before,
+            after,
+        }
+        .path()
+    };
+    assert_eq!(
+        json!([
+            href("https://example.com/a b", None, None),
+            href("https://example.com/", None, Some(id(3))),
+            href("https://example.com/", Some(id(4)), Some(id(3))),
+            // 「前」だけの形は、無い。
+            href("https://example.com/", Some(id(4)), None),
+        ]),
+        workbench["hrefs"]
+    );
 }
