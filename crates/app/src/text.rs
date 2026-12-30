@@ -2469,9 +2469,7 @@ pub fn decided_why(lang: Lang, why: capture_deck_core::decisions::Why) -> String
     use capture_deck_core::decisions::Why;
     match (why, lang) {
         (Why::Robots, _) => "robots.txt".to_owned(),
-        (Why::Rule(rule), _) if rule == 0.0 => {
-            t(lang, "どれにも当たらない", "Matched no rule").to_owned()
-        }
+        (Why::Rule(0.0), _) => t(lang, "どれにも当たらない", "Matched no rule").to_owned(),
         (Why::Rule(rule), Lang::Ja) => format!("規則 {rule}"),
         (Why::Rule(rule), Lang::En) => format!("Rule {rule}"),
     }
