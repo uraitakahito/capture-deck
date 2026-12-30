@@ -238,12 +238,12 @@ fn body(
             .and_then(|at| answer.fetches.get(at))
             .filter(|read| read.body_sha256.as_deref() == Some(sha256.as_str()))
             .or_else(|| decisions::fetch_of(answer, sha256));
-        let jump = screen.robots_jump;
+        let jump = screen.robots_jump.get();
         let shown = (screen, read, hit.as_ref());
         jumped = robots_text(ui, lang, palette, shown, (offset, jump), pick);
     }
     if jumped {
-        screen.robots_jump = false;
+        screen.robots_jump.set(false);
     }
 }
 

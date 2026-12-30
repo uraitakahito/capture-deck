@@ -48,8 +48,9 @@ pub struct Decided {
     /// 開いている robots.txt の本文（sha256・当たった行・「全文」を押した、読んだ結果の行の番号）と、その読み。
     pub robots: Option<(String, Option<RobotsLine>, Option<usize>)>,
     pub robots_text: Reading<String>,
-    /// 当たった行まで、本文を巻くか（開いた直後の 1 度だけ。view が、巻いてから、下ろす）。
-    pub robots_jump: bool,
+    /// 当たった行まで、本文を巻くか（開いた直後の 1 度だけ。view が、巻いてから、下ろす。view は、様子を読むだけ
+    /// なので、この印だけ、読む側から書ける形にする）。
+    pub robots_jump: std::cell::Cell<bool>,
     pub pick: Option<Pick>,
 }
 
@@ -189,7 +190,7 @@ impl App {
                     // 同じ本文を、別の行から開いた時は、読み直さない（頭の 1 行と、印だけが替わる）。
                     let same = screen.robots.as_ref().map(|(sha256, _, _)| sha256)
                         == wanted.as_ref().map(|(sha256, _, _)| sha256);
-                    screen.robots_jump = true;
+                    screen.robots_jump.set(true);
                     screen.robots = wanted;
                     if !same || screen.robots_text.got.is_none() {
                         screen.robots_text.clear();
