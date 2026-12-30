@@ -243,9 +243,11 @@ impl App {
             return;
         };
         // 元のクロールの詳細から、走る時と、アーカイブに残さなかったかを取る（開いているクロールが、訊いた相手の時）。
-        let ran = (self.opened.crawl == *crawl)
-            .then(|| self.opened.detail.as_ref())
-            .flatten()
+        let ran = self
+            .opened
+            .detail
+            .as_ref()
+            .filter(|_| self.opened.crawl == *crawl)
             .and_then(|detail| {
                 detail.scripts.iter().find(|ran| {
                     ran.inline
