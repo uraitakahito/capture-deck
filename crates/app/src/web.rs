@@ -342,7 +342,7 @@ impl Shell {
         }
         if let Some(audio) = self.audio.borrow().as_ref()
             && audio.state() == web_sys::AudioContextState::Running
-            && let Err(error) = audio.suspend()
+            && let Err(error) = audio.suspend().map(settle)
         {
             log::warn!("音を鳴らす所を止められない: {error:?}");
         }
@@ -459,6 +459,18 @@ fn play(
     Ok(())
 }
 
+/// 頼んだ事（Promise）の結末を受けて、断りは、黙らせる。受けずに捨てると、断られた時（ページを移る時に、音を鳴らす
+/// 所が閉じた、など）に、ブラウザが「扱われなかった断り」として、誤りに数える。
+fn settle(promise: js_sys::Promise) {
+    // 結末の受け手は、ここで、すぐ付ける（後の回に付けると、その前に断られた時に、間に合わない）。
+    let settled = JsFuture::from(promise);
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = settled.await {
+            log::debug!("音を鳴らす所への頼みが、断られた: {error:?}");
+        }
+    });
+}
+
 /// 鳴らす所が動くのを、待つ長さ（ミリ秒）。これより後に動いても、その音は、もう鳴らさない。
 const SOUND_PATIENCE: f64 = 1000.0;
 
@@ -500,7 +512,7 @@ fn hear_unlock(audio: &Rc<RefCell<Option<web_sys::AudioContext>>>) -> Closure<dy
             if audio.state() == web_sys::AudioContextState::Running {
                 Ok(())
             } else {
-                audio.resume().map(|_| ())
+                audio.resume().map(settle)
             }
         });
         if let Err(error) = resumed {
