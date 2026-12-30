@@ -9,6 +9,7 @@ use capture_deck_core::search::{Hit, highlight_parts};
 use egui::{Key, RichText, ScrollArea, TextEdit, Ui};
 
 use super::TableActs;
+use crate::app::screens::Source;
 use crate::app::screens::search::Search;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -28,7 +29,7 @@ pub fn show(
     lang: Lang,
     palette: &Palette,
     search: &mut Search,
-    (live, offset): (bool, fn(i64) -> i32),
+    (source, offset): (Source, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
@@ -46,7 +47,7 @@ pub fn show(
             search.submitted = true;
         }
     });
-    if !live {
+    if source == Source::Sample {
         ui.label(mute(t(
             lang,
             "作り物のデータ（何を訊いても、同じ作り物の当たりを出す）",
@@ -61,11 +62,19 @@ pub fn show(
             "Type words and press Search",
         )));
     } else if reading.busy() {
-        ui.label(mute(&text::search_asking(lang, &search.words)));
+        // 訊く先が、まだ分からない間（server の様子を訊いている・読めなかった）は、訊いていないので、言わない。
+        if source != Source::Unknown {
+            ui.label(mute(&text::search_asking(lang, &search.words)));
+        }
     } else if let Some(said) = &reading.said {
         ui.label(RichText::new(said).color(palette.bad));
     } else if let Some(found) = &reading.got {
-        ui.label(mute(&text::search_found(lang, &search.words, found.total)));
+        // 当たりが無いかは、行で決める（数の字にだけ、答えの数を使う。capture-workbench と同じ）。
+        ui.label(mute(&if found.hits.is_empty() {
+            text::search_none(lang, &search.words)
+        } else {
+            text::search_found(lang, &search.words, found.total)
+        }));
     }
     let Some(found) = &reading.got else {
         return;

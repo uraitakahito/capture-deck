@@ -3418,3 +3418,88 @@ fn サインインの設定が無ければ_検索は_作り物の答えを_同�
     );
     assert_eq!(harness.state().status()["search"], "4");
 }
+
+#[test]
+fn server_の様子が分からない間は_検索を訊かず_探しているとも言わない() {
+    // server の様子を訊いている間。
+    let mut app = App::new(Lang::Ja, "/search", "?view=table&q=x");
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), []);
+    let mut checking = harness(app);
+    assert!(checking.query_by_label_contains("探している").is_none());
+    assert!(checking.query_by_label_contains("作り物のデータ").is_none());
+    // server の様子を読めなかった: 訊かないので、「探している」を出したままにしない。
+    checking
+        .state_mut()
+        .tell(Answer::Health(Err(Refusal::Unreachable)));
+    checking.run_steps(3);
+    assert_eq!(checking.state().status()["session"], "unknown");
+    assert_eq!(search_asks(checking.state_mut()), []);
+    assert!(checking.query_by_label_contains("探している").is_none());
+    assert!(checking.query_by_label_contains("作り物のデータ").is_none());
+    // 語の欄は、出ている。
+    checking.get_by_label("検索する");
+}
+
+#[test]
+fn 検索の当たりが無いかは_行で決め_数の字にだけ_答えの数を使う() {
+    let told = |json: &str| {
+        let mut app = search_open("?view=table&q=x");
+        app.tick(1.0);
+        let asks = search_asks(&mut app);
+        app.tell(search_answer(asks[0].0, Ok(json.to_owned())));
+        app
+    };
+    // 行が無ければ、数が何でも「無い」。
+    harness(told(r#"{"hits":[],"total":3}"#)).get_by_label("「x」に当たる物は無い");
+    // 行が在れば、数が 0 でも「無い」とは言わない。
+    let mut body: serde_json::Value = serde_json::from_str(&search_json(2)).unwrap();
+    body["total"] = serde_json::json!(0);
+    let shown = harness(told(&body.to_string()));
+    shown.get_by_label("「x」の当たり: 0 件");
+    shown.get_by_label("Found 1");
+}
+
+#[test]
+fn サインインの戻り先が長すぎる時は_語を落として_検索の画面へ戻す() {
+    let signed_out = |words: &str| {
+        let mut app = search_open("?view=table");
+        app.search(words);
+        app.take_effects();
+        app.tick(1.0);
+        let asks = search_asks(&mut app);
+        assert_eq!(asks.len(), 1, "訊ける長さ");
+        app.tell(search_answer(
+            asks[0].0,
+            Err(Refusal::Status {
+                status: 401,
+                body: r#"{"error":"sign in","login":"/login"}"#.to_owned(),
+            }),
+        ));
+        app.take_effects()
+    };
+    // 戻り先（path と `?…`）が、ちょうど上限（2,000 字）なら、語ごと戻る。
+    let head = "/search?view=table&q=";
+    let fits = "a".repeat(2000 - head.len());
+    assert_eq!(
+        signed_out(&fits),
+        [Effect::Go(format!(
+            "/login?back=%2Fsearch%3Fview%3Dtable%26q%3D{fits}"
+        ))]
+    );
+    // 1 字でも越えたら、語を落として、検索の画面へ戻す（server は、長い戻り先を捨てて、入口へ戻すので）。
+    let long = format!("{fits}a");
+    assert_eq!(
+        signed_out(&long),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable".to_owned()
+        )]
+    );
+    // 日本語の語は、符号にすると長い（1 字が 9 字）: 230 字ほどで、越える。
+    assert_eq!(
+        signed_out(&"語".repeat(230)),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable".to_owned()
+        )]
+    );
+}

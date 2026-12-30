@@ -318,14 +318,21 @@ pub fn search_asking(lang: Lang, words: &str) -> String {
     }
 }
 
-/// 検索: 当たりの数（見てよい当たりの数。0 なら、無いと言う）。
+/// 検索: 当たりが無い。
+pub fn search_none(lang: Lang, words: &str) -> String {
+    let words: String = words.chars().take(80).collect();
+    match lang {
+        Lang::Ja => format!("「{words}」に当たる物は無い"),
+        Lang::En => format!("Nothing matches \"{words}\""),
+    }
+}
+
+/// 検索: 当たりの数（見てよい当たりの数）。
 pub fn search_found(lang: Lang, words: &str, total: usize) -> String {
     let words: String = words.chars().take(80).collect();
-    match (lang, total) {
-        (Lang::Ja, 0) => format!("「{words}」に当たる物は無い"),
-        (Lang::En, 0) => format!("Nothing matches \"{words}\""),
-        (Lang::Ja, total) => format!("「{words}」の当たり: {total} 件"),
-        (Lang::En, total) => format!("{total} hits for \"{words}\""),
+    match lang {
+        Lang::Ja => format!("「{words}」の当たり: {total} 件"),
+        Lang::En => format!("{total} hits for \"{words}\""),
     }
 }
 

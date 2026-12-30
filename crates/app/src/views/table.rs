@@ -77,7 +77,7 @@ pub fn show(
             check::show(ui, lang, palette, which, panes.check, &mut acts);
         }
         Screen::Search => {
-            let (screens, env) = (panes.screens, (panes.live, panes.offset));
+            let (screens, env) = (panes.screens, (panes.source, panes.offset));
             search::show(ui, lang, palette, &mut screens.search, env, &mut acts);
         }
     }

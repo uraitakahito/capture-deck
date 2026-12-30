@@ -16,6 +16,18 @@ pub enum Topic {
     Search,
 }
 
+/// 画面が読む先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// サインインしていて、capture-ledger の本物を読む。
+    Live,
+    /// サインインの設定が無い。作り物の答えを読む。
+    Sample,
+    /// まだ、どちらとも分からない（server の様子を訊いている・読めなかった）。訊かないので、「読んでいる」とも
+    /// 「作り物」とも、言わない。
+    Unknown,
+}
+
 /// 読み 1 つの様子: 読めた物・訳・読み直すか・待っている頼みの番号。
 #[derive(Debug)]
 pub struct Reading<T> {

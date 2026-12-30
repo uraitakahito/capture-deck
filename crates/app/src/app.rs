@@ -16,12 +16,12 @@ use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mi
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
-use capture_deck_core::screen::{Profile, Screen, is_id};
+use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
 use capture_deck_core::view::{View, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
-use self::screens::Screens;
 pub use self::screens::Topic;
+use self::screens::{Screens, Source};
 use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{
@@ -741,29 +741,39 @@ impl App {
     ///
     /// サインインしていれば、server に訊く。サインインの設定が無ければ、作り物の答えを、本物と同じ道（[`App::tell`]）で
     /// 渡す（作り物の無い行き先は、404 の断りにする）。
+    ///
+    /// **呼ぶのは、[`App::ask_screens`] の中から**（時計が、サインインしている時と、サインインの設定が無い時にだけ
+    /// 呼ぶ）。server の様子が、まだ分からない間に呼んでも、何も訊かない（作り物も出さない）。
     fn read(&mut self, topic: Topic, turn: u32, target: String) {
-        if matches!(self.session, Session::In(_)) {
-            self.effects.push(Effect::Ask(Ask::Read {
+        match self.session {
+            Session::In(_) => self.effects.push(Effect::Ask(Ask::Read {
                 topic,
                 turn,
                 target,
-            }));
-        } else {
-            let result = capture_deck_core::sample::answer(&target).ok_or(Refusal::Status {
-                status: 404,
-                body: String::new(),
-            });
-            self.tell(Answer::Read {
-                topic,
-                turn,
-                result,
-            });
+            })),
+            Session::Off => {
+                let result = capture_deck_core::sample::answer(&target).ok_or(Refusal::Status {
+                    status: 404,
+                    body: String::new(),
+                });
+                self.tell(Answer::Read {
+                    topic,
+                    turn,
+                    result,
+                });
+            }
+            Session::Checking | Session::Unknown => {}
         }
     }
 
     /// 後から足した画面のうち、今、開いている画面が、読み直しを待っていれば、訊く。
     fn ask_screens(&mut self) {
         self.ask_search();
+    }
+
+    /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
+    fn act_screens(&mut self) -> bool {
+        self.act_search()
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1548,6 +1558,13 @@ impl App {
         }
         self.sent_to_sign_in = true;
         let here = format!("{}{}", self.path, self.query());
+        // 戻り先は、決めた長さまで（server が、長い戻り先を捨てて、入口へ戻す）。越える時は、画面に固有の条件（検索の
+        // 長い語など）を落として、同じ画面へ戻す。
+        let here = if here.len() > MAX_BACK {
+            format!("{}{}", self.path, self.view.search())
+        } else {
+            here
+        };
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }
@@ -1803,7 +1820,11 @@ impl App {
                         archive: one,
                         check: validation,
                         screens: &mut self.screens,
-                        live,
+                        source: match self.session {
+                            Session::In(_) => Source::Live,
+                            Session::Off => Source::Sample,
+                            Session::Checking | Session::Unknown => Source::Unknown,
+                        },
                         offset: self.calendar.offset,
                     };
                     let acts =
@@ -1912,7 +1933,7 @@ impl App {
             }
         }
         // 後から足した画面で、人がした事（次の回の時計が、訊く）。
-        if self.act_search() {
+        if self.act_screens() {
             ui.ctx().request_repaint();
         }
         if let Some(screen) = wanted {
