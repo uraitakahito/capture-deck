@@ -2,7 +2,7 @@
 
 ## 要る物
 
-- Rust（版は、repo の `rust-toolchain.toml` が決めます。`wasm32-unknown-unknown` の target も、そこで入ります）
+- Rust（バージョンは、リポジトリの `rust-toolchain.toml` で指定しています。`wasm32-unknown-unknown` ターゲットも、同じファイルで指定しています）
 - `curl`・`tar`・`gzip`（画面を build する script が、`wasm-bindgen` の CLI を取るのに使います）
 
 ## ブラウザ
