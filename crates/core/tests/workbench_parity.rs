@@ -20,7 +20,7 @@ use std::process::Command;
 
 use capture_deck_core::archives::{self, Archive, Conditions, Next, utc_midnight};
 use capture_deck_core::check::{self, Band, Verdict};
-use capture_deck_core::command::{Form, Preset};
+use capture_deck_core::command::{self, Form, Preset, Rule};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::exemptions;
 use capture_deck_core::ledger;
@@ -188,10 +188,11 @@ fn workbench_starts(dir: &Path, forms: &[Value]) -> Vec<Value> {
         const [file, forms] = process.argv.slice(1);
         const { startBody, checkQuery, PRESETS } = await import(file);
         const said = JSON.parse(forms).map((form) => {
-          const rows = PRESETS[form.preset];
+          // 表の行は、型の名か、行の並び。
+          const rows = form.rows ?? PRESETS[form.preset];
           const follow = form.follow ? { maxDepth: form.maxDepth, maxPages: form.maxPages, rows } : null;
           return {
-            body: startBody(form.seeds, follow),
+            body: startBody(form.seeds, follow, undefined, {}, form.userAgent ?? ""),
             // 確かめるのは、辿る時だけ。
             check: form.follow ? checkQuery(form.seeds, rows) : null,
           };
@@ -237,9 +238,10 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
                     let form = Form {
                         seeds: seed.to_owned(),
                         follow,
-                        preset,
+                        rows: preset.rows(),
                         max_depth: depth.to_owned(),
                         max_pages: pages.to_owned(),
+                        ..Form::default()
                     };
                     let asked = json!({
                         "seeds": seed, "follow": follow, "preset": name, "maxDepth": depth, "maxPages": pages,
@@ -247,6 +249,45 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
                     inputs.push((form, asked));
                 }
             }
+        }
+    }
+    // 表の行を書き替えた形（落とす行・前後の空白・行が無い）と、User-Agent（改行と、前後の空白）。
+    let customs: [(&[(&str, &str)], &str); 3] = [
+        (
+            &[
+                ("skip", " ads.example.com "),
+                ("follow", "same-site"),
+                ("capture", "https://example.org/docs?a=1&b=2"),
+            ],
+            " {chrome}\n BrowserHive ",
+        ),
+        (&[], ""),
+        (
+            &[("follow", "any")],
+            "Deck/1.0 \r\n\n  (+https://example.org/bot)\n",
+        ),
+    ];
+    for (rows, user_agent) in customs {
+        for follow in [false, true] {
+            let form = Form {
+                seeds: seeds[1].to_owned(),
+                follow,
+                rows: rows
+                    .iter()
+                    .map(|(action, pattern)| Rule::new(action, pattern))
+                    .collect(),
+                user_agent: user_agent.to_owned(),
+                ..Form::default()
+            };
+            let listed: Vec<Value> = rows
+                .iter()
+                .map(|(action, pattern)| json!({ "action": action, "pattern": pattern }))
+                .collect();
+            let asked = json!({
+                "seeds": seeds[1], "follow": follow, "rows": listed, "maxDepth": "", "maxPages": "",
+                "userAgent": user_agent,
+            });
+            inputs.push((form, asked));
         }
     }
     let asked: Vec<Value> = inputs.iter().map(|(_, asked)| asked.clone()).collect();
@@ -275,6 +316,115 @@ fn 新しいクロールの本文と_確かめの問い合わせは_capture_work
             .iter()
             .any(|said| said["body"]["rules"].is_array())
     );
+    // 行の無い表は、空の並びを送る。User-Agent は、書いた時だけ送る（このページだけでも）。
+    assert!(
+        workbench
+            .iter()
+            .any(|said| said["body"]["rules"] == json!([]))
+    );
+    assert!(workbench.iter().any(|said| {
+        said["body"]["userAgent"] == "{chrome} BrowserHive" && said["body"]["maxDepth"] == 0
+    }));
+}
+
+#[test]
+fn 規則の行の操作_行ごとの印_user_agent_の字は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let answer = json!({
+        "ok": false, "seeds": [],
+        "rules": [
+            { "rule": 1, "action": "follow", "kind": "scope", "pattern": "same-site" },
+            { "rule": 2, "action": "skip", "kind": "domain", "pattern": "example.com", "coveredBy": 1 },
+            { "rule": 3, "action": "capture", "kind": "invalid", "pattern": "Bad Host", "coveredBy": 1 },
+            { "rule": 4, "action": "capture", "kind": "prefix", "pattern": "https://example.com/a" },
+            { "rule": 5, "action": "capture", "kind": "new-kind", "pattern": "x" },
+        ],
+    });
+    let texts = json!([
+        "",
+        "  \n \n",
+        "  Deck/1.0  ",
+        "{chrome}\nBrowserHive",
+        "a  \r\n\n  b\n",
+        "a  b\tc",
+        "\n a \n",
+    ]);
+    // 行の操作: [操作, 行, 動かす数]。
+    let steps = json!([
+        ["skip"],
+        ["add"],
+        ["move", 0, 1],
+        ["move", 0, -1],
+        ["move", 3, 1],
+        ["move", 2, -1],
+        ["remove", 1],
+        ["remove", 9],
+        ["skip"],
+        ["move", 9, -1],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { answer, texts, steps } = JSON.parse(input);
+        let rows = m.PRESETS.siteAndOneHop;
+        const after = steps.map(([step, at, delta]) => {
+          rows = step === "skip" ? m.addSkipRow(rows)
+            : step === "add" ? m.addRow(rows)
+            : step === "move" ? m.moveRow(rows, at, delta)
+            : m.removeRow(rows, at);
+          return rows.map((row) => `${row.action}:${row.pattern}`);
+        });
+        const marks = (given, count) => m.marksOf(given, count).map((mark) => [mark.bad, mark.text !== ""]);
+        console.log(JSON.stringify({
+          after,
+          marks: [marks(answer, 5), marks(answer, 4), marks(undefined, 2)],
+          texts: texts.map((text) => m.userAgentOf(text)),
+          actions: m.ACTIONS,
+        }));
+    "#;
+    let input = json!({ "answer": answer, "texts": texts, "steps": steps });
+    let workbench = node(&dir, "start.js", script, &input);
+
+    let mut rows = Preset::SiteAndOneHop.rows();
+    let after: Vec<Vec<String>> = steps
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|step| {
+            let at = usize::try_from(step[1].as_u64().unwrap_or(0)).expect("数");
+            let delta = isize::try_from(step[2].as_i64().unwrap_or(0)).expect("数");
+            match step[0].as_str().expect("字") {
+                "skip" => command::add_skip_row(&mut rows),
+                "add" => command::add_row(&mut rows),
+                "move" => command::move_row(&mut rows, at, delta),
+                _ => command::remove_row(&mut rows, at),
+            }
+            rows.iter()
+                .map(|row| format!("{}:{}", row.action, row.pattern))
+                .collect()
+        })
+        .collect();
+    assert_eq!(json!(after), workbench["after"]);
+
+    let read = ledger::checked(&answer.to_string()).expect("答えを読める");
+    let marks = |given: Option<&ledger::Checked>, count: usize| -> Vec<Value> {
+        ledger::marks(given, count)
+            .iter()
+            .map(|mark| json!([mark.bad(), *mark != ledger::Mark::None]))
+            .collect()
+    };
+    assert_eq!(
+        json!([marks(Some(&read), 5), marks(Some(&read), 4), marks(None, 2)]),
+        workbench["marks"]
+    );
+    let said: Vec<String> = texts
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|text| command::user_agent_of(text.as_str().expect("字")))
+        .collect();
+    assert_eq!(json!(said), workbench["texts"]);
+    assert_eq!(json!(command::ACTIONS), workbench["actions"]);
 }
 
 #[test]

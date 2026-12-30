@@ -148,8 +148,8 @@ pub fn event(lang: Lang, event: &capture_deck_core::events::Event) -> String {
 pub fn usage(lang: Lang) -> &'static str {
     t(
         lang,
-        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000]（--depth 0 は、このページだけ。書かない数は、capture-ledger の既定）",
-        "Usage: crawl <URL>… [--depth 0-10] [--pages 1-10000] (--depth 0 captures only that page; numbers you omit use capture-ledger's defaults)",
+        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000] [--follow|--capture|--skip <当てる物>]… [--user-agent \"<字>\"]（--depth 0 は、このページだけ。規則は、書いた順に当てる。書かない物は、capture-ledger の既定）",
+        "Usage: crawl <URL>… [--depth 0-10] [--pages 1-10000] [--follow|--capture|--skip <pattern>]… [--user-agent \"<text>\"] (--depth 0 captures only that page; rules apply in the order written; what you omit uses capture-ledger's defaults)",
     )
 }
 
@@ -170,8 +170,16 @@ pub fn mistake(lang: Lang, mistake: &capture_deck_core::command::Mistake) -> Str
         }
         (Lang::Ja, Mistake::TooManySeeds) => "起点が多すぎる".to_owned(),
         (Lang::En, Mistake::TooManySeeds) => "Too many seeds".to_owned(),
-        (Lang::Ja, Mistake::BadFlag(word)) => format!("知らない旗: {word}（--depth・--pages）"),
-        (Lang::En, Mistake::BadFlag(word)) => format!("Unknown flag: {word} (--depth, --pages)"),
+        (Lang::Ja, Mistake::BadFlag(word)) => format!(
+            "知らない旗: {word}（--depth・--pages・--follow・--capture・--skip・--user-agent）"
+        ),
+        (Lang::En, Mistake::BadFlag(word)) => format!(
+            "Unknown flag: {word} (--depth, --pages, --follow, --capture, --skip, --user-agent)"
+        ),
+        (Lang::Ja, Mistake::NoValue(flag)) => format!("{flag} の後ろに、字が無い"),
+        (Lang::En, Mistake::NoValue(flag)) => format!("{flag} needs a value"),
+        (Lang::Ja, Mistake::OpenQuote) => "\" が、閉じていない".to_owned(),
+        (Lang::En, Mistake::OpenQuote) => "A \" is not closed".to_owned(),
         (Lang::Ja, Mistake::BadNumber { flag, value }) => {
             format!(
                 "{flag} の数が、範囲の外か、数でない: 「{value}」（--depth は 0〜10、--pages は 1〜10000）"
@@ -935,7 +943,50 @@ pub fn significance_text(
     }
 }
 
-/// 辿り方の型の名。
+/// 新しいクロール: 規則の行の、欄とボタンの説明（「2 行目を上へ移す」）。
+pub fn rule_row(lang: Lang, n: usize, what: &str) -> String {
+    match lang {
+        Lang::Ja => format!("{n} 行目: {what}"),
+        Lang::En => format!("Row {n}: {what}"),
+    }
+}
+
+/// 新しいクロール: 規則の動きの字。知らない動きは、字のまま。
+pub fn rule_action(lang: Lang, action: &str) -> String {
+    match action {
+        "follow" => t(lang, "撮って辿る", "Capture and follow").to_owned(),
+        "capture" => t(lang, "撮るだけ", "Capture only").to_owned(),
+        "skip" => t(lang, "落とす", "Drop").to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// 新しいクロール: 規則の行の印（確かめの答え）。
+pub fn rule_mark(lang: Lang, mark: &capture_deck_core::ledger::Mark) -> String {
+    use capture_deck_core::ledger::Mark;
+    match (lang, mark) {
+        (_, Mark::None) => String::new(),
+        (Lang::Ja, Mark::Invalid) => {
+            "読めません（小文字のホスト名・http(s) の URL・範囲の名前のどれか）".to_owned()
+        }
+        (Lang::En, Mark::Invalid) => {
+            "Cannot be read (write a lowercase host name, an http(s) URL or the name of a scope)"
+                .to_owned()
+        }
+        (Lang::Ja, Mark::Covered(by)) => {
+            format!("{by} 行目に覆われて当たりません。上へ移してください")
+        }
+        (Lang::En, Mark::Covered(by)) => format!("Covered by row {by}; never matches. Move it up"),
+        (_, Mark::Kind(kind)) => match kind.as_str() {
+            "scope" => t(lang, "範囲", "scope").to_owned(),
+            "domain" => t(lang, "ドメイン（その下も）", "domain (and its subdomains)").to_owned(),
+            "prefix" => t(lang, "前方一致", "prefix").to_owned(),
+            other => other.to_owned(),
+        },
+    }
+}
+
+/// 新しいクロール: 辿り方の型（規則の表を、その型の行で埋めるボタンの字）。
 pub fn preset(lang: Lang, preset: capture_deck_core::command::Preset) -> &'static str {
     use capture_deck_core::command::Preset;
     match preset {

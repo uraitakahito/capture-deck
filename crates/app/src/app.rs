@@ -1318,6 +1318,11 @@ impl App {
         self.sync_check();
     }
 
+    /// 「新しいクロール」の欄の、今の中身。
+    pub fn form(&self) -> &Form {
+        &self.form
+    }
+
     /// アーカイブの一覧の絞りの欄に `draft` を書いて、「絞る」を押したのと同じ事をする。
     pub fn filter(&mut self, draft: Conditions) {
         self.shelf.draft = draft;

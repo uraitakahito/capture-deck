@@ -1197,7 +1197,7 @@ fn コマンドの行に打って_enter_を押すと_送る() {
     app.run("help");
     assert_eq!(starts(&mut app), []);
     harness(app).get_by_label(
-        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000]（--depth 0 は、このページだけ。書かない数は、capture-ledger の既定）",
+        "使い方: crawl <URL>… [--depth 0〜10] [--pages 1〜10000] [--follow|--capture|--skip <当てる物>]… [--user-agent \"<字>\"]（--depth 0 は、このページだけ。規則は、書いた順に当てる。書かない物は、capture-ledger の既定）",
     );
 
     let mut harness = harness(ready());
@@ -1921,9 +1921,10 @@ fn 辿る時は_型の規則と_書いた上限を送る() {
     app.fill(Form {
         seeds: "https://example.com/\nhttps://example.org/".to_owned(),
         follow: true,
-        preset: Preset::SiteAndOneHop,
+        rows: Preset::SiteAndOneHop.rows(),
         max_depth: "2".to_owned(),
         max_pages: "40".to_owned(),
+        ..Form::default()
     });
     app.press_start();
     assert_eq!(
@@ -2082,7 +2083,7 @@ fn 欄を替えたら_確かめ直し_前の答えは捨てる() {
     taken(&mut app);
     // 答えが届く前に、欄を替えた。
     let mut form = form_of("https://example.com/", true);
-    form.preset = Preset::Any;
+    form.rows = Preset::Any.rows();
     app.fill(form);
     assert_eq!(app.status()["check"], "asking");
     // 前の行き先の答えは、捨てる。
@@ -5403,4 +5404,133 @@ fn リンクの構成は_クロールが走り終えたら_終わりの形を_�
     assert_eq!(app.status()["links"], "asking");
     app.tell(read_answer(Topic::Links, again[0].1, Ok(structure_json())));
     assert_eq!(app.status()["links"], "4");
+}
+
+#[test]
+fn 規則の表は_型から埋め_行を足し_動かし_消せる() {
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", true));
+    let mut shown = harness(app);
+    let rows = |shown: &Harness<'static, App>| -> Vec<String> {
+        shown
+            .state()
+            .form()
+            .rows
+            .iter()
+            .map(|row| format!("{}:{}", row.action, row.pattern))
+            .collect()
+    };
+    // 初めは、既定の型の 1 行。型のボタンは、表を、その型の行で埋める。
+    assert_eq!(rows(&shown), ["follow:same-host"]);
+    shown
+        .get_by_label("同じサイトを辿り、外へは 1 歩だけ撮る")
+        .click();
+    shown.run_steps(3);
+    assert_eq!(rows(&shown), ["follow:same-site", "capture:any"]);
+    // 落とす行は、いちばん上に入る。ふつうの行は、いちばん下に入る。
+    shown
+        .get_by_label("＋ 落とす行を足す（いちばん上に入る）")
+        .click();
+    shown.run_steps(3);
+    shown.get_by_label("＋ 行を足す").click();
+    shown.run_steps(3);
+    assert_eq!(
+        rows(&shown),
+        ["skip:", "follow:same-site", "capture:any", "capture:"]
+    );
+    // 端の行の、端へ向かうボタンは、押せない（上へ 3 つ・下へ 3 つが押せる）。
+    assert_eq!(shown.query_all_by_label("↑").count(), 4);
+    // 1 行目を下へ・4 行目を消す。
+    shown.query_all_by_label("↓").next().expect("下へ").click();
+    shown.run_steps(3);
+    shown.query_all_by_label("✕").last().expect("消す").click();
+    shown.run_steps(3);
+    assert_eq!(rows(&shown), ["follow:same-site", "skip:", "capture:any"]);
+    // みな消すと、そう言う。本文は、空の並びを送る（断るのは、capture-ledger）。
+    for _ in 0..3 {
+        shown.query_all_by_label("✕").next().expect("消す").click();
+        shown.run_steps(3);
+    }
+    shown.get_by_label("規則がありません。型から埋めるか、行を足してください。");
+    shown.state_mut().take_effects();
+    shown.state_mut().press_start();
+    assert_eq!(
+        starts(shown.state_mut())[0].0,
+        r#"{"rules":[],"seeds":["https://example.com/"]}"#
+    );
+}
+
+#[test]
+fn 規則の行ごとに_確かめの答えを出し_user_agent_は_書いた時だけ送る() {
+    let mut app = ready_to_start();
+    app.tick(10.0);
+    let mut form = form_of("https://example.com/", true);
+    form.rows = vec![
+        capture_deck_core::command::Rule::new("follow", "same-site"),
+        capture_deck_core::command::Rule::new("skip", " example.com "),
+        capture_deck_core::command::Rule::new("capture", "Bad Host"),
+    ];
+    form.user_agent = " {chrome}\n BrowserHive ".to_owned();
+    app.fill(form);
+    app.tick(10.0 + CHECK_DELAY);
+    // 確かめの問いは、表の行の順（当てる物は、前後の空白を落とす）。
+    let target = "/api/crawl-rules/check?seed=https%3A%2F%2Fexample.com%2F&rule=follow%3Asame-site&rule=skip%3Aexample.com&rule=capture%3ABad+Host";
+    assert!(taken(&mut app).contains(&Effect::Ask(Ask::Check(target.to_owned()))));
+    app.tell(Answer::Check {
+        target: target.to_owned(),
+        result: Ok(serde_json::json!({
+            "ok": false,
+            "seeds": [{ "url": "https://example.com/", "valid": true, "site": "example.com", "followed": true }],
+            "rules": [
+                { "rule": 1, "action": "follow", "kind": "scope", "pattern": "same-site" },
+                { "rule": 2, "action": "skip", "kind": "domain", "pattern": "example.com", "coveredBy": 1 },
+                { "rule": 3, "action": "capture", "kind": "invalid", "pattern": "Bad Host" },
+            ],
+        })
+        .to_string()),
+    });
+    let mut shown = harness(app);
+    shown.get_by_label("範囲");
+    shown.get_by_label("1 行目に覆われて当たりません。上へ移してください");
+    shown.get_by_label("読めません（小文字のホスト名・http(s) の URL・範囲の名前のどれか）");
+    // 行を足した直後（答えが、前の表の物）は、印を出さない。
+    shown.get_by_label("＋ 行を足す").click();
+    shown.run_steps(3);
+    assert!(shown.query_by_label("範囲").is_none());
+    // User-Agent は、改行を空白にして、前後を落として送る。
+    shown.state_mut().take_effects();
+    shown.state_mut().press_start();
+    let sent = starts(shown.state_mut());
+    let body: serde_json::Value = serde_json::from_str(&sent[0].0).unwrap();
+    assert_eq!(body["userAgent"], "{chrome} BrowserHive");
+    assert_eq!(body["rules"].as_array().map(Vec::len), Some(4));
+
+    // 「Headless を外す型を入れる」は、欄に、型の字を入れる。空の欄は、送らない。
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", false));
+    let mut shown = harness(app);
+    shown.state_mut().take_effects();
+    shown.state_mut().press_start();
+    let body: serde_json::Value = serde_json::from_str(&starts(shown.state_mut())[0].0).unwrap();
+    assert_eq!(body.get("userAgent"), None);
+    shown.get_by_label("Headless を外す型を入れる").click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().form().user_agent, "{chrome} BrowserHive");
+}
+
+#[test]
+fn コマンドの行で_規則と_user_agent_を書ける() {
+    let mut app = ready();
+    app.run(
+        r#"crawl https://example.com/ --skip ads.example.com --follow same-site --user-agent "{chrome} BrowserHive""#,
+    );
+    assert_eq!(
+        starts(&mut app)[0].0,
+        r#"{"rules":[{"skip":"ads.example.com"},{"follow":"same-site"}],"seeds":["https://example.com/"],"userAgent":"{chrome} BrowserHive"}"#
+    );
+    // 読めない行は、送らずに、訳を言う。
+    let mut app = ready();
+    app.run("crawl https://example.com/ --follow");
+    assert_eq!(starts(&mut app), []);
+    harness(app).get_by_label("--follow の後ろに、字が無い");
 }
