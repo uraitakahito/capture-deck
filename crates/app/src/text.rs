@@ -769,6 +769,15 @@ pub fn schedule_done(
     }
 }
 
+/// 締める頼みは通ったが、締める物が無かった（もう終わっている・無いクロール）。
+pub fn schedule_not_closed(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "締めなかった（そのクロールは、もう終わっている）",
+        "Nothing was closed (that crawl has already ended)",
+    )
+}
+
 /// 予定への操作の、確かめの文（消す・締める）。
 pub fn schedule_confirm(
     lang: Lang,
@@ -811,14 +820,12 @@ pub fn schedule_create_refused(
     match refusal {
         CreateRefusal::SameName if ja => "同じ名前の予定が在る。別の名前にする".to_owned(),
         CreateRefusal::SameName => "A schedule with this name exists. Use another name".to_owned(),
-        CreateRefusal::InvalidCron(hint) => {
-            let hint = hint.as_deref().unwrap_or_default();
-            if ja {
-                format!("cron の式を読めない（{hint}）")
-            } else {
-                format!("Cannot read the cron expression ({hint})")
-            }
+        CreateRefusal::InvalidCron(Some(hint)) if ja => format!("cron の式を読めない（{hint}）"),
+        CreateRefusal::InvalidCron(Some(hint)) => {
+            format!("Cannot read the cron expression ({hint})")
         }
+        CreateRefusal::InvalidCron(None) if ja => "cron の式を読めない".to_owned(),
+        CreateRefusal::InvalidCron(None) => "Cannot read the cron expression".to_owned(),
         CreateRefusal::TooOften(gap, min) => {
             let number = |n: &Option<u64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
             if ja {

@@ -68,6 +68,15 @@ impl Action {
     }
 }
 
+/// 締める頼みの答え（`{"closed": <真偽>}`）から、締めたかを読む。capture-ledger は、もう終わっているクロール・無い
+/// クロールにも、200 で `closed: false` を返す（締めていない）。読めなければ、`None`。
+pub fn closed(body: &str) -> Option<bool> {
+    serde_json::from_str::<Value>(body)
+        .ok()?
+        .get("closed")?
+        .as_bool()
+}
+
 /// cron の見本の式（欄に書き写すだけで、ほかの式も書ける）。
 pub const CRON_PRESETS: [&str; 2] = ["0 4 * * *", "0 4 * * 1"];
 
@@ -546,6 +555,10 @@ mod tests {
             ))
         );
         assert_eq!(Action::Close.request(id, None), None);
+        assert_eq!(closed(r#"{"closed":true}"#), Some(true));
+        assert_eq!(closed(r#"{"closed":false}"#), Some(false));
+        assert_eq!(closed("{}"), None);
+        assert_eq!(closed("<html>"), None);
         // id の形でない字は、行き先に組まない。
         assert_eq!(Action::Pause.request("a/b", None), None);
         assert_eq!(Action::Close.request(id, Some("../x")), None);

@@ -4781,6 +4781,19 @@ fn 予定を消す_締めるは_確かめの窓を挟み_窓は_開いた時の�
     ));
     shown.run_steps(3);
     shown.get_by_label("締めた");
+    // もう終わっていたクロールには、capture-ledger が 200 で `closed: false` を返す。締めたと言わない。
+    let s = schedule_id("s");
+    shown.state_mut().take_effects();
+    shown.state_mut().act_on_schedule(Action::Close, &s);
+    shown.state_mut().answer_schedule_confirm(true);
+    let sent = writes(shown.state_mut());
+    shown.state_mut().tell(wrote(
+        Topic::ScheduleAct,
+        sent[0].1,
+        Ok(r#"{"closed":false}"#.to_owned()),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("締めなかった（そのクロールは、もう終わっている）");
     // 締められない予定（走ったままの回が無い）は、入口から押しても、送らない。
     shown.state_mut().take_effects();
     shown
@@ -4904,6 +4917,8 @@ fn 定期にするを断られたら_訳を出し_送れない時は_送らな�
         r#"{"error":"invalid cron","hint":"expected 5 fields"}"#,
     )))
     .get_by_label("cron の式を読めない（expected 5 fields）");
+    harness(refused(refused_with(400, r#"{"error":"invalid cron"}"#)))
+        .get_by_label("cron の式を読めない");
     harness(refused(refused_with(
         400,
         r#"{"error":"cron runs too often","gapMinutes":5,"minIntervalMinutes":60}"#,

@@ -264,6 +264,12 @@ impl App {
         let lang = self.lang;
         let action = self.screens.schedules.writes.acted.take();
         let said = match result {
+            // 締める頼みは、もう終わっているクロールにも、200 を返す（`closed: false`）。その時は、締めたと言わない。
+            Ok(body)
+                if action == Some(Action::Close) && schedules::closed(&body) == Some(false) =>
+            {
+                (Tone::Warn, text::schedule_not_closed(lang).to_owned())
+            }
             Ok(_) => (Tone::Ok, text::schedule_done(lang, action).to_owned()),
             Err(refusal) => {
                 let (said, _, unsure) = self.schedule_refused(refusal);
