@@ -19,6 +19,10 @@ pub enum Topic {
     Exemptions,
     /// 例外の画面が読む、名乗りの答え（`GET /api/me`。権限の出し分け）。
     ExemptionsMe,
+    /// 例外を登録する（`POST /api/robots-exemptions`）。
+    ExemptionRegister,
+    /// 例外を取り消す（`POST /api/robots-exemptions/<番号>/revoke`）。
+    ExemptionRevoke,
 }
 
 /// 画面が読む先。
@@ -91,6 +95,40 @@ impl<T> Reading<T> {
     /// 読めた物・訳・待ちを、みな捨てる（待っていた答えが後から届いても、受けない）。
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// 書く頼み 1 つの様子: 待っている頼みの番号と、答えの字。
+///
+/// **答えを待つ間は、同じ頼みを、もう 1 度送らない**（[`Writing::busy`] を見てから送る）。待っている事は、画面を
+/// 離れても、持つ（様子は、殻が持ち続ける）。
+#[derive(Debug, Default)]
+pub struct Writing {
+    /// 答えの字（通った・断られた・送らなかった）と、その調子。
+    pub said: Option<(crate::views::Tone, String)>,
+    /// 待っている頼みの番号。
+    waiting: Option<u32>,
+}
+
+impl Writing {
+    /// 答えを待っている。
+    pub fn busy(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// `turn` 番の頼みを送った（前の答えの字は、消す）。
+    pub fn sent(&mut self, turn: u32) {
+        self.waiting = Some(turn);
+        self.said = None;
+    }
+
+    /// `turn` 番の答えを受ける。待っている番号の答えでなければ、受けない（`false`）。
+    pub fn take(&mut self, turn: u32) -> bool {
+        let ours = self.waiting == Some(turn);
+        if ours {
+            self.waiting = None;
+        }
+        ours
     }
 }
 

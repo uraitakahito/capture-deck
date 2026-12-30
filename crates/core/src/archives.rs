@@ -236,6 +236,26 @@ pub fn local_date_clock(at_ms: i64, offset_minutes: i32) -> String {
     format!("{year:04}-{}", local_clock(at_ms, offset_minutes))
 }
 
+/// 時刻（UNIX のミリ秒）の、端末の暦の日（`2027-01-26`）。
+pub fn local_day(at_ms: i64, offset_minutes: i32) -> String {
+    let minutes = at_ms.div_euclid(60_000) + i64::from(offset_minutes);
+    let (year, month, day) = civil_of(minutes.div_euclid(1440));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// 時刻（UNIX のミリ秒）を、UTC の ISO の字（`2026-12-31T14:59:59.000Z`）にする。
+pub fn iso_utc(at_ms: i64) -> String {
+    let (seconds, millis) = (at_ms.div_euclid(1000), at_ms.rem_euclid(1000));
+    let (year, month, day) = civil_of(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
 /// URL の `?…`（頭の `?` は、在っても無くてもよい）から、名 `name` の、初めの対の値を読む。無ければ `None`。
 pub(crate) fn query_value(search: &str, name: &str) -> Option<String> {
     search.trim_start_matches('?').split('&').find_map(|pair| {

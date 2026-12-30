@@ -228,6 +228,24 @@ impl Shell {
                     ctx.request_repaint();
                 });
             }
+            // 後から足した画面の、書く頼み。行き先と本文は、画面が組んだ物（形を絞るのは、server の中継の門）。
+            Effect::Write {
+                topic,
+                turn,
+                target,
+                body,
+            } => {
+                let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
+                wasm_bindgen_futures::spawn_local(async move {
+                    let result = send(&target, lang, How::PostJson { body: &body }).await;
+                    inbox.borrow_mut().push(Answer::Wrote {
+                        topic,
+                        turn,
+                        result,
+                    });
+                    ctx.request_repaint();
+                });
+            }
             // id は、画面が、path の形（英数字と `-`）で受けた物。報告の言語は、画面の言語。
             Effect::Validate { archive, profile } => {
                 let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
@@ -345,11 +363,13 @@ enum How<'a> {
     Post { body: &'a str, key: &'a str },
     /// 本文の無い POST（検証を頼む）。
     PostEmpty,
+    /// 本文（JSON）を付けて、書く（POST）。鍵は、付けない。
+    PostJson { body: &'a str },
 }
 
 /// 同じ origin の `url` を訊き、本文の字を返す。`how` が [`How::Get`] なら GET。[`How::Post`] なら、本文（JSON）の型と
-/// `Idempotency-Key` を付けた POST。[`How::PostEmpty`] なら、本文も型も無い POST（`Origin` は、ブラウザが付ける。server の
-/// 書く道の門が見る）。
+/// `Idempotency-Key` を付けた POST。[`How::PostJson`] なら、本文（JSON）の型だけを付けた POST（鍵は無い）。
+/// [`How::PostEmpty`] なら、本文も型も無い POST（`Origin` は、ブラウザが付ける。server の書く道の門が見る）。
 ///
 /// 画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの文をその言語で返す）。通った答えでなければ、状態の
 /// 番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
@@ -369,6 +389,13 @@ async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
                 .set("Content-Type", "application/json")
                 .map_err(unreachable)?;
             headers.set("Idempotency-Key", key).map_err(unreachable)?;
+            init.set_method("POST");
+            init.set_body(&JsValue::from_str(body));
+        }
+        How::PostJson { body } => {
+            headers
+                .set("Content-Type", "application/json")
+                .map_err(unreachable)?;
             init.set_method("POST");
             init.set_body(&JsValue::from_str(body));
         }

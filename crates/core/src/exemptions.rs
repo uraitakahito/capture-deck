@@ -6,6 +6,7 @@
 //! 権限を訊き直す）。
 use serde_json::Value;
 
+use crate::archives::{is_day, iso_utc, local_day};
 use crate::ledger::{Unreadable, epoch_ms};
 
 /// 一覧と、登録の道。
@@ -18,6 +19,142 @@ pub fn is_number(text: &str) -> bool {
     (1..=18).contains(&text.len())
         && !text.starts_with('0')
         && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// 取り消しの道（本文は、空の JSON）。番号は、形（[`is_number`]）を見てから渡す。
+pub fn revoke_path(number: &str) -> String {
+    format!("{LIST_PATH}/{number}/revoke")
+}
+
+/// 期限の既定（登録から 30 日後）と、capture-ledger が受ける長さ（登録から 90 日まで）。
+const EXPIRES_DAYS: i64 = 30;
+const EXPIRES_MAX_DAYS: i64 = 90;
+const DAY_MS: i64 = 86_400_000;
+
+/// 期限の日の欄の、選べる範囲と既定（いちばん早い日・既定の日・いちばん遅い日。端末の暦の `YYYY-MM-DD`）。
+///
+/// 既定は 30 日後。**いちばん遅い日は、90 日後の 1 日前**: 送るのは、選んだ日の終わり（[`body`]）なので、90 日後の日を
+/// 選ぶと、その日の終わりが、capture-ledger の「登録から 90 日まで」を越える。
+pub fn expiry_days(now_ms: i64, offset_minutes: i32) -> (String, String, String) {
+    let day = |after: i64| local_day(now_ms + after * DAY_MS, offset_minutes);
+    (day(0), day(EXPIRES_DAYS), day(EXPIRES_MAX_DAYS - 1))
+}
+
+/// 登録の欄の字（画面が、書き替える）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fields {
+    pub org: String,
+    pub host: String,
+    pub path_pattern: String,
+    /// 範囲（`seeds`・`links`）。
+    pub scope: String,
+    /// 当たるクロール（`all`・`human`）。
+    pub applies_to: String,
+    pub user_agent: String,
+    pub reason: String,
+    /// 期限の日（端末の暦の `YYYY-MM-DD`）。
+    pub expires: String,
+    /// 上限（数の字。空なら、送らない＝ capture-ledger の既定）。
+    pub daily_limit: String,
+    pub link_limit: String,
+}
+
+impl Default for Fields {
+    /// 欄の初めの字（capture-workbench と同じ）。組織と期限は、画面が、開いた時に入れる。
+    fn default() -> Self {
+        Self {
+            org: String::new(),
+            host: String::new(),
+            path_pattern: "/".to_owned(),
+            scope: "seeds".to_owned(),
+            applies_to: "all".to_owned(),
+            user_agent: "BrowserHive/1.0".to_owned(),
+            reason: String::new(),
+            expires: String::new(),
+            daily_limit: "100".to_owned(),
+            link_limit: "20".to_owned(),
+        }
+    }
+}
+
+/// 登録の本文（JSON）。**検査しない**: 前後の空白を落とし、空の欄を送らないだけで、字の決まりは、capture-ledger が
+/// 400 で言う（どの欄かは、答えの `field`）。
+///
+/// 期限は、**選んだ日の終わり**（端末の暦の 23:59:59）を、UTC の ISO の字で送る。`next_midnight(day)` は、その日の
+/// 次の日の、端末の暦の 0 時（ISO の字）。暦に無い日・0 時を作れない日は、期限を送らない（capture-ledger が、欄を
+/// 名指して断る）。数の欄は、数として読めない字なら、`null` を送る（これも、capture-ledger が断る）。
+pub fn body(fields: &Fields, next_midnight: impl Fn(&str) -> Option<String>) -> String {
+    let mut body = serde_json::Map::new();
+    let mut put = |name: &str, value: Value| {
+        body.insert(name.to_owned(), value);
+    };
+    put("orgId", Value::from(fields.org.as_str()));
+    put("host", Value::from(fields.host.trim()));
+    let pattern = fields.path_pattern.trim();
+    if !pattern.is_empty() {
+        put("pathPattern", Value::from(pattern));
+    }
+    put("scope", Value::from(fields.scope.as_str()));
+    put("appliesTo", Value::from(fields.applies_to.as_str()));
+    put("userAgent", Value::from(fields.user_agent.trim()));
+    put("reason", Value::from(fields.reason.trim()));
+    let expires = Some(fields.expires.as_str())
+        .filter(|day| is_day(day))
+        .and_then(&next_midnight)
+        .and_then(|midnight| epoch_ms(&midnight))
+        .map(|midnight| iso_utc(midnight - 1000));
+    if let Some(expires) = expires {
+        put("expiresAt", Value::from(expires));
+    }
+    for (name, text) in [
+        ("dailyLimit", &fields.daily_limit),
+        ("linkLimit", &fields.link_limit),
+    ] {
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let number = text.parse::<u64>().map(Value::from).unwrap_or_else(|_| {
+            text.parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map_or(Value::Null, Value::Number)
+        });
+        put(name, number);
+    }
+    Value::Object(body).to_string()
+}
+
+/// 登録・取り消しを断った答えの、名指した物: 400 の欄の名（`field`）と、409 が添える物（重なった行の番号か、その
+/// ホストの効いている行の User-Agent）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// 断った欄（capture-ledger の欄の名。`host`・`expiresAt` など）。
+    pub field: Option<String>,
+    /// 重なった行の番号。
+    pub number: Option<String>,
+    /// そのホストの、効いている行の User-Agent。
+    pub user_agent: Option<String>,
+}
+
+/// 断りの本文から、名指した物を読む。
+pub fn refused(body: &str) -> Refused {
+    let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
+    Refused {
+        field: text("field"),
+        number: text("id"),
+        user_agent: text("userAgent"),
+    }
+}
+
+/// 登録できた答え（201）から、新しい行の番号を読む。
+pub fn registered(body: &str) -> Option<String> {
+    let body: Value = serde_json::from_str(body).ok()?;
+    let id = body.get("id")?;
+    id.as_str()
+        .map(str::to_owned)
+        .or_else(|| id.as_u64().map(|id| id.to_string()))
 }
 
 /// 行の状態。
@@ -304,11 +441,15 @@ impl Access {
 
     /// その行に「取り消す」を出すか。効いている行で、行の組織を編集できる時だけ。
     pub fn may_revoke(&self, row: &Row) -> bool {
-        row.state == State::Active
-            && self
-                .edit_orgs
-                .as_ref()
-                .is_none_or(|orgs| orgs.contains(&row.org))
+        row.state == State::Active && self.may_edit(&row.org)
+    }
+
+    /// 組織 `org` の例外を、編集できるか（権限の欄の無い capture-ledger では、どの組織も、できる事にする。断るのは
+    /// capture-ledger）。
+    pub fn may_edit(&self, org: &str) -> bool {
+        self.edit_orgs
+            .as_ref()
+            .is_none_or(|orgs| orgs.iter().any(|each| each == org))
     }
 }
 
@@ -426,6 +567,85 @@ mod tests {
             list(r#"{"error":"x"}"#),
             Err(Unreadable("exemptions.exemptions".to_owned()))
         );
+    }
+
+    #[test]
+    fn 登録の本文は_空の欄を送らず_期限は_選んだ日の終わり() {
+        let read = |fields: &Fields| -> Value {
+            let midnight = |day: &str| crate::archives::utc_midnight(day, 1);
+            serde_json::from_str(&body(fields, midnight)).expect("JSON")
+        };
+        let filled = Fields {
+            org: "acme".to_owned(),
+            host: "  www.example.com ".to_owned(),
+            reason: " 許しを得た ".to_owned(),
+            expires: "2026-12-31".to_owned(),
+            ..Fields::default()
+        };
+        assert_eq!(
+            read(&filled),
+            serde_json::json!({
+                "orgId": "acme", "host": "www.example.com", "pathPattern": "/", "scope": "seeds",
+                "appliesTo": "all", "userAgent": "BrowserHive/1.0", "reason": "許しを得た",
+                "expiresAt": "2026-12-31T23:59:59.000Z", "dailyLimit": 100, "linkLimit": 20,
+            })
+        );
+        // 空の欄・暦に無い日は、送らない。数として読めない字は、null。
+        let sparse = Fields {
+            org: "acme".to_owned(),
+            path_pattern: "  ".to_owned(),
+            expires: "2026-02-30".to_owned(),
+            daily_limit: " ".to_owned(),
+            link_limit: "many".to_owned(),
+            ..Fields::default()
+        };
+        assert_eq!(
+            read(&sparse),
+            serde_json::json!({
+                "orgId": "acme", "host": "", "scope": "seeds", "appliesTo": "all",
+                "userAgent": "BrowserHive/1.0", "reason": "", "linkLimit": null,
+            })
+        );
+        // 端末の暦が UTC より東なら、送る時刻は、前の日の UTC になる。
+        let tokyo = |day: &str| {
+            let midnight = epoch_ms(&crate::archives::utc_midnight(day, 1)?)?;
+            Some(iso_utc(midnight - 9 * 3_600_000))
+        };
+        let sent: Value = serde_json::from_str(&body(&filled, tokyo)).expect("JSON");
+        assert_eq!(sent["expiresAt"], "2026-12-31T14:59:59.000Z");
+    }
+
+    #[test]
+    fn 期限の日の範囲と_断りの答えの_名指した物() {
+        // 2026-12-30 15:00 UTC は、東京では 12-31 の 0 時。
+        let now = epoch_ms("2026-12-30T15:00:00.000Z").expect("時刻");
+        assert_eq!(
+            expiry_days(now, 540),
+            (
+                "2026-12-31".to_owned(),
+                "2027-01-30".to_owned(),
+                "2027-03-30".to_owned()
+            )
+        );
+        assert_eq!(expiry_days(now, 0).0, "2026-12-30");
+        assert_eq!(revoke_path("42"), "/api/robots-exemptions/42/revoke");
+        assert_eq!(
+            refused(r#"{"error":"x","field":"host"}"#).field.as_deref(),
+            Some("host")
+        );
+        assert_eq!(
+            refused(r#"{"error":"x","id":"7"}"#).number.as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            refused(r#"{"error":"x","userAgent":"BrowserHive/2.0"}"#)
+                .user_agent
+                .as_deref(),
+            Some("BrowserHive/2.0")
+        );
+        assert_eq!(refused("not json"), Refused::default());
+        assert_eq!(registered(r#"{"id":"12"}"#).as_deref(), Some("12"));
+        assert_eq!(registered("{}"), None);
     }
 
     #[test]

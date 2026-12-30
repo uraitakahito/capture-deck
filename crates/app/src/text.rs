@@ -505,6 +505,94 @@ pub fn refused_plain(lang: Lang, status: u16, body: &str) -> String {
     }
 }
 
+/// 書く頼み: 作り物のデータでは、送らない。
+pub fn write_sample(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "作り物のデータでは、送らない（サインインの設定が無い）",
+        "Not sent: this is sample data (sign-in is not configured)",
+    )
+}
+
+/// 書く頼み: server の様子（サインインしているか）が、まだ分からない・訊けなかったので、送らない。
+pub fn write_unknown(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "server の様子が分からないので、送らない",
+        "Not sent: the server's state is not known yet",
+    )
+}
+
+/// 例外 `number` の取り消しを、送らなかった: 確かめの窓を開いた後に、権限か、行の様子が変わった。
+pub fn revoke_no_longer(lang: Lang, number: &str) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "例外 #{number} は、もう取り消せない（権限か、行の様子が変わった）ので、送らない"
+        ),
+        Lang::En => format!(
+            "Not sent: exemption #{number} can no longer be revoked (your access or its state changed)"
+        ),
+    }
+}
+
+/// 書く頼み: 届いたか、分からない（届かない・server の側の誤り）。`said` は、断りの訳。
+pub fn write_unsure(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => {
+            format!("{said}。届いたか、分からない。一覧を読み直したので、確かめてから、送り直す")
+        }
+        Lang::En => format!(
+            "{said}. It may or may not have arrived; the list was reloaded, so check it before sending again"
+        ),
+    }
+}
+
+/// 例外: 行を名指す字（`例外 #7`）。
+pub fn exemption_ref(lang: Lang, number: &str) -> String {
+    let number: String = number.chars().take(20).collect();
+    match lang {
+        Lang::Ja => format!("例外 #{number}"),
+        Lang::En => format!("exemption #{number}"),
+    }
+}
+
+/// 例外: 登録できた。
+pub fn exemption_registered(lang: Lang, number: Option<&str>) -> String {
+    match (lang, number) {
+        (Lang::Ja, Some(number)) => format!("登録した（{}）", exemption_ref(lang, number)),
+        (Lang::En, Some(number)) => format!("Registered ({})", exemption_ref(lang, number)),
+        (Lang::Ja, None) => "登録した".to_owned(),
+        (Lang::En, None) => "Registered".to_owned(),
+    }
+}
+
+/// 例外: 取り消せた。
+pub fn exemption_revoke_done(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "取り消した。次に送る段から効く",
+        "Revoked. It takes effect from the next level sent",
+    )
+}
+
+/// 例外: 取り消しの確かめの文。
+pub fn exemption_revoke_ask(
+    lang: Lang,
+    number: &str,
+    org: &str,
+    host: &str,
+    pattern: &str,
+) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "例外 #{number}（組織 {org}・{host} {pattern}）を取り消す。取り消しは、次に送る段から効く（もう送った段には効かない）。取り消した行は、元に戻せない。"
+        ),
+        Lang::En => format!(
+            "Revoke exemption #{number} (organization {org}, {host} {pattern}). It takes effect from the next level sent (not for levels already sent). A revoked row cannot be restored."
+        ),
+    }
+}
+
 /// 例外: URL が名指した番号が、一覧に無い。
 pub fn exemption_missing(lang: Lang, number: &str) -> String {
     match lang {
