@@ -441,14 +441,17 @@ impl App {
 
     /// `path` と `search` の画面を開いた形にする（作った時）。
     fn opened(mut self, path: &str, search: &str) -> Self {
-        // `?pick=<数>`: 作り物のデータの、その番号のページを、空間で選んだ形で開く（写しと、見た目の確かめのため。
-        // 本物のデータは、まだ読めていないので、効かない）。
-        if let Some(index) = number_in(search, "pick=") {
-            self.pick_page(index);
-        }
         let screen = Screen::parse(path);
         self.read_conditions(screen.as_ref(), search);
+        let draws_pages = screen.as_ref().is_some_and(|screen| !screen.table_only());
         self.show(screen);
+        // `?pick=<数>`: 作り物のデータの、その番号のページを、空間で選んだ形で開く（写しと、見た目の確かめのため。
+        // 本物のデータは、まだ読めていないので、効かない）。画面を開いた後に読む: URL がクロールを名指していれば、
+        // そのクロールのページの番号で選ぶ（開く前に読むと、替える前のクロールのページを選んでしまう）。ページを
+        // 描かない画面（表だけが持つ画面）では、選ばない。
+        if draws_pages && let Some(index) = number_in(search, "pick=") {
+            self.pick_page(index);
+        }
         self
     }
 

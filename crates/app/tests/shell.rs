@@ -2992,6 +2992,28 @@ fn 空間で_ページを選ぶと_カードに出し_解ける() {
 }
 
 #[test]
+fn url_の_pick_は_画面を開いた後の_見るクロールのページで選ぶ() {
+    let search = "?view=space&motion=off&pick=3";
+    let head = capture_deck_core::sample::crawls()[0].key.clone();
+    let other = capture_deck_core::sample::crawls()[1].key.clone();
+    let other_id = capture_deck_core::sample::crawls()[1].id.clone();
+    let by_list = App::new(Lang::Ja, "/crawls", search).status()["picked"].clone();
+    assert!(!by_list.is_empty());
+    // 頭のクロールを名指しても、同じページを選ぶ（作り物のページは、頭のクロールの物）。
+    let named_head = App::new(Lang::Ja, &format!("/crawls/{head}"), search);
+    assert_eq!(named_head.status()["picked"], by_list);
+    // ほかのクロールを名指したら、選ばない（作り物のデータでは、そのクロールにページが無い。前は、替える前の、
+    // 頭のクロールのページを選んだままだった）。
+    let named_other = App::new(Lang::Ja, &format!("/crawls/{other}"), search);
+    assert_eq!(named_other.status()["watched"], other_id);
+    assert_eq!(named_other.status()["picked"], "");
+    // ページを描かない画面（表だけが持つ画面）では、選ばない。
+    for path in ["/archives", "/start"] {
+        assert_eq!(App::new(Lang::Ja, path, search).status()["picked"], "");
+    }
+}
+
+#[test]
 fn 空間で_クロールを前後へ替え_表で開ける() {
     let mut harness = opened("/crawls", "?view=space&motion=off");
     assert_eq!(harness.state().status()["watched"], "7c1e0a42");
