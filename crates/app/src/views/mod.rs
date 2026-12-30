@@ -143,7 +143,7 @@ pub struct Fx<'a> {
 
 /// 移り: 枠の上から下へ、光の線が 1 度走る（`through` は、進み。0 から 1）。線の後ろに、薄い尾を引く。
 pub fn sweep(ctx: &egui::Context, rect: egui::Rect, palette: &Palette, through: f32) {
-    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("fx-sweep"));
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fx-sweep"));
     let painter = ctx.layer_painter(layer);
     let head = rect.top() + rect.height() * through;
     for step in 0..16u8 {
