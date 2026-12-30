@@ -218,8 +218,22 @@ fn confirm_window(
                     Action::Close => t(lang, "締めるのを送る", "Send the close"),
                     _ => t(lang, "消すのを送る", "Send the delete"),
                 };
-                if ui.button(RichText::new(yes).color(palette.bad)).clicked() {
+                // ほかの操作の答えを待つ間は、押せない（予定への操作は、画面に 1 つずつ）。
+                let busy = writes.acting.busy();
+                let send = egui::Button::new(RichText::new(yes).color(palette.bad));
+                if ui.add_enabled(!busy, send).clicked() {
                     writes.acts.confirmed = true;
+                }
+                if busy {
+                    ui.label(
+                        RichText::new(t(
+                            lang,
+                            "ほかの操作の答えを待っている",
+                            "Waiting for another action's answer",
+                        ))
+                        .color(palette.mute)
+                        .small(),
+                    );
                 }
                 if ui.button(t(lang, "やめる", "Cancel")).clicked() {
                     writes.acts.cancelled = true;

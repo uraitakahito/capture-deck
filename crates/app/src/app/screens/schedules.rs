@@ -201,7 +201,10 @@ impl App {
         if acts.cancelled {
             self.screens.schedules.writes.confirm = None;
         }
+        // ほかの操作の答えを待つ間は、窓の操作も送れない。窓は、開いたまま残す（確かめた操作を、何も言わずに
+        // 捨てない。窓の「送る」も、その間は押せない）。
         if acts.confirmed
+            && !self.screens.schedules.writes.acting.busy()
             && let Some(confirm) = self.screens.schedules.writes.confirm.take()
         {
             self.send_schedule_action(&confirm);

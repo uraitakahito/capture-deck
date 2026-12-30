@@ -4963,3 +4963,39 @@ fn 定期にするを断られたら_訳を出し_送れない時は_送らな�
     app.make_schedule("nightly", "0 4 * * *");
     assert_eq!(writes(&mut app), []);
 }
+
+#[test]
+fn 確かめの窓を開いたまま_ほかの操作を送っても_窓の操作を_黙って捨てない() {
+    let mut shown = harness(schedules_ready("/schedules"));
+    shown.state_mut().take_effects();
+    // 「a」を消す窓を開いたまま、「p」を再開する。
+    shown
+        .state_mut()
+        .act_on_schedule(Action::Delete, &schedule_id("a"));
+    shown
+        .state_mut()
+        .act_on_schedule(Action::Resume, &schedule_id("p"));
+    let resumed = writes(shown.state_mut());
+    assert_eq!(resumed.len(), 1);
+    shown.run_steps(3);
+    // 答えを待つ間: 窓は残り、「送る」は押せない。入口から送ると答えても、送らず、窓を残す。
+    shown.get_by_label("ほかの操作の答えを待っている");
+    shown.state_mut().answer_schedule_confirm(true);
+    assert_eq!(writes(shown.state_mut()), []);
+    shown.run_steps(3);
+    shown.get_by_label("予定「a」を消す。撮った回の行は、残る。");
+    // 答えが届いたら、窓で送れる（相手は、開いた時の「a」のまま）。
+    shown
+        .state_mut()
+        .tell(wrote(Topic::ScheduleAct, resumed[0].1, Ok("{}".to_owned())));
+    shown.run_steps(3);
+    shown.state_mut().take_effects();
+    shown.get_by_label("消すのを送る").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].2,
+        format!("/api/schedules/{}/delete", schedule_id("a"))
+    );
+}
