@@ -1164,3 +1164,46 @@ fn 予定の帯_数_読み直しの間_回の結果は_capture_workbench_と同�
     );
     assert!(workbench["each"].to_string().contains(r#""delayed":true"#));
 }
+
+#[test]
+fn 予定を作る本文は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let request =
+        json!({ "maxDepth": 0, "seeds": ["https://example.com/", "https://example.org/a b"] });
+    let drafts = json!([
+        ["nightly", "0 4 * * *"],
+        ["  前後の空白  ", " 30 5 * * 1 "],
+        ["", ""]
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { drafts, request } = JSON.parse(input);
+        console.log(JSON.stringify({
+          bodies: drafts.map(([name, cron]) => m.createBody(name, cron, request)),
+          presets: m.cronPresets().map((preset) => preset.cron),
+        }));
+    "#;
+    let workbench = node(
+        &dir,
+        "schedules.js",
+        script,
+        &json!({ "drafts": drafts, "request": request }),
+    );
+    let bodies: Vec<Value> = drafts
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|draft| {
+            let (name, cron) = (
+                draft[0].as_str().expect("字"),
+                draft[1].as_str().expect("字"),
+            );
+            let body = schedules::create_body(name, cron, &request.to_string()).expect("本文");
+            serde_json::from_str(&body).expect("JSON")
+        })
+        .collect();
+    assert_eq!(json!(bodies), workbench["bodies"]);
+    assert_eq!(json!(schedules::CRON_PRESETS), workbench["presets"]);
+    assert_eq!(workbench["bodies"][1]["name"], "前後の空白");
+}

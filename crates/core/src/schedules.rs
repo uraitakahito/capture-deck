@@ -20,6 +20,114 @@ pub const PACE_SLOW: f64 = 30.0;
 /// capture-ledger を待ち続けると、「予定を読めない」の帯も出ない）。
 pub const PATIENCE: f64 = 15.0;
 
+/// 走ったままのクロールを締める時に、capture-ledger へ送る理由。**保存されるデータになる**（クロールの行の、失敗の
+/// 理由）ので、画面の言語の文でなく、決まった英語の句を送る（capture-workbench と同じ句）。
+pub const CLOSE_REASON: &str = "closed from the schedules view";
+
+/// 予定への操作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// いま撮る。
+    Run,
+    /// 止める。
+    Pause,
+    /// 再開。
+    Resume,
+    /// 撮り方（capture scripts の版）を、今の物で固定し直す。
+    Repin,
+    /// 消す。
+    Delete,
+    /// 走ったままのクロールを、失敗として締める。
+    Close,
+}
+
+impl Action {
+    /// 押す前に、確かめるか（戻せない・走っている物を止める操作）。
+    pub fn confirms(self) -> bool {
+        matches!(self, Self::Delete | Self::Close)
+    }
+
+    /// 送る行き先と、本文（JSON）。`schedule` は予定の id、`crawl` は、締める相手のクロールの id の全体（締める時だけ
+    /// 使う）。id が、URL に書ける形（[`crate::screen::is_id`]）でなければ、`None`。
+    pub fn request(self, schedule: &str, crawl: Option<&str>) -> Option<(String, String)> {
+        use crate::screen::is_id;
+        let on_schedule = |verb: &str| {
+            is_id(schedule).then(|| (format!("{LIST_PATH}/{schedule}/{verb}"), "{}".to_owned()))
+        };
+        match self {
+            Self::Run => on_schedule("run"),
+            Self::Pause => on_schedule("pause"),
+            Self::Resume => on_schedule("resume"),
+            Self::Repin => on_schedule("repin"),
+            Self::Delete => on_schedule("delete"),
+            Self::Close => crawl.filter(|crawl| is_id(crawl)).map(|crawl| {
+                let body = serde_json::json!({ "reason": CLOSE_REASON }).to_string();
+                (format!("/api/crawls/{crawl}/failed"), body)
+            }),
+        }
+    }
+}
+
+/// 締める頼みの答え（`{"closed": <真偽>}`）から、締めたかを読む。capture-ledger は、もう終わっているクロール・無い
+/// クロールにも、200 で `closed: false` を返す（締めていない）。読めなければ、`None`。
+pub fn closed(body: &str) -> Option<bool> {
+    serde_json::from_str::<Value>(body)
+        .ok()?
+        .get("closed")?
+        .as_bool()
+}
+
+/// cron の見本の式（欄に書き写すだけで、ほかの式も書ける）。
+pub const CRON_PRESETS: [&str; 2] = ["0 4 * * *", "0 4 * * 1"];
+
+/// 予定を作る本文（JSON）。`request` は、クロールを始める本文（JSON の字。クロールを始める時と、同じ物）。名と式は、
+/// 前後の空白を落とす。**検査しない**（cron も、頼みの中身も、capture-ledger が見て、文で答える）。`request` が JSON
+/// として読めなければ、`None`。
+pub fn create_body(name: &str, cron: &str, request: &str) -> Option<String> {
+    let request: Value = serde_json::from_str(request).ok()?;
+    Some(
+        serde_json::json!({ "name": name.trim(), "cron": cron.trim(), "request": request })
+            .to_string(),
+    )
+}
+
+/// 予定を作れた答え（201）から、次の回の時刻（UNIX のミリ秒）を読む。
+pub fn created_next_run(body: &str) -> Option<i64> {
+    let body: Value = serde_json::from_str(body).ok()?;
+    epoch_ms(body.get("nextRunAt")?.as_str()?)
+}
+
+/// 予定を作る頼みを、断られた訳の分け。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CreateRefusal {
+    /// 同じ名前の予定が在る（409）。
+    SameName,
+    /// cron の式を読めない（capture-ledger の言う訳）。
+    InvalidCron(Option<String>),
+    /// 間隔が短すぎる（その式の間隔と、下限。分）。
+    TooOften(Option<u64>, Option<u64>),
+    /// ほかの断り（クロールを始める時と、同じ断り）。
+    Other,
+}
+
+/// 断りの答えを、分ける。
+pub fn create_refusal(status: u16, body: &str) -> CreateRefusal {
+    if status == 409 {
+        return CreateRefusal::SameName;
+    }
+    let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    match body.get("error").and_then(Value::as_str) {
+        Some("invalid cron") => {
+            CreateRefusal::InvalidCron(body.get("hint").and_then(Value::as_str).map(str::to_owned))
+        }
+        Some("cron runs too often") => {
+            let number = |name: &str| body.get(name).and_then(Value::as_u64);
+            CreateRefusal::TooOften(number("gapMinutes"), number("minIntervalMinutes"))
+        }
+        _ => CreateRefusal::Other,
+    }
+}
+
 /// 予定の状態（capture-ledger が決めた語）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Health {
@@ -423,6 +531,69 @@ mod tests {
         assert_eq!(
             list(r#"{"schedules":[{"id":"x"}]}"#),
             Err(Unreadable("schedules.schedules[0].name".to_owned()))
+        );
+    }
+
+    #[test]
+    fn 操作の行き先と本文_予定を作る本文_断りの分け() {
+        let id = "5b0c0003-6a1e-4000-8000-000000000003";
+        let empty = "{}".to_owned();
+        assert_eq!(
+            Action::Run.request(id, None),
+            Some((format!("/api/schedules/{id}/run"), empty.clone()))
+        );
+        assert_eq!(
+            Action::Delete.request(id, None),
+            Some((format!("/api/schedules/{id}/delete"), empty))
+        );
+        // 締めるのは、クロールの道。理由は、決まった英語の句。
+        assert_eq!(
+            Action::Close.request(id, Some("c-1")),
+            Some((
+                "/api/crawls/c-1/failed".to_owned(),
+                r#"{"reason":"closed from the schedules view"}"#.to_owned()
+            ))
+        );
+        assert_eq!(Action::Close.request(id, None), None);
+        assert_eq!(closed(r#"{"closed":true}"#), Some(true));
+        assert_eq!(closed(r#"{"closed":false}"#), Some(false));
+        assert_eq!(closed("{}"), None);
+        assert_eq!(closed("<html>"), None);
+        // id の形でない字は、行き先に組まない。
+        assert_eq!(Action::Pause.request("a/b", None), None);
+        assert_eq!(Action::Close.request(id, Some("../x")), None);
+        assert!(Action::Delete.confirms() && Action::Close.confirms());
+        assert!(!Action::Run.confirms() && !Action::Repin.confirms());
+
+        let request = r#"{"maxDepth":0,"seeds":["https://example.com/"]}"#;
+        let body: Value =
+            serde_json::from_str(&create_body(" nightly ", " 0 4 * * * ", request).expect("本文"))
+                .expect("JSON");
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "name": "nightly", "cron": "0 4 * * *",
+                "request": { "maxDepth": 0, "seeds": ["https://example.com/"] },
+            })
+        );
+        assert_eq!(create_body("n", "c", "not json"), None);
+        assert!(created_next_run(r#"{"nextRunAt":"2026-12-31T19:00:00.000Z"}"#).is_some());
+        assert_eq!(created_next_run("{}"), None);
+        assert_eq!(create_refusal(409, "{}"), CreateRefusal::SameName);
+        assert_eq!(
+            create_refusal(400, r#"{"error":"invalid cron","hint":"5 fields"}"#),
+            CreateRefusal::InvalidCron(Some("5 fields".to_owned()))
+        );
+        assert_eq!(
+            create_refusal(
+                400,
+                r#"{"error":"cron runs too often","gapMinutes":5,"minIntervalMinutes":60}"#
+            ),
+            CreateRefusal::TooOften(Some(5), Some(60))
+        );
+        assert_eq!(
+            create_refusal(400, r#"{"error":"seeds"}"#),
+            CreateRefusal::Other
         );
     }
 
