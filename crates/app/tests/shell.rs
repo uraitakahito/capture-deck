@@ -7237,3 +7237,38 @@ fn 検証の指摘の場所から_wacz_の中身の_その行を開く() {
     );
     assert_eq!(shown.state().status()["wacz"], "5");
 }
+
+#[test]
+fn wacz_の中身は_サインインが切れたら_今の_url_へ戻し_長い_path_は_アーカイブだけに替える() {
+    let id = archive_key(0);
+    let signed_out_at = |tail: &str| {
+        let mut app = wacz_open(tail);
+        app.tick(1.0);
+        taken(&mut app);
+        app.tell(validated(Profile::Spec, Err(signed_out())));
+        taken(&mut app)
+    };
+    // 今の画面（中のファイルと行）へ戻す。
+    assert_eq!(
+        signed_out_at("/pages%2Fpages.jsonl:12"),
+        [Effect::Go(format!(
+            "/login?back=%2Farchive%2F{id}%2Fpages%252Fpages.jsonl%3A12%3Fview%3Dtable"
+        ))]
+    );
+    // 戻り先（path と `?…`）は、2,000 字まで。ちょうどなら、そのまま戻す。
+    let head = format!("/archive/{id}/");
+    let fits = "a".repeat(2000 - head.len() - "?view=table".len());
+    assert_eq!(
+        signed_out_at(&format!("/{fits}")),
+        [Effect::Go(format!(
+            "/login?back=%2Farchive%2F{id}%2F{fits}%3Fview%3Dtable"
+        ))]
+    );
+    // 1 字でも越えたら、アーカイブだけを名指す形へ戻す（server は、長い戻り先を捨てて、入口へ戻すので）。
+    assert_eq!(
+        signed_out_at(&format!("/{fits}a")),
+        [Effect::Go(format!(
+            "/login?back=%2Farchive%2F{id}%3Fview%3Dtable"
+        ))]
+    );
+}

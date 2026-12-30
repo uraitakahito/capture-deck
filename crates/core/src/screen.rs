@@ -288,14 +288,21 @@ impl Screen {
         !matches!(self, Self::Crawls | Self::Crawl(_))
     }
 
-    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL）を
-    /// path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、長くならない）。
+    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL・
+    /// WACZ の中のファイルの path）を path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、
+    /// 長くならない）。
     pub fn shorter(&self) -> Self {
         match self {
             // URL の履歴は、変化の画面から開く。
             Self::History { .. } => Self::Changes {
                 crawl: None,
                 page: None,
+            },
+            // WACZ の中のファイルの path は、長くなりうる。アーカイブだけを名指す形へ戻す。
+            Self::Wacz { archive, .. } => Self::Wacz {
+                archive: archive.clone(),
+                path: None,
+                line: None,
             },
             other => other.clone(),
         }
@@ -570,6 +577,10 @@ mod tests {
             raw.map(|screen| screen.path()),
             Some(format!("/archive/{ID}/pages%2Fpages.jsonl:3"))
         );
+        // path の長さは、server の WACZ の道が受ける長さ（4,096 byte）まで。
+        let long = "a".repeat(crate::wacz::MAX_PATH);
+        assert!(Screen::parse(&format!("/archive/{ID}/{long}")).is_some());
+        assert!(Screen::parse(&format!("/archive/{ID}/{long}a")).is_none());
     }
 
     #[test]
@@ -647,11 +658,14 @@ mod tests {
 
     #[test]
     fn 長い_path_の画面の_代わりの戻り先は_開いた元の画面() {
-        // URL を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
+        // 長い字を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
         for screen in every() {
             let shorter = screen.shorter();
             match screen {
                 Screen::History { .. } => assert_eq!(shorter.path(), "/changes"),
+                Screen::Wacz { archive, .. } => {
+                    assert_eq!(shorter.path(), format!("/archive/{archive}"));
+                }
                 other => assert_eq!(shorter, other),
             }
             // 代わりの画面は、もう替わらない。

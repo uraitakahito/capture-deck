@@ -649,6 +649,44 @@ async fn json_の道と誤りの答えは_daemon_が何と言っても_json_と�
 }
 
 #[tokio::test]
+async fn json_の答えが上限を越えたら_通さず_絵でない本文とは_別の文で断る() {
+    let desk = Desk::start().await;
+    // JSON の答え（ここでは、レコード 1 本）は、32 MiB まで。ちょうどなら、通す。
+    const LIMIT: usize = 32 * 1024 * 1024;
+    let record = format!("/wacz/{ID}/record?path=a&offset=0&length=1");
+    let answer = |size: usize| {
+        let mut body = b"{\"x\":\"".to_vec();
+        body.resize(size - 2, b'a');
+        body.extend_from_slice(b"\"}");
+        Reply {
+            status: StatusCode::OK,
+            headers: vec![("content-type", "application/json".to_owned())],
+            body,
+        }
+    };
+    desk.validator.reply(answer(LIMIT));
+    let response = desk.get(&record).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(bytes(response).await.len(), LIMIT);
+    // 1 byte でも越えたら、502 で断る（レコードの長さには、上限を置かないので、ここで断る）。
+    desk.validator.reply(answer(LIMIT + 1));
+    let response = desk.get(&record).await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(json(response).await["error"], "validator answer too large");
+    // 絵の本文の道で、絵でない型の答えは、別の文で断る。
+    desk.validator.reply(Reply {
+        status: StatusCode::OK,
+        headers: vec![("content-type", "text/html".to_owned())],
+        body: b"<html></html>".to_vec(),
+    });
+    let response = desk
+        .get(&format!("/wacz/{ID}/record/body?path=a&offset=0&length=1"))
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(json(response).await["error"], "not a raster image");
+}
+
+#[tokio::test]
 async fn daemon_の答えに署名付きの_url_が混ざっていても_消してから返す() {
     let desk = Desk::start().await;
     let lines = format!("/wacz/{ID}/lines?path=a&from=0&count=1");

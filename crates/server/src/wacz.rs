@@ -413,8 +413,13 @@ async fn answer_for(op: Op, answer: Response<Body>, url: &Secret) -> Response {
 }
 
 /// JSON の答え（行・レコード・検証の報告・誤り）の本文の上限。越える答えは、通さない（502 の `validator answer too
-/// large`）。daemon は、行とレコードの数を頭打ちにするが、1 レコードを読む道（`record`）の `length` には上限が無いので、
-/// 大きいレコードの答えは、ここで断る事になる。WACZ の中身の画面を作る時に、`length` の上限か、この断りの文を決める。
+/// large`。絵の本文の道の断り `not a raster image` とは、別の文）。
+///
+/// 1 レコードを読む道（`record`）の `length` には、上限を置かない: 画面は、索引の言う範囲（offset と length）の
+/// まま訊く（圧縮した 1 かたまりなので、短く切ると、読めない）。答えを小さく保つのは、daemon の仕事 —— 行の窓は
+/// 1 行 2 KiB・500 行まで、1 行を丸ごと読む道は 4 MiB まで、レコードの字の本文は頭だけ（`truncated`）、字でない
+/// 本文は大きさだけを返す。だから、ふつうの答えは、この上限に遠い。越えるのは、daemon が約束を外した時で、
+/// その時は、ここで断る。
 const JSON_LIMIT: usize = 32 * 1024 * 1024;
 
 /// 署名付きの URL の字を消した跡に置く字。
@@ -450,25 +455,43 @@ fn scrub(body: &[u8], url: &str) -> Vec<u8> {
     needles.dedup();
     let mut out = body.to_vec();
     for needle in &needles {
-        out = replace(&out, needle.as_bytes(), HIDDEN);
+        out = replace(out, needle.as_bytes(), HIDDEN);
     }
     out
 }
 
-/// `haystack` の中の `needle` を、みな `with` に替える。
-fn replace(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
+/// `haystack` の中の `needle` を、みな `with` に替える。**無ければ、写さずに、そのまま返す**（探す字は、URL の
+/// 欄の数だけ在る。長い答えを、当たらない字の数だけ、写さない）。
+fn replace(haystack: Vec<u8>, needle: &[u8], with: &[u8]) -> Vec<u8> {
+    let Some(first) = find(&haystack, needle, 0) else {
+        return haystack;
+    };
     let mut out = Vec::with_capacity(haystack.len());
-    let mut at = 0;
-    while at < haystack.len() {
-        if haystack[at..].starts_with(needle) {
-            out.extend_from_slice(with);
-            at += needle.len();
-        } else {
-            out.push(haystack[at]);
-            at += 1;
-        }
+    let (mut copied, mut found) = (0, Some(first));
+    while let Some(at) = found {
+        out.extend_from_slice(&haystack[copied..at]);
+        out.extend_from_slice(with);
+        copied = at + needle.len();
+        found = find(&haystack, needle, copied);
     }
+    out.extend_from_slice(&haystack[copied..]);
     out
+}
+
+/// `haystack` の `from` から後ろで、`needle` が始まる、初めの位置。
+fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let first = *needle.first()?;
+    let last = haystack.len().checked_sub(needle.len())?;
+    let mut at = from;
+    while at <= last {
+        // 頭の 1 byte が合う所まで、飛ぶ。
+        at += haystack[at..=last].iter().position(|byte| *byte == first)?;
+        if haystack[at..].starts_with(needle) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
 
 /// capture-ledger の答え（`{"url": "…"}`）から、署名付きの URL を読む。読めなければ `None`。
@@ -706,6 +729,55 @@ mod tests {
         assert_eq!(
             scrub(b"expires in 300 seconds", &url),
             b"expires in 300 seconds"
+        );
+    }
+
+    #[test]
+    fn 長い答えと_欄の多い_url_でも_みな消し_ほかの字は_そのまま残す() {
+        // 欄が 7 つ在る URL（S3 の署名付きの URL の形。作り物）。
+        let signature = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let credential = "AKIAEXAMPLE%2F20261230%2Fus-east-1%2Fs3%2Faws4_request";
+        let query = format!(
+            "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={credential}&X-Amz-Date=20261230T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature={signature}&x-id=GetObject"
+        );
+        let url = format!("http://127.0.0.1:8333/bucket/a.wacz?{query}");
+        // 1 行を丸ごと読む道の上限（4 MiB）ほどの答えの、あちこちに、URL のいろいろな形を置く。
+        let filler = "a".repeat(700 * 1024);
+        let forms = [
+            url.clone(),
+            query.clone(),
+            signature.to_owned(),
+            "AKIAEXAMPLE/20261230/us-east-1/s3/aws4_request".to_owned(),
+            url.replace('&', "\\u0026"),
+            url.replace('/', "\\/"),
+        ];
+        let mut body = String::new();
+        let mut want = String::new();
+        for form in &forms {
+            body.push_str(&format!("{filler}[[{form}]]"));
+            want.push_str(&format!("{filler}[[(signed URL)]]"));
+        }
+        body.push_str(&filler);
+        want.push_str(&filler);
+        assert!(body.len() > 4 * 1024 * 1024);
+        let out = String::from_utf8(scrub(body.as_bytes(), &url)).unwrap();
+        // 秘密の字は、どれも残らず、ほかの字は、1 字も変わらない。
+        assert!(
+            out == want,
+            "消した後の字が、違う（長さ {} と {}）",
+            out.len(),
+            want.len()
+        );
+        // 探す字の頭の byte だけが、何度も出る答え（当たりは無い）も、そのまま。
+        let near =
+            "http://127.0.0.1:8333/bucket/a.wacz?X-Amz-Algorithm=AWS4-HMAC-SHA25".repeat(1000);
+        assert_eq!(scrub(near.as_bytes(), &url), near.as_bytes());
+        // 探す字が、終わりで切れている答えも、そのまま。終わりに在る物は、消す。
+        let cut = &signature[..signature.len() - 1];
+        assert_eq!(scrub(cut.as_bytes(), &url), cut.as_bytes());
+        assert_eq!(
+            scrub(format!("x{signature}").as_bytes(), &url),
+            b"x(signed URL)"
         );
     }
 }
