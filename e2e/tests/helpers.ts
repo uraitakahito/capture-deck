@@ -38,6 +38,9 @@ export async function open(page: Page, url: string, screen: string, view: string
   await expectState(page, 'view', view);
 }
 
+/** 起動の演出が終わるまで待つ（描きの時間を量る前に。演出の間の描きを、量った数に混ぜない）。 */
+export const booted = (page: Page) => expectState(page, 'boot', /^(done|idle)$/);
+
 /** 画面が 2 枚描くまで待つ（受けたキーが、次の 1 枚に効いた後）。 */
 export async function painted(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));

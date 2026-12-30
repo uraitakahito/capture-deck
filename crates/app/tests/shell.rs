@@ -1036,7 +1036,8 @@ fn 起動の演出は_始めた時だけ_1_度出て_押すと終わる() {
     shown.run_steps(3);
     assert_eq!(boot(&shown), "done");
 
-    // 押すと、すぐ終わる（押した事は、下の画面にも届く: 見せ方が替わる）。
+    // 押すと、すぐ終わる。その押しは、演出が受け止めて、下の画面へは渡さない（見せ方は、替わらない）。演出が
+    // 終わった後の押しは、届く。
     let mut app = App::new(Lang::Ja, "/", "");
     app.start_boot();
     let mut shown = fine(app);
@@ -1044,6 +1045,9 @@ fn 起動の演出は_始めた時だけ_1_度出て_押すと終わる() {
     shown.get_by_label("空間").click();
     shown.run_steps(3);
     assert_eq!(boot(&shown), "done");
+    assert_eq!(shown.state().view(), View::Deck);
+    shown.get_by_label("空間").click();
+    shown.run_steps(3);
     assert_eq!(shown.state().view(), View::Space);
 
     // URL の boot=off と、動きを切っている時（端末の「動きを減らす」）は、出ない。

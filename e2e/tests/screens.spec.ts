@@ -1,7 +1,7 @@
 // 画面を、本物のブラウザで起こして見る。server は、サインインの設定なしで起きているので、画面は作り物のデータを出す
 // （capture-ledger には、訊かない）。project（chromium・firefox・webkit）ごとに、同じ試験を流す。
 import { expect, test } from '@playwright/test';
-import { collectProblems, expectState, frameMs, open, painted, renderer, started, state } from './helpers';
+import { booted, collectProblems, expectState, frameMs, open, painted, renderer, started, state } from './helpers';
 
 const VIEWS = ['table', 'deck', 'space'] as const;
 
@@ -30,6 +30,7 @@ test('起きて、3 つの見せ方を描き、描きの時間を言う', async 
     await expectState(page, 'crawls', /^[1-9][0-9]*$/);
     // 作り物のデータには、走っているクロールが在るので、どの見せ方でも、脈を打つ（動きを出している時）。
     await expectState(page, 'pulse', 'on');
+    await booted(page);
     measured[view] = await frameMs(page);
     expect(measured[view], `${view}: 描きの時間が書かれない（描けていない）`).not.toBeNull();
     drawer = await renderer(page);
@@ -47,6 +48,7 @@ test('ページが多い時（作り物の 1,500 枚）も描き、描きの時�
   for (const view of ['deck', 'space'] as const) {
     await open(page, `/crawls?view=${view}&sample=1500`, 'crawls', view);
     await expectState(page, 'pages', '1500');
+    await booted(page);
     measured[view] = await frameMs(page);
     expect(measured[view], `${view}: 描きの時間が書かれない（描けていない）`).not.toBeNull();
   }
@@ -108,8 +110,12 @@ test('起動の演出は、開いた時に 1 度出て、終わる（boot=off �
   // 押すと、すぐ終わる。
   await page.reload();
   await started(page);
-  await page.locator('#screen').click({ position: { x: 640, y: 700 } });
+  // 上の帯を押す: 演出は終わる。見せ方が替わらない事も見る（押した所に、切り替えが在るかは、ここでは決めて
+  // いない。押しを下へ渡さない事は、crates/app の試験が、切り替えを名で引いて見る）。
+  await page.locator('#screen').click({ position: { x: 300, y: 14 } });
   await expectState(page, 'boot', 'done');
+  await painted(page);
+  expect(await state(page, 'view')).toBe('deck');
   // URL で切ると、始めない。
   await open(page, '/crawls?view=deck&boot=off', 'crawls', 'deck');
   await painted(page);

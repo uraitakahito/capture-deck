@@ -165,11 +165,25 @@ pub fn sweep(ctx: &egui::Context, rect: egui::Rect, palette: &Palette, through: 
 
 /// 起動の演出: 地の色の上に、名と、3 つの見せ方の名が、順に灯り、終わりに、下の画面へ溶ける（`through` は、進み。
 /// 0 から 1）。
+///
+/// **押しは、ここで受け止めて、下の画面へ渡さない**: 演出は、初めの 7 割、地の色で画面を覆うので、人は、下のボタンが
+/// 見えない。下には、1 度押すだけで書く頼みを送る物（予定の「いま撮る」など）が在る。
 pub fn boot(ctx: &egui::Context, lang: Lang, through: f32) {
-    use capture_deck_core::view::View;
-    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("fx-boot"));
-    let painter = ctx.layer_painter(layer);
     let rect = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("fx-boot"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            // 画面の全体を、押しを受ける面にする。
+            let (rect, _) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
+            boot_picture(ui.painter(), rect, lang, through);
+        });
+}
+
+/// 起動の演出の絵。
+fn boot_picture(painter: &egui::Painter, rect: egui::Rect, lang: Lang, through: f32) {
+    use capture_deck_core::view::View;
     let deck = crate::theme::of(View::Deck);
     // 終わりの 3 割で、みな薄くして、下の画面へ溶かす。
     let fade = ((1.0 - through) / 0.3).clamp(0.0, 1.0);
