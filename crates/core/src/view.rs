@@ -48,6 +48,14 @@ impl View {
     }
 }
 
+/// URL の `?…` に、`boot=off`（起動の演出を、出さない）が在るか。
+pub fn boot_off_from_search(search: &str) -> bool {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .any(|pair| pair == "boot=off")
+}
+
 /// URL の `?…` の `motion=`（動きを出すか。`on` か `off`）。無い・知らない字なら `None`（端末の好みに従う）。
 /// 同じ名が 2 度在れば、初めの物を読む。
 pub fn motion_from_search(search: &str) -> Option<bool> {
@@ -76,6 +84,15 @@ mod tests {
         for view in View::ALL {
             assert_eq!(View::parse(view.name()), Some(view));
             assert_eq!(View::from_search(&view.search()), Some(view));
+        }
+    }
+
+    #[test]
+    fn 引数から_起動の演出を出さない印を読む() {
+        assert!(boot_off_from_search("?boot=off"));
+        assert!(boot_off_from_search("view=deck&boot=off&motion=on"));
+        for search in ["", "?view=deck", "?boot=on", "?boot=offx", "?xboot=off"] {
+            assert!(!boot_off_from_search(search), "{search}");
         }
     }
 

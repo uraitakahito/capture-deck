@@ -20,6 +20,8 @@ pub const PULSE_SECONDS: f64 = 2.4;
 pub const PULSE_PACE: f64 = 0.15;
 /// 移り（見せ方・画面を替えた時に、上から下へ 1 度走る線）の長さ（秒）。
 pub const SWEEP_SECONDS: f64 = 0.3;
+/// 起動の演出（起きた時に 1 度。名と、3 つの見せ方の名が、順に灯る）の長さ（秒）。
+pub const BOOT_SECONDS: f64 = 1.4;
 /// 1 度の比べで灯す数の上限（何百枚も、1 度に結末が決まった時に、画面中を光らせない）。
 pub const LIT_MAX: usize = 200;
 

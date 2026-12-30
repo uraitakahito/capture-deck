@@ -18,7 +18,7 @@ use capture_deck_core::effect::{self, Lights};
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
-use capture_deck_core::view::{View, motion_from_search};
+use capture_deck_core::view::{View, boot_off_from_search, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
 pub use self::screens::Topic;
@@ -29,6 +29,19 @@ use crate::views::{
     self, ArchivePane, ArchivesPane, Check, CheckPane, Chosen, CrawlPane, Data, Feed, Fx, Panes,
     Prompt, StartPane, Tone,
 };
+
+/// 起動の演出の様子。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Boot {
+    /// 始めていない（外の層が、始めると言っていない）。
+    Idle,
+    /// 次に描く時に、始める。
+    Pending,
+    /// 出している（始めた時刻）。
+    Running(f64),
+    /// 終わった（もう出さない）。
+    Done,
+}
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
@@ -391,6 +404,10 @@ pub struct App {
     swept: Option<f64>,
     /// 効果: 人が、いま選んだ物と、選んだ時刻。
     chosen: Option<(Chosen, f64)>,
+    /// 起動の演出の様子。
+    boot: Boot,
+    /// 起動の演出を、出してよいか（URL に `boot=off` が無い）。
+    boot_allowed: bool,
     /// 卓のコマンドの行。
     prompt: Prompt,
     /// 表の「新しいクロール」の欄。
@@ -469,6 +486,8 @@ impl App {
             scene: None,
             swept: None,
             chosen: None,
+            boot: Boot::Idle,
+            boot_allowed: !boot_off_from_search(search),
             prompt: Prompt::default(),
             form: Form::default(),
             check: Check::None,
@@ -694,6 +713,36 @@ impl App {
     /// 空間で、`index` 番目のページの点を押して選んだのと同じ事をする。
     pub fn pick_page(&mut self, index: usize) {
         self.space.picked = self.data.pages.get(index).map(|page| page.key.clone());
+    }
+
+    /// 起動の演出を始める（外の層が、画面を起こした時に 1 度だけ呼ぶ。端末の好みを渡した後に）。次に描く時から、
+    /// 名と、3 つの見せ方の名が、順に灯る（[`effect::BOOT_SECONDS`]）。押すか、キーを打つと、すぐ終わる。URL に
+    /// `boot=off` が在る時・動きを切っている時・もう 1 度始めた後は、出さない。
+    ///
+    /// この殻を、外の層なしで作った時（試験）は、呼ばない限り、演出は出ない。
+    pub fn start_boot(&mut self) {
+        if self.boot == Boot::Idle && self.boot_allowed {
+            self.boot = Boot::Pending;
+        }
+    }
+
+    /// 起動の演出の進み（0 から 1）。出していなければ `None`。始める時刻は、ここで渡された時刻（描く回の頭）。
+    fn boot_through(&mut self, now: f64) -> Option<f32> {
+        if self.boot == Boot::Pending {
+            self.boot = if self.motion() {
+                Boot::Running(now)
+            } else {
+                Boot::Done
+            };
+        }
+        let Boot::Running(since) = self.boot else {
+            return None;
+        };
+        let through = effect::through(since, effect::BOOT_SECONDS, now).filter(|_| self.motion());
+        if through.is_none() {
+            self.boot = Boot::Done;
+        }
+        through
     }
 
     /// 端末の好みが「動きを減らす」かを渡す（外の層が、起きた時に 1 度）。
@@ -1977,6 +2026,17 @@ impl App {
                 "sweep",
                 if self.swept.is_some() { "on" } else { "off" }.to_owned(),
             ),
+            // 起動の演出の様子。
+            (
+                "boot",
+                match self.boot {
+                    Boot::Idle => "idle",
+                    Boot::Pending => "pending",
+                    Boot::Running(_) => "running",
+                    Boot::Done => "done",
+                }
+                .to_owned(),
+            ),
             (
                 "chosen",
                 match &self.chosen {
@@ -2224,6 +2284,19 @@ impl App {
     pub fn ui(&mut self, ui: &mut Ui) {
         let now = ui.input(|input| input.time);
         let asks = self.tick(now);
+        // 起動の演出: 押すか、キーを打ったら、すぐ終える（押した事は、下の画面にも、そのまま届く）。
+        if matches!(self.boot, Boot::Running(_))
+            && ui.input(|input| {
+                input.pointer.any_pressed()
+                    || input
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            })
+        {
+            self.boot = Boot::Done;
+        }
+        let booting = self.boot_through(now);
         // 見せ方か、画面が替わった: 移りを始める（初めの描きと、動きを切っている時は、始めない）。
         let scene = self.scene();
         if self.scene != Some(scene) {
@@ -2233,7 +2306,7 @@ impl App {
             self.scene = Some(scene);
         }
         // 次に描く時: 訊き直す時と、効果が動く時の、早い方。
-        let waits = [asks, self.effect_wait(now)];
+        let waits = [asks, self.effect_wait(now), booting.map(|_| 0.0)];
         if let Some(wait) = waits.into_iter().flatten().reduce(f64::min) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -2487,6 +2560,10 @@ impl App {
             .and_then(|since| effect::through(since, effect::SWEEP_SECONDS, now))
         {
             views::sweep(ui.ctx(), central.response.rect, palette, through);
+        }
+        // 起動の演出は、いちばん上に描く。
+        if let Some(through) = booting {
+            views::boot(ui.ctx(), self.lang, through);
         }
         // 二度押し（カメラを戻す）は、選びを替えない決め: 1 度目の押しで出した、選びの効果を、消す。
         if restored && matches!(self.chosen, Some((Chosen::Page(_), _))) {

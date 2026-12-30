@@ -1015,6 +1015,49 @@ fn 場面を替えると_移りが_1_度走り_選ぶと_選びの効果が出�
 }
 
 #[test]
+fn 起動の演出は_始めた時だけ_1_度出て_押すと終わる() {
+    let boot = |shown: &Harness<'static, App>| shown.state().status()["boot"].clone();
+    // 外の層が始めなければ、出ない（ほかの試験は、この形）。
+    let shown = fine(App::new(Lang::Ja, "/", ""));
+    assert_eq!(boot(&shown), "idle");
+
+    // 始めると、出る。1.4 秒で、終わる。終わるまで、続けて描く。
+    let mut app = App::new(Lang::Ja, "/", "");
+    app.start_boot();
+    assert_eq!(app.status()["boot"], "pending");
+    let mut shown = fine(app);
+    assert_eq!(boot(&shown), "running");
+    // 演出の下に、画面は、もう在る（演出は、絵として重ねるだけで、部品ではない）。
+    assert_eq!(shown.query_all_by_label("CAPTURE//DECK").count(), 1);
+    shown.run_steps(90);
+    assert_eq!(boot(&shown), "done");
+    // 2 度は、出ない。
+    shown.state_mut().start_boot();
+    shown.run_steps(3);
+    assert_eq!(boot(&shown), "done");
+
+    // 押すと、すぐ終わる（押した事は、下の画面にも届く: 見せ方が替わる）。
+    let mut app = App::new(Lang::Ja, "/", "");
+    app.start_boot();
+    let mut shown = fine(app);
+    assert_eq!(boot(&shown), "running");
+    shown.get_by_label("空間").click();
+    shown.run_steps(3);
+    assert_eq!(boot(&shown), "done");
+    assert_eq!(shown.state().view(), View::Space);
+
+    // URL の boot=off と、動きを切っている時（端末の「動きを減らす」）は、出ない。
+    let mut app = App::new(Lang::Ja, "/", "?boot=off");
+    app.start_boot();
+    assert_eq!(app.status()["boot"], "idle");
+    let mut app = App::new(Lang::Ja, "/", "");
+    app.set_reduced_motion(true);
+    app.start_boot();
+    let shown = fine(app);
+    assert_eq!(boot(&shown), "done");
+}
+
+#[test]
 fn 読み直しで変わった事が_出来事の流れに出る() {
     let mut app = watching(2);
     app.tick(1.0);

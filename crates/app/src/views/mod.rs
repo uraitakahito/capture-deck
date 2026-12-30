@@ -163,6 +163,53 @@ pub fn sweep(ctx: &egui::Context, rect: egui::Rect, palette: &Palette, through: 
     }
 }
 
+/// 起動の演出: 地の色の上に、名と、3 つの見せ方の名が、順に灯り、終わりに、下の画面へ溶ける（`through` は、進み。
+/// 0 から 1）。
+pub fn boot(ctx: &egui::Context, lang: Lang, through: f32) {
+    use capture_deck_core::view::View;
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fx-boot"));
+    let painter = ctx.layer_painter(layer);
+    let rect = ctx.content_rect();
+    let deck = crate::theme::of(View::Deck);
+    // 終わりの 3 割で、みな薄くして、下の画面へ溶かす。
+    let fade = ((1.0 - through) / 0.3).clamp(0.0, 1.0);
+    painter.rect_filled(rect, 0.0, deck.bg.gamma_multiply(fade));
+    // `from` から `from + over` の間に、0 から 1 へ上がる値。
+    let rise = |from: f32, over: f32| ((through - from) / over).clamp(0.0, 1.0);
+    let center = rect.center();
+    // 名: 初めの 2 割で、浮かび上がる。
+    painter.text(
+        center + egui::vec2(0.0, -34.0),
+        egui::Align2::CENTER_CENTER,
+        text::BRAND,
+        egui::FontId::monospace(40.0),
+        deck.accent.gamma_multiply(rise(0.0, 0.2) * fade),
+    );
+    // 名の下の線: 中から、左右へ伸びる。
+    let half = 190.0 * rise(0.1, 0.35);
+    painter.hline(
+        (center.x - half)..=(center.x + half),
+        center.y,
+        egui::Stroke::new(1.5, deck.line.gamma_multiply(fade)),
+    );
+    // 3 つの見せ方の名: 左から、順に灯る（灯った時に、いちど明るくなって、その見せ方の色に落ち着く）。
+    for (index, view) in View::ALL.into_iter().enumerate() {
+        let palette = crate::theme::of(view);
+        let lit = rise(0.25 + 0.13 * index as f32, 0.12);
+        let color = deck
+            .mute
+            .gamma_multiply(0.45)
+            .lerp_to_gamma(palette.accent, lit);
+        painter.text(
+            center + egui::vec2((index as f32 - 1.0) * 130.0, 36.0),
+            egui::Align2::CENTER_CENTER,
+            text::view_name(lang, view),
+            egui::FontId::proportional(20.0),
+            color.gamma_multiply(fade),
+        );
+    }
+}
+
 /// 人が選んだ物（鍵で言う）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Chosen {
