@@ -3120,6 +3120,61 @@ fn 空間で_二度押しでカメラを戻しても_選びは残る() {
 }
 
 #[test]
+fn 空間の選びの効果は_点を押して選んだ時だけ出て_二度押しで戻した時は出ない() {
+    let picked = |harness: &Harness<'static, App>| harness.state().status()["picked"].clone();
+    let chosen = |harness: &Harness<'static, App>| harness.state().status()["chosen"].clone();
+    // 動きを出して開く（選びの効果は、動きを切ると出ない）。1 回で進む時は、短くする（0.05 秒）。
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.05)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, app: &mut App| app.ui(ui),
+            App::new(Lang::Ja, "/crawls", "?view=space&pick=3"),
+        );
+    harness.run_steps(3);
+    let before = picked(&harness);
+    assert!(!before.is_empty());
+    assert_eq!(chosen(&harness), "");
+    // 点の無い所を、二度押す: 1 度目で解けた選びが、2 度目で戻る。選びの効果は、出ない。
+    let empty = egui::pos2(640.0, 150.0);
+    harness.hover_at(empty);
+    harness.run_steps(1);
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(
+        (picked(&harness), chosen(&harness)),
+        (String::new(), String::new())
+    );
+    press_at(&harness, empty);
+    harness.run_steps(1);
+    assert_eq!(
+        (picked(&harness), chosen(&harness)),
+        (before, String::new())
+    );
+
+    // 点を押して選ぶと、出る（点の場所は、枠の中を、間を置いて押して探す。間を空けるので、二度押しには成らない）。
+    harness.run_steps(20);
+    let mut found = false;
+    'grid: for y in (200..700).step_by(40) {
+        for x in (250..1050).step_by(40) {
+            let at = egui::pos2(x as f32, y as f32);
+            harness.hover_at(at);
+            harness.run_steps(1);
+            let was = picked(&harness);
+            press_at(&harness, at);
+            harness.run_steps(4);
+            if !picked(&harness).is_empty() && picked(&harness) != was {
+                found = true;
+                break 'grid;
+            }
+        }
+    }
+    assert!(found, "押して選べる点が、見つからない");
+    assert_eq!(chosen(&harness), "page");
+}
+
+#[test]
 fn 空間で_ページを選ぶと_カードに出し_解ける() {
     let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
     // 選んでいない時は、ページのカードは出ない。

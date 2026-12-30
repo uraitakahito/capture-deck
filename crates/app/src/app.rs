@@ -1891,7 +1891,6 @@ impl App {
         std::mem::take(&mut self.effects)
     }
 
-    /// 画面の様子（`<body>` の `data-` に書く。ブラウザの試験が読む）。
     /// 今の画面の名（画面の様子の欄 `screen` の値）。
     fn screen_name(&self) -> &'static str {
         match &self.screen {
@@ -1925,6 +1924,7 @@ impl App {
         (self.shown_view(), screen)
     }
 
+    /// 画面の様子（`<body>` の `data-` に書く。ブラウザの試験が読む）。
     pub fn status(&self) -> BTreeMap<&'static str, String> {
         let screen = self.screen_name();
         let session = match self.session {
@@ -2336,8 +2336,8 @@ impl App {
             crawls: &lit.1,
             chosen: lit.2.as_ref(),
         };
-        // 空間で、選んだページが替わったかを、描いた後に見る（選びの効果）。
-        let picked_before = self.space.picked.clone();
+        // 空間で、人が、点を押して選んだページ（選びの効果）と、二度押しで、選びを戻したか。
+        let (mut picked_page, mut restored) = (None, false);
         let central = CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
@@ -2460,6 +2460,7 @@ impl App {
                     let state = &mut self.space;
                     let acts = views::space::show(ui, self.lang, palette, &self.data, state, &fx);
                     pressed = acts.chosen;
+                    (picked_page, restored) = (acts.picked, acts.restored);
                     // 「表で開く」: 同じクロールのまま、見せ方を表に替える（上の帯で、表を選んだのと同じ）。
                     if acts.table {
                         chosen = View::Table;
@@ -2487,11 +2488,12 @@ impl App {
         {
             views::sweep(ui.ctx(), central.response.rect, palette, through);
         }
-        if motion
-            && self.space.picked != picked_before
-            && let Some(page) = &self.space.picked
-        {
-            self.chosen = Some((Chosen::Page(page.clone()), now));
+        // 二度押し（カメラを戻す）は、選びを替えない決め: 1 度目の押しで出した、選びの効果を、消す。
+        if restored && matches!(self.chosen, Some((Chosen::Page(_), _))) {
+            self.chosen = None;
+        }
+        if let Some(page) = picked_page.filter(|_| motion) {
+            self.chosen = Some((Chosen::Page(page), now));
             ui.ctx().request_repaint();
         }
         if entered {
