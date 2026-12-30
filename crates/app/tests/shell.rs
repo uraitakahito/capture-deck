@@ -5363,3 +5363,44 @@ fn 表のクロールの画面と_空間の選んだページから_リンクの
     app.pick_page(1);
     assert!(harness(app).query_by_label("リンクの構成で開く").is_none());
 }
+
+#[test]
+fn リンクの構成は_クロールが走り終えたら_終わりの形を_もう_1_度だけ読む() {
+    let mut app = App::new(Lang::Ja, &format!("/links/{LINKS_CRAWL}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.take_effects();
+    app.tick(1.0);
+    let first = link_reads(&mut app);
+    app.tell(read_answer(Topic::Links, first[0].1, Ok(structure_json())));
+    // 構成を読んだ後、次の読み直し（5 秒の後）の前に、クロールが終わった（一覧が、そう言う）。
+    app.tick(3.0);
+    assert_eq!(link_reads(&mut app), []);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(4.0);
+    let last = link_reads(&mut app);
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].0, Topic::Links);
+    app.tell(read_answer(Topic::Links, last[0].1, Ok(structure_json())));
+    // その後は、読み直さない。
+    app.tick(60.0);
+    assert_eq!(link_reads(&mut app), []);
+
+    // 答えを待つ間に終わった時も、待っていた答えは、途中の物かもしれないので、読み直す（前の番号の答えは、受けない）。
+    let mut app = App::new(Lang::Ja, &format!("/links/{LINKS_CRAWL}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.take_effects();
+    app.tick(1.0);
+    let first = link_reads(&mut app);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(2.0);
+    let again = link_reads(&mut app);
+    assert_eq!(again.len(), 1);
+    app.tell(read_answer(Topic::Links, first[0].1, Ok(structure_json())));
+    assert_eq!(app.status()["links"], "asking");
+    app.tell(read_answer(Topic::Links, again[0].1, Ok(structure_json())));
+    assert_eq!(app.status()["links"], "4");
+}

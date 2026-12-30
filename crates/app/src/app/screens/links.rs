@@ -3,7 +3,7 @@
 //! 読むのは 2 つ: クロール 1 本の構成（開いた時。**そのクロールが走っている間だけ**、間を置いて読み直す）と、選んだ
 //! ページの出入りのリンク（ページを選んだ時。構成を読み直したら、捨てて読み直す。capture-workbench と同じ）。
 //! クロールが走っているかは、クロールの一覧（殻が、もう間を置いて読んでいる）で見る。一覧に無いクロールは、開いた時に
-//! 1 度だけ読む。
+//! 1 度だけ読む。走り終えたのを見たら、終わりの形を、もう 1 度だけ読む（卓と空間の、同じ答えの読みと、同じ決め）。
 //!
 //! ページを選ぶと、URL を、そのページの形に書き替える（履歴は増やさない。capture-workbench と同じ）。
 use std::collections::BTreeSet;
@@ -44,6 +44,8 @@ pub struct Links {
     settled: bool,
     /// 構成を、最後に訊いた時刻（起きてからの秒）。
     asked_at: Option<f64>,
+    /// 前に見た時、このクロールは、走っていた（走り終えたのを見たら、終わりの形を、もう 1 度だけ読む）。
+    was_running: bool,
     pub acts: Acts,
 }
 
@@ -98,6 +100,13 @@ impl App {
         if running && !screen.list.waiting() && due.is_some_and(|due| due <= now) {
             screen.list.refresh();
         }
+        // 走り終えたのを見た: 終わりの形を、もう 1 度だけ読む。走っているかは、別の時計（クロールの一覧）で知るので、
+        // 最後に読んだ構成は、走っている途中の物かもしれない（撮り終えたページが「まだ」のまま、数も途中のまま残る）。
+        // 答えを待つ間に終わった時も、その答えは、途中の物かもしれないので、読み直す。
+        if screen.was_running && !running {
+            screen.list.refresh();
+        }
+        screen.was_running = running;
         if screen.list.due() {
             match links::list_path(&screen.crawl) {
                 Some(target) => {
