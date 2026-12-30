@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{Acts, Data, Feed, Prompt, Tone, density, page_color, state_color, tag_text};
+use super::{Acts, Data, Feed, Fx, Prompt, Tone, density, page_color, state_color, tag_text};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -33,7 +33,7 @@ pub fn show(
     data: &Data,
     feed: &Feed,
     prompt: &mut Prompt,
-    motion: bool,
+    fx: &Fx,
 ) -> Acts {
     let watched = data.watched_index();
     let mut acts = Acts::default();
@@ -43,7 +43,7 @@ pub fn show(
             ui.label(RichText::new("QUEUE").color(palette.accent).small());
             ScrollArea::vertical().show(ui, |ui| {
                 for (index, crawl) in data.crawls.iter().enumerate() {
-                    if queue_tile(ui, lang, palette, crawl, Some(index) == watched) {
+                    if queue_tile(ui, lang, palette, crawl, Some(index) == watched, fx) {
                         acts.chosen = Some(index);
                     }
                 }
@@ -53,7 +53,7 @@ pub fn show(
         .default_size(230.0)
         .show(ui, |ui| {
             if let Some(crawl) = data.watched() {
-                gauges(ui, lang, palette, data, crawl);
+                gauges(ui, lang, palette, data, crawl, fx);
                 ui.separator();
             }
             feed_rows(ui, lang, palette, feed);
@@ -102,8 +102,11 @@ pub fn show(
     if let Some(crawl) = data.watched() {
         ui.vertical_centered(|ui| {
             ui.heading(
-                RichText::new(text::crawl_state(lang, crawl.state))
-                    .color(state_color(palette, crawl.state)),
+                RichText::new(text::crawl_state(lang, crawl.state)).color(fx.state(
+                    crawl,
+                    state_color(palette, crawl.state),
+                    palette.fg,
+                )),
             );
             ui.label(
                 RichText::new(format!(
@@ -117,12 +120,19 @@ pub fn show(
             );
         });
     }
-    ring(ui, lang, palette, data, motion);
+    ring(ui, lang, palette, data, fx);
     acts
 }
 
 /// クロールの列の 1 つ。`watched` なら、見ているクロールとして灯す。押されたら `true`。
-fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, watched: bool) -> bool {
+fn queue_tile(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    crawl: &Crawl,
+    watched: bool,
+    fx: &Fx,
+) -> bool {
     let host = crawl.origin.split('/').next().unwrap_or(&crawl.origin);
     let color = if watched { palette.accent } else { palette.fg };
     let pressed = ui
@@ -137,7 +147,7 @@ fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, watched
             "{} · {pages}",
             text::crawl_state(lang, crawl.state)
         ))
-        .color(state_color(palette, crawl.state))
+        .color(fx.state(crawl, state_color(palette, crawl.state), palette.fg))
         .small(),
     );
     ui.separator();
@@ -146,13 +156,19 @@ fn queue_tile(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, watched
 
 /// 計器: 見ているクロールの数。取れた・取れず・待ち・リンクは、クロールの一覧の数（capture-ledger が数えた物）。
 /// 「取らない」は、ページを読めている時だけ、ページから数える（一覧には、その数が無い）。
-fn gauges(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, crawl: &Crawl) {
+fn gauges(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, crawl: &Crawl, fx: &Fx) {
     ui.label(
         RichText::new(format!("GAUGES / {}", crawl.id))
             .color(palette.accent)
             .small(),
     );
-    let big = |value: u32, color: Color32| RichText::new(value.to_string()).color(color).size(34.0);
+    // 数が動いた時は、数の字を、見せ方の色へ寄せて灯す。
+    let lit = fx.crawl(&crawl.key);
+    let big = |value: u32, color: Color32| {
+        RichText::new(value.to_string())
+            .color(color.lerp_to_gamma(palette.accent, lit))
+            .size(34.0)
+    };
     for (name, value, color) in [
         (
             t(lang, "取れたページ", "Captured"),
@@ -224,7 +240,8 @@ const HOVER_REACH: f32 = 14.0;
 ///
 /// ページが多い時は、点・線・光を、数に合わせて細く薄くする（[`density`]）。点に寄せると、そのページのラベル（結末と URL）を
 /// 出す。寄せていない時は、取れなかったページの初めの 1 つのラベルを出す。
-fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
+fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, fx: &Fx) {
+    let motion = fx.motion;
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let rect = response.rect;
     let rings = data.spots.iter().map(|spot| spot.ring).max().unwrap_or(0);
@@ -304,7 +321,14 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
             (_, PageState::Captured) => (20.0 * dense, palette.ok, 0.5 * dense),
             (_, PageState::Pending | PageState::Skipped) => continue,
         };
-        sparks.add(at(index), reach, color, strength);
+        // 結末が決まったばかりのページは、光を、広く強くする。
+        let lit = fx.page(&page.key);
+        sparks.add(
+            at(index),
+            reach * (1.0 + lit),
+            color,
+            (strength + 0.6 * lit).min(1.0),
+        );
     }
     sparks.paint(&painter);
     // ページの点。
@@ -321,6 +345,15 @@ fn ring(ui: &mut Ui, lang: Lang, palette: &Palette, data: &Data, motion: bool) {
             page_color(palette, page.state)
         };
         painter.circle_filled(at(index), radius_of(index), color);
+        // 結末が決まったばかりのページは、輪が、広がりながら消える。
+        let lit = fx.page(&page.key);
+        if lit > 0.0 {
+            painter.circle_stroke(
+                at(index),
+                radius_of(index) + 16.0 * (1.0 - lit),
+                Stroke::new(1.5, color.gamma_multiply(lit)),
+            );
+        }
     }
     // ラベル: 点に寄せていれば、いちばん近いページ。寄せていなければ、取れなかったページの初めの 1 つ。
     let hovered = response.hover_pos().and_then(|pointer| {

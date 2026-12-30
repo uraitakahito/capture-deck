@@ -14,6 +14,7 @@ use capture_deck_core::archives::{self, Archive, Conditions, Next};
 use capture_deck_core::check;
 use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mistake, Start};
 use capture_deck_core::crawl::CrawlState;
+use capture_deck_core::effect::{self, Lights};
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
@@ -25,7 +26,7 @@ use self::screens::{Screens, Source};
 use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{
-    self, ArchivePane, ArchivesPane, Check, CheckPane, CrawlPane, Data, Feed, Panes, Prompt,
+    self, ArchivePane, ArchivesPane, Check, CheckPane, CrawlPane, Data, Feed, Fx, Panes, Prompt,
     StartPane, Tone,
 };
 
@@ -382,6 +383,9 @@ pub struct App {
     sent_to_sign_in: bool,
     /// 出来事の流れ（読み直しの前と後を比べて、溜める）。
     feed: Feed,
+    /// 効果: 結末が決まって、灯っているページと、動いて、灯っているクロール（動きを切っている間は、灯さない）。
+    lit_pages: Lights,
+    lit_crawls: Lights,
     /// 卓のコマンドの行。
     prompt: Prompt,
     /// 表の「新しいクロール」の欄。
@@ -455,6 +459,8 @@ impl App {
             troubles: Troubles::default(),
             sent_to_sign_in: false,
             feed: Feed::default(),
+            lit_pages: Lights::default(),
+            lit_crawls: Lights::default(),
             prompt: Prompt::default(),
             form: Form::default(),
             check: Check::None,
@@ -690,6 +696,39 @@ impl App {
     /// 動き（空間の自動の回り・卓の掃く線）を出すか。人が決めていれば、その値。決めていなければ、端末の好み。
     pub fn motion(&self) -> bool {
         self.motion_set.unwrap_or(!self.reduced)
+    }
+
+    /// 脈を打つ物が、今の画面に在るか: 動きを出していて、走っているクロールが在り、クロールを出す画面（卓・空間と、表の
+    /// クロールの画面）を見ている。
+    fn pulsing(&self) -> bool {
+        let shown = match self.shown_view() {
+            View::Deck | View::Space => true,
+            View::Table => matches!(self.screen, Some(Screen::Crawls | Screen::Crawl(_))),
+        };
+        shown
+            && self.motion()
+            && self
+                .data
+                .crawls
+                .iter()
+                .any(|crawl| crawl.state == CrawlState::Running)
+    }
+
+    /// 効果のために、次に描くまでの間（秒）。灯っている物が在る間は、続けて描く（0）。脈だけなら、[`effect::PULSE_PACE`]
+    /// おき（毎回は、描かない）。動く効果が無ければ、`None`（描き直しを、頼まない）。動きを切っている時は、灯っている
+    /// 物を消す。答えで灯した物は、ここで渡された時刻に灯る。
+    pub fn effect_wait(&mut self, now: f64) -> Option<f64> {
+        if !self.motion() {
+            self.lit_pages.clear();
+            self.lit_crawls.clear();
+            return None;
+        }
+        let (pages, crawls) = (self.lit_pages.any(now), self.lit_crawls.any(now));
+        if pages || crawls {
+            Some(0.0)
+        } else {
+            self.pulsing().then_some(effect::PULSE_PACE)
+        }
     }
 
     /// 動きを出すかを、切り替える。端末の好みと同じ値に戻った時は、決めていない形に戻す（URL に書かない）。
@@ -958,6 +997,10 @@ impl App {
                                 .map(|crawl| crawl.key.as_str());
                             let events = events::crawls(&self.data.crawls, &crawls, watched);
                             self.feed.push(self.now, events);
+                            if self.motion() {
+                                self.lit_crawls
+                                    .light(effect::moved(&self.data.crawls, &crawls));
+                            }
                         }
                         self.data.set_crawls(crawls);
                         self.troubles.crawls = None;
@@ -998,6 +1041,10 @@ impl App {
                         if self.data.pages_of.as_deref() == Some(crawl.as_str()) {
                             let events = events::pages(&self.data.pages, &pages);
                             self.feed.push(self.now, events);
+                            if self.motion() {
+                                self.lit_pages
+                                    .light(effect::settled(&self.data.pages, &pages));
+                            }
                         }
                         self.data.set_pages(&crawl, pages);
                         self.data
@@ -1878,6 +1925,15 @@ impl App {
                 "motion",
                 if self.motion() { "on" } else { "off" }.to_owned(),
             ),
+            // 効果: 灯っている物の数（ページとクロール）と、脈を打つ物が在るか。
+            (
+                "lit",
+                (self.lit_pages.count(self.now) + self.lit_crawls.count(self.now)).to_string(),
+            ),
+            (
+                "pulse",
+                if self.pulsing() { "on" } else { "off" }.to_owned(),
+            ),
             // 空間のカメラ: 縦の軸の回りの角・見下ろす角・寄り（枠に収まる離れに掛ける数）。
             (
                 "camera",
@@ -2115,7 +2171,9 @@ impl App {
     /// 描く。時も進める（訊き直す時が来たら、頼みを積み、次の時に描き直しを頼む）。
     pub fn ui(&mut self, ui: &mut Ui) {
         let now = ui.input(|input| input.time);
-        if let Some(wait) = self.tick(now) {
+        // 次に描く時: 訊き直す時と、効果が動く時の、早い方。
+        let waits = [self.tick(now), self.effect_wait(now)];
+        if let Some(wait) = waits.into_iter().flatten().reduce(f64::min) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
@@ -2202,6 +2260,17 @@ impl App {
         // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
         let mut recheck = false;
         let mut link = None;
+        // 灯っている物は、描く間だけ、殻から取り出して渡す（描く所は、殻の、ほかの欄を書き替える）。描いた後に、戻す。
+        let lit = (
+            std::mem::take(&mut self.lit_pages),
+            std::mem::take(&mut self.lit_crawls),
+        );
+        let fx = Fx {
+            now,
+            motion,
+            pages: &lit.0,
+            crawls: &lit.1,
+        };
         CentralPanel::default().show(ui, |ui| match &self.screen {
             Some(screen) => match view {
                 View::Table => {
@@ -2290,6 +2359,7 @@ impl App {
                             Session::Checking | Session::Unknown => Source::Unknown,
                         },
                         offset: self.calendar.offset,
+                        fx,
                     };
                     let acts =
                         views::table::show(ui, self.lang, palette, &self.data, screen, panes);
@@ -2314,15 +2384,14 @@ impl App {
                         &self.data,
                         &self.feed,
                         &mut self.prompt,
-                        motion,
+                        &fx,
                     );
                     pressed = acts.chosen;
                     entered = acts.entered;
                 }
                 View::Space => {
                     let state = &mut self.space;
-                    let acts =
-                        views::space::show(ui, self.lang, palette, &self.data, state, motion);
+                    let acts = views::space::show(ui, self.lang, palette, &self.data, state, &fx);
                     pressed = acts.chosen;
                     // 「表で開く」: 同じクロールのまま、見せ方を表に替える（上の帯で、表を選んだのと同じ）。
                     if acts.table {
@@ -2343,6 +2412,7 @@ impl App {
                 ui.label(text::lost(self.lang));
             }
         });
+        (self.lit_pages, self.lit_crawls) = lit;
         if entered {
             self.submit();
             // 送らなかった時（読めない命令・使い方）は、続けて打てるように、行へ戻す。送った時は、答えを受けてから戻す

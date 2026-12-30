@@ -7,6 +7,7 @@ use capture_deck_app::{
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
+use capture_deck_core::effect::{LIT_SECONDS, PULSE_PACE};
 use capture_deck_core::schedules::Action;
 use capture_deck_core::screen::Profile;
 use capture_deck_core::view::View;
@@ -844,6 +845,113 @@ fn 表の行で選んだクロールは_卓でも見ているクロールにな�
     harness.get_by_label("卓").click();
     harness.run_steps(3);
     harness.get_by_label("GAUGES / 00000001");
+}
+
+/// 効果の様子（灯っている数・脈を打つ物が在るか）。
+fn fx(app: &App) -> (String, String) {
+    let status = app.status();
+    (status["lit"].clone(), status["pulse"].clone())
+}
+
+/// 見ているクロール（頭）の、ページの構成の答え。
+fn links_answer(children: usize) -> Answer {
+    Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(links_json(children)),
+    }
+}
+
+#[test]
+fn 読み直しで決まったページと_動いたクロールが_灯って_落ち着く() {
+    let mut app = watching(2);
+    app.tick(1.0);
+    app.tell(links_answer(4));
+    // 初めて読んだページは、灯さない。走っているクロールが在るので、脈を打つ（決めた間でだけ、描き直す）。
+    assert_eq!(fx(&app), ("0".to_owned(), "on".to_owned()));
+    assert_eq!(app.effect_wait(1.0), Some(PULSE_PACE));
+    // 結末が決まったページ（取れた 1 枚）が灯る。新しい待ちの 1 枚は、灯さない。
+    app.tick(63.0);
+    app.tell(links_answer(6));
+    assert_eq!(fx(&app).0, "1");
+    // 灯る時刻は、次に描く時の時刻（答えを受けた時に持っていた、前の時刻ではない）。灯っている間は、続けて描く。
+    assert_eq!(app.effect_wait(70.0), Some(0.0));
+    assert_eq!(app.effect_wait(70.0 + LIT_SECONDS - 0.01), Some(0.0));
+    // 落ち着いたら、脈の間に戻る。
+    assert_eq!(app.effect_wait(70.0 + LIT_SECONDS), Some(PULSE_PACE));
+    assert_eq!(fx(&app).0, "0");
+    // クロールが終わった: そのクロールが灯り、走っている物が無くなったので、脈は止まる。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    assert_eq!(fx(&app), ("1".to_owned(), "off".to_owned()));
+    assert_eq!(app.effect_wait(80.0), Some(0.0));
+    // 落ち着いた後は、描き直しを頼まない。
+    assert_eq!(app.effect_wait(80.0 + LIT_SECONDS), None);
+    // 変わっていなければ、灯さない。
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
+    app.tell(links_answer(6));
+    assert_eq!(fx(&app).0, "0");
+    assert_eq!(app.effect_wait(90.0), None);
+}
+
+#[test]
+fn 動きを切ると_灯さず_脈も打たない() {
+    // URL の motion=off で開いた画面。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=deck&motion=off");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(2))));
+    app.tick(1.0);
+    app.tell(links_answer(4));
+    app.tick(63.0);
+    app.tell(links_answer(6));
+    assert_eq!(fx(&app), ("0".to_owned(), "off".to_owned()));
+    assert_eq!(app.effect_wait(70.0), None);
+
+    // 灯っている間に、上の帯で切ると、消える。入れ直しても、戻らない。
+    let mut app = watching(2);
+    app.tick(1.0);
+    app.tell(links_answer(4));
+    app.tick(63.0);
+    app.tell(links_answer(6));
+    assert_eq!(fx(&app), ("1".to_owned(), "on".to_owned()));
+    let mut shown = harness(app);
+    shown.get_by_label("動き").click();
+    shown.run_steps(3);
+    assert_eq!(fx(shown.state()), ("0".to_owned(), "off".to_owned()));
+    shown.get_by_label("動き").click();
+    shown.run_steps(3);
+    assert_eq!(fx(shown.state()), ("0".to_owned(), "on".to_owned()));
+}
+
+#[test]
+fn 脈は_クロールを出す画面でだけ打ち_灯っている物は_どの見せ方でも描ける() {
+    // 表: クロールの画面では打つ。アーカイブの画面では、打たない（走っているクロールが在っても）。
+    assert_eq!(fx(&table_live(1)).1, "on");
+    let mut app = App::new(Lang::Ja, "/archives", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    assert_eq!(fx(&app).1, "off");
+    assert_eq!(app.effect_wait(5.0), None);
+    // 走っているクロールが無ければ、打たない。
+    let mut app = watching(1);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    assert_eq!(fx(&app).1, "off");
+
+    // ページとクロールが灯っている間に、卓・空間・表を描く。
+    let mut app = watching(2);
+    app.tick(1.0);
+    app.tell(links_answer(4));
+    app.tick(63.0);
+    app.tell(links_answer(6));
+    let mut more = serde_json::from_str::<serde_json::Value>(&crawls_json(2)).unwrap();
+    more["crawls"][0]["pagesCaptured"] = serde_json::json!(11);
+    app.tell(Answer::Crawls(Ok(more.to_string())));
+    assert_eq!(fx(&app).0, "2");
+    let mut shown = harness(app);
+    shown.get_by_label("GAUGES / 00000000");
+    for view in ["空間", "表"] {
+        shown.get_by_label(view).click();
+        shown.run_steps(3);
+    }
+    shown.get_by_label("DETAIL / 00000000");
 }
 
 #[test]

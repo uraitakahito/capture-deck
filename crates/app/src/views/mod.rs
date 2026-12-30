@@ -19,6 +19,7 @@ pub mod wacz;
 use std::collections::VecDeque;
 
 use capture_deck_core::crawl::{Crawl, CrawlState, Page, PageState, StateKind};
+use capture_deck_core::effect::{self, Lights};
 use capture_deck_core::events::Event;
 use capture_deck_core::ring::{self, Spot};
 use egui::Color32;
@@ -121,6 +122,56 @@ pub struct Panes<'a> {
     pub source: crate::app::screens::Source,
     /// その時刻の、端末の暦の UTC からのずれ（分。クロールの一覧の「始めた時刻」に使う）。
     pub offset: fn(i64) -> i32,
+    /// 効果（灯る・脈）。
+    pub fx: Fx<'a>,
+}
+
+/// 効果（灯る・脈）を、view に渡す形。動きを切っている時は、どの値も 0（view は、色と字だけで言う）。
+#[derive(Clone, Copy)]
+pub struct Fx<'a> {
+    /// 今の時刻（画面が起きてからの秒）。
+    pub now: f64,
+    /// 動きを出すか。
+    pub motion: bool,
+    /// 結末が決まって、灯っているページ（鍵は、ページの鍵）。
+    pub pages: &'a Lights,
+    /// 動いて、灯っているクロール（鍵は、クロールの鍵）。
+    pub crawls: &'a Lights,
+}
+
+impl Fx<'_> {
+    /// そのページの、灯る明るさ（0 から 1）。
+    pub fn page(&self, key: &str) -> f32 {
+        if self.motion {
+            self.pages.level(key, self.now)
+        } else {
+            0.0
+        }
+    }
+
+    /// そのクロールの、灯る明るさ（0 から 1）。
+    pub fn crawl(&self, key: &str) -> f32 {
+        if self.motion {
+            self.crawls.level(key, self.now)
+        } else {
+            0.0
+        }
+    }
+
+    /// 走っている物の、脈の強さ（0 から 1）。`running` でなければ、動きを切っていれば、脈を打たない（`None`）。
+    pub fn pulse(&self, running: bool) -> Option<f32> {
+        (self.motion && running).then(|| effect::pulse(self.now))
+    }
+
+    /// クロールの様子の字の色: 走っていれば、脈を打ち（明るさが、6 割から 10 割を行き来する）、動いた時は、字の色
+    /// （`bright`）へ寄せて灯す。
+    pub fn state(&self, crawl: &Crawl, color: Color32, bright: Color32) -> Color32 {
+        let color = match self.pulse(crawl.state == CrawlState::Running) {
+            Some(pulse) => color.gamma_multiply(0.6 + 0.4 * pulse),
+            None => color,
+        };
+        color.lerp_to_gamma(bright, self.crawl(&crawl.key))
+    }
 }
 
 /// 表の「検証」の画面に渡す物。
@@ -501,6 +552,16 @@ mod tests {
     use super::*;
     use crate::theme;
 
+    /// 動きを出している時の効果（灯っている物は、渡された物）。
+    fn moving(lights: &Lights) -> Fx<'_> {
+        Fx {
+            now: 1.0,
+            motion: true,
+            pages: lights,
+            crawls: lights,
+        }
+    }
+
     /// 親の番号が決まりに合わない（範囲の外・自分自身・自分より後ろ・無い）ページの並び。
     fn broken() -> Vec<Page> {
         let page = |parent, depth, state| Page {
@@ -531,8 +592,17 @@ mod tests {
         let palette = theme::of(capture_deck_core::view::View::Deck);
         let mut prompt = Prompt::default();
         let feed = Feed::default();
+        let lights = Lights::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt, true);
+            deck::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &feed,
+                &mut prompt,
+                &moving(&lights),
+            );
         });
         egui::__run_test_ui(|ui| {
             space::show(
@@ -541,7 +611,7 @@ mod tests {
                 palette,
                 &data,
                 &mut space::SpaceState::default(),
-                true,
+                &moving(&lights),
             );
         });
     }
@@ -628,8 +698,17 @@ mod tests {
         let palette = theme::of(capture_deck_core::view::View::Space);
         let mut prompt = Prompt::default();
         let feed = Feed::default();
+        let lights = Lights::default();
         egui::__run_test_ui(|ui| {
-            deck::show(ui, Lang::Ja, palette, &data, &feed, &mut prompt, true);
+            deck::show(
+                ui,
+                Lang::Ja,
+                palette,
+                &data,
+                &feed,
+                &mut prompt,
+                &moving(&lights),
+            );
         });
         egui::__run_test_ui(|ui| {
             space::show(
@@ -638,7 +717,7 @@ mod tests {
                 palette,
                 &data,
                 &mut space::SpaceState::default(),
-                true,
+                &moving(&lights),
             );
         });
         egui::__run_test_ui(|ui| {
@@ -686,6 +765,7 @@ mod tests {
                     screens: &mut crate::app::screens::Screens::default(),
                     source: crate::app::screens::Source::Sample,
                     offset: |_| 0,
+                    fx: moving(&lights),
                 },
             );
         });
