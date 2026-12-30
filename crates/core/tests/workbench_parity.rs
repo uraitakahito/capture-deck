@@ -12,6 +12,9 @@
 //!
 //! 検証の報告の決め（結論・帯・rule の束ね方・指摘の数の字・印・指摘の場所の字）も、`public/check.js` と並べる。
 //!
+//! WACZ の中身の画面の決め（木と罫線・印・大きさの字・圧縮の名・レコードの種別と数・索引の行から取る位置・画面の
+//! URL）も、`public/wacz-view.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -31,6 +34,7 @@ use capture_deck_core::reading;
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
+use capture_deck_core::wacz;
 use serde_json::{Value, json};
 
 /// capture-workbench の checkout の場所。渡されていなければ `None`（CI では、渡されていなければ落とす）。
@@ -2225,4 +2229,269 @@ fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の�
     assert_eq!(json!(lines), workbench["lines"]);
     // 一覧の答え: 読めた一覧・古い capture-ledger の 404（空に読む）・道の無い 404 と、形の違う 200（読めない）。
     assert_eq!(workbench["answers"], json!([3, 0, null, null]));
+}
+
+#[test]
+fn wacz_の中身の_木_印_字_種別_位置_url_は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    // 中のファイル（path は、小文字・数字・`-`・`.`・`/` だけ。その範囲では、並びが同じ）。
+    let entry = |path: &str, present: bool, by: Value, issues: Value| json!({ "path": path, "present": present, "uncompressedSize": 10, "expectedBy": by, "issues": issues });
+    let entries = json!([
+        entry(
+            "pages/pages.jsonl",
+            true,
+            json!(["datapackage", "wacz-spec"]),
+            json!([])
+        ),
+        entry(
+            "datapackage.json",
+            true,
+            json!(["wacz-spec"]),
+            json!([{ "rule": "r", "severity": "info" }])
+        ),
+        entry(
+            "archive/data.warc.gz",
+            true,
+            json!(["datapackage"]),
+            json!([])
+        ),
+        entry(
+            "archive/data-2.warc.gz",
+            true,
+            json!([]),
+            json!([{ "rule": "r", "severity": "warning" }])
+        ),
+        entry(
+            "indexes/index.cdx.gz",
+            true,
+            json!([]),
+            json!([{ "rule": "r", "severity": "warning" }, { "rule": "r", "severity": "error" }])
+        ),
+        entry("archive/extra/deep/more.warc", true, json!([]), json!([])),
+        entry("datapackage-digest.json", false, json!([]), json!([])),
+        entry(
+            "pages/extra-pages.jsonl",
+            false,
+            json!(["datapackage"]),
+            json!([])
+        ),
+        entry(
+            "logs/0.log",
+            false,
+            json!(["datapackage", "wacz-spec"]),
+            json!([])
+        ),
+        entry("a", true, json!([]), json!([])),
+    ]);
+    let sizes = json!([
+        0,
+        1,
+        1023,
+        1024,
+        1536,
+        1_048_575,
+        1_048_576,
+        5_000_000,
+        1_073_741_823,
+        1_073_741_824_u64,
+        5_368_709_120_u64
+    ]);
+    let names = json!([
+        "archive/data.warc.gz",
+        "a.warc",
+        "indexes/index.cdx.gz",
+        "warc.txt",
+        "x.warc.gz.bak"
+    ]);
+    let records = json!([
+        { "type": "warcinfo", "indexed": false, "offset": 0, "length": 300 },
+        { "type": "response", "uri": "https://example.com/", "status": 200, "mime": "text/html", "indexed": true, "offset": 300, "length": 900 },
+        { "type": "request", "uri": "https://example.com/", "indexed": false, "offset": 1200, "length": 200 },
+        { "type": "resource", "uri": "urn:browserhive:snapshot:after-load:https://example.com/", "contentType": "text/html; charset=utf-8", "indexed": true, "offset": 1400, "length": 500 },
+        { "type": "resource", "uri": "urn:browserhive:frame-snapshot:after-load:1:https://example.com/f", "indexed": true, "offset": 1900, "length": 100 },
+        { "type": "resource", "uri": "urn:browserhive:screenshot:after-load:https://example.com/", "mime": "image/webp", "contentType": "image/webp", "indexed": true, "offset": 2000, "length": 4000 },
+        { "type": "resource", "uri": "urn:other:thing", "indexed": true, "offset": 6000, "length": 10 },
+        { "type": "resource", "indexed": false, "offset": 6010, "length": 10 },
+        { "type": "metadata", "uri": "https://example.com/", "indexed": false, "offset": 6020, "length": 30 },
+        { "type": "response", "uri": "https://example.com/a.css", "status": 404, "indexed": true, "offset": 6050, "length": 90 },
+        { "type": "conversion", "indexed": false, "offset": 6140, "length": 5 },
+    ]);
+    // 索引の行の欄（名と値）。値は、10 進の数字の字だけで試す（ほかの字の読み方は、わざと違える）。
+    let field_sets = json!([
+        [
+            ["urlkey", "com,example)/"],
+            ["filename", "data.warc.gz"],
+            ["offset", "120"],
+            ["length", "456"]
+        ],
+        [
+            ["filename", "sub/data.warc.gz"],
+            ["length", "1"],
+            ["offset", "0"]
+        ],
+        [["offset", "120"], ["length", "456"]],
+        [["filename", "data.warc.gz"], ["offset", "120"]],
+        [
+            ["filename", "data.warc.gz"],
+            ["offset", "120"],
+            ["length", "0"]
+        ],
+        [
+            ["filename", "data.warc.gz"],
+            ["offset", "12.5"],
+            ["length", "456"]
+        ],
+        [
+            ["filename", "data.warc.gz"],
+            ["offset", "120"],
+            ["length", "abc"]
+        ],
+        [],
+    ]);
+    const ID: &str = "5b0c0003-6a1e-4000-8000-000000000003";
+    // 画面の URL を組む形（中の path・行）。
+    let hrefs = json!([
+        [null, null],
+        ["datapackage.json", null],
+        ["archive/data 1.warc.gz", null],
+        ["indexes/index.cdx", 0],
+        ["pages/pages.jsonl", 12],
+        ["日本語/あ.txt", 3],
+        ["a:b?c#d&e=f%g+h", 7],
+    ]);
+    // 画面の URL を読む形（`/archive/<id>` より後ろ）。
+    let tails = json!([
+        "",
+        "/datapackage.json",
+        "/pages%2Fpages.jsonl",
+        "/pages%2Fpages.jsonl:12",
+        "/pages/pages.jsonl:3",
+        "/archive/extra/deep/more.warc",
+        "/%E6%97%A5%E6%9C%AC%E8%AA%9E%2F%E3%81%82.txt:0",
+        "/a%3Ab:7",
+        "/a:",
+        "/a:x",
+        "/a:1:2",
+        "/%zz",
+        "/%E3%81",
+        "/",
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { entries, sizes, names, records, fieldSets, id, hrefs, tails } = JSON.parse(input);
+        const kind = (glyph) =>
+          glyph === "" ? "none" : glyph === "✗" ? "error" : glyph === "⚠" ? "warning"
+            : glyph.includes("§") ? "missing-spec" : glyph.includes("datapackage") ? "missing-datapackage" : "missing";
+        console.log(JSON.stringify({
+          tree: m.flattenTree(m.buildTree(entries)).map((row) => [
+            row.connector, row.name, row.path, row.isDir, row.entry === undefined ? null : entries.indexOf(row.entry),
+          ]),
+          markers: entries.map((entry) => { const mark = m.entryMarker(entry); return [kind(mark.glyph), mark.tone]; }),
+          noEntry: m.entryMarker(undefined).tone,
+          bytes: sizes.map((n) => m.formatBytes(n)),
+          codecs: [0, 8, 9, 12, undefined].map((method) => m.codecName(method)),
+          warcs: names.map((name) => m.isWarc(name)),
+          kinds: records.map((row) => m.recordKind(row)),
+          counts: [...m.kindCounts(records)],
+          cells: records.map((row) => { const c = m.recordCells(row); return [c.status, c.mime, c.uri, c.indexed]; }),
+          byKind: ["response", "resource", "resource:snapshot", "nothing"].map((k) => m.rowsOfKind(records, k).length),
+          openers: fieldSets.map((fields) => {
+            const o = m.recordOpener(fields.map(([label, value]) => ({ label, value })));
+            return o === undefined ? null : [o.path, o.offset, o.length];
+          }),
+          hrefs: hrefs.map(([path, n]) => m.waczHref(id, path ?? undefined, n ?? undefined)),
+          parsed: tails.map((tail) => {
+            const p = m.parseWaczHref(`/archive/${id}${tail}`);
+            return p === undefined ? null : [p.archiveId, p.path ?? null, p.n ?? null];
+          }),
+        }));
+    "#;
+    let input = json!({
+        "entries": entries, "sizes": sizes, "names": names, "records": records, "fieldSets": field_sets,
+        "id": ID, "hrefs": hrefs, "tails": tails,
+    });
+    let file = format!("file://{}", dir.join("public/wacz-view.js").display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(input.to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let said: Value = serde_json::from_slice(&output.stdout).expect("node の答えを読める");
+
+    // この crate の答え。中のファイルと、レコードは、本物と同じ読み方（報告・レコードの窓の答え）で読む。
+    let report = check::report(
+        &json!({ "validatorVersion": "0", "entries": entries, "issues": [] }).to_string(),
+    )
+    .expect("報告を読める");
+    let rows = wacz::records(&json!({ "records": records, "next": null }).to_string())
+        .expect("レコードの窓を読める")
+        .records;
+    let marker = |entry: &check::Entry| {
+        let kind = match wacz::marker(entry) {
+            wacz::Marker::None => "none",
+            wacz::Marker::Error => "error",
+            wacz::Marker::Warning => "warning",
+            wacz::Marker::MissingSpec => "missing-spec",
+            wacz::Marker::MissingDatapackage => "missing-datapackage",
+            wacz::Marker::Missing => "missing",
+        };
+        json!([kind, wacz::marker(entry).tone()])
+    };
+    let list = |value: &Value| value.as_array().expect("並び").clone();
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let codecs = [Some(0), Some(8), Some(9), Some(12), None].map(wacz::codec_name);
+    let by_kind = ["response", "resource", "resource:snapshot", "nothing"]
+        .map(|class| rows.iter().filter(|row| row.class() == class).count());
+    let ours = json!({
+        "tree": wacz::tree(&report.entries).iter().map(|row| json!([
+            row.connector, row.name, row.path, row.is_dir, row.entry,
+        ])).collect::<Vec<_>>(),
+        "markers": report.entries.iter().map(marker).collect::<Vec<_>>(),
+        "noEntry": wacz::Marker::None.tone(),
+        "bytes": list(&sizes).iter().map(|n| wacz::format_bytes(n.as_u64().expect("数"))).collect::<Vec<_>>(),
+        "codecs": codecs,
+        "warcs": list(&names).iter().map(|name| wacz::is_warc(name.as_str().expect("字"))).collect::<Vec<_>>(),
+        "kinds": rows.iter().map(wacz::Record::class).collect::<Vec<_>>(),
+        "counts": wacz::class_counts(&rows).into_iter().map(|(class, count)| json!([class, count])).collect::<Vec<_>>(),
+        "cells": rows.iter().map(|row| json!([
+            row.status.map(|status| status.to_string()).unwrap_or_default(),
+            row.mime_text(),
+            row.uri.clone().unwrap_or_default(),
+            row.indexed,
+        ])).collect::<Vec<_>>(),
+        "byKind": by_kind,
+        "openers": list(&field_sets).iter().map(|fields| {
+            let fields: Vec<wacz::Field> = list(fields).iter().map(|pair| wacz::Field {
+                label: text(&pair[0]).expect("名"),
+                value: text(&pair[1]).expect("値"),
+                from_json: true,
+            }).collect();
+            wacz::record_opener(&fields).map(|(path, offset, length)| json!([path, offset, length]))
+        }).collect::<Vec<_>>(),
+        "hrefs": list(&hrefs).iter().map(|pair| Screen::Wacz {
+            archive: ID.to_owned(),
+            path: text(&pair[0]),
+            line: pair[1].as_u64(),
+        }.path()).collect::<Vec<_>>(),
+        "parsed": list(&tails).iter().map(|tail| {
+            let path = format!("/archive/{ID}{}", tail.as_str().expect("字"));
+            match Screen::parse(&path) {
+                Some(Screen::Wacz { archive, path, line }) => json!([archive, path, line]),
+                _ => Value::Null,
+            }
+        }).collect::<Vec<_>>(),
+    });
+    for name in [
+        "tree", "markers", "noEntry", "bytes", "codecs", "warcs", "kinds", "counts", "cells",
+        "byKind", "openers", "hrefs", "parsed",
+    ] {
+        assert_eq!(ours[name], said[name], "{name}");
+    }
 }

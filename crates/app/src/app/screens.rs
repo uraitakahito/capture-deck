@@ -14,6 +14,7 @@ pub mod links;
 pub mod schedules;
 pub mod scripts;
 pub mod search;
+pub mod wacz;
 
 /// どの画面の、何の読みか（答えを、その画面に渡すための名）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +57,14 @@ pub enum Topic {
     ScriptVersions,
     /// capture script の 1 版の本文（`GET /api/capture-scripts/<id>/versions/<版>`）。
     Script,
+    /// WACZ の中のファイルの、行の窓（`GET /wacz/<id>/lines`）。
+    WaczLines,
+    /// その 1 行（`GET /wacz/<id>/line`）。
+    WaczLine,
+    /// WARC の本の、レコードの窓（`GET /wacz/<id>/records`）。
+    WaczRecords,
+    /// レコード 1 本（`GET /wacz/<id>/record`）。
+    WaczRecord,
 }
 
 /// 画面が読む先。
@@ -187,6 +196,7 @@ pub struct Screens {
     pub changes: changes::Changes,
     pub history: history::History,
     pub scripts: scripts::Scripts,
+    pub wacz: wacz::Wacz,
 }
 
 #[cfg(test)]

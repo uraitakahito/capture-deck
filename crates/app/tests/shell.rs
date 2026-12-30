@@ -6617,3 +6617,579 @@ fn capture_scripts_は_受け皿の型を読み_見る権限が無い人に_登�
     shown.get_by_label("autoscroll v2");
     shown.get_by_label("host.d.ts");
 }
+
+/// WACZ の中身の画面の、検証の報告（中のファイル 5 つ・指摘 1 件・warcinfo 1 件）。
+fn wacz_report_json() -> String {
+    serde_json::json!({
+        "validatorVersion": "0.63.0",
+        "profile": { "name": "spec" },
+        "summary": { "durationMs": 41.6 },
+        "rules": [{
+            "rule": "cdxj/sorted", "outcome": "warned", "conformance": "MUST", "description": "行の並び",
+            "counts": { "error": 0, "warning": 1, "info": 0 }, "docs": [],
+        }],
+        "issues": [{
+            "rule": "cdxj/sorted", "severity": "warning", "message": "行が並んでいない",
+            "location": { "entry": "indexes/index.cdx", "line": 2 },
+        }],
+        "entries": [
+            { "path": "datapackage.json", "present": true, "uncompressedSize": 812, "compressionMethod": 8, "expectedBy": ["wacz-spec"], "issues": [] },
+            { "path": "archive/data.warc.gz", "present": true, "uncompressedSize": 48213, "compressionMethod": 0, "expectedBy": ["datapackage", "wacz-spec"], "issues": [] },
+            { "path": "indexes/index.cdx", "present": true, "uncompressedSize": 2048, "compressionMethod": 8, "expectedBy": ["datapackage"], "issues": [{ "rule": "cdxj/sorted", "severity": "warning" }] },
+            { "path": "pages/pages.jsonl", "present": true, "uncompressedSize": 263, "compressionMethod": 8, "expectedBy": ["datapackage", "wacz-spec"], "expectedSection": "5.2.3", "issues": [] },
+            { "path": "pages/extraPages.jsonl", "present": false, "expectedBy": ["datapackage"], "issues": [{ "rule": "package/files", "severity": "error" }] },
+        ],
+        "warcinfo": [{
+            "entry": "archive/data.warc.gz", "index": 1, "date": "2026-12-01T00:00:00Z",
+            "contentType": "application/warc-fields",
+            "fields": [{ "name": "software", "value": "BrowserHive/35", "label": "WARC software", "ref": "https://example.com/warc#software" }],
+        }],
+    })
+    .to_string()
+}
+
+/// 行の窓の答え（`from` 行目から `count` 行）。
+fn wacz_lines_json(from: u64, count: u64, next: Option<u64>) -> String {
+    let lines: Vec<_> = (from..from + count)
+        .map(|n| {
+            serde_json::json!({
+                "n": n, "text": format!("{{\"id\":\"p{n}\"}}"), "binary": false, "bytes": 30, "cut": false,
+            })
+        })
+        .collect();
+    serde_json::json!({ "lines": lines, "next": next, "gunzipped": false }).to_string()
+}
+
+/// レコードの窓の答え（warcinfo・応答・節目の絵の 3 件）。
+fn wacz_records_json(next: Option<u64>) -> String {
+    serde_json::json!({
+        "records": [
+            { "type": "warcinfo", "indexed": false, "offset": 0, "length": 300 },
+            { "type": "response", "uri": "https://example.com/", "status": 200, "mime": "text/html", "indexed": true, "offset": 300, "length": 900 },
+            { "type": "resource", "uri": "urn:browserhive:screenshot:after-load:https://example.com/", "mime": "image/webp", "indexed": true, "offset": 1200, "length": 4096 },
+        ],
+        "next": next,
+        "total": 9,
+    })
+    .to_string()
+}
+
+/// 表の「WACZ の中身」を開いた画面（サインインしている）。`tail` は、path の、アーカイブの id より後ろ。
+fn wacz_open(tail: &str) -> App {
+    let mut app = App::new(
+        Lang::Ja,
+        &format!("/archive/{}{tail}", archive_key(0)),
+        "?view=table",
+    );
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    taken(&mut app);
+    app
+}
+
+/// 検証を頼んで、報告を受けた形。
+fn wacz_ready(tail: &str) -> App {
+    let mut app = wacz_open(tail);
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Spec]);
+    app.tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    app
+}
+
+/// 積んだ頼みのうち、WACZ の中身の画面の読み（何の読みか・番号・行き先）。
+fn wacz_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| {
+            matches!(
+                topic,
+                Topic::WaczLines | Topic::WaczLine | Topic::WaczRecords | Topic::WaczRecord
+            )
+        })
+        .collect()
+}
+
+/// WACZ の中身の画面の読みが、`topic` の `target` の 1 つだけである事を確かめて、その番号を返す。
+fn wacz_asked(app: &mut App, topic: Topic, target: &str) -> u32 {
+    let asked = wacz_reads(app);
+    wacz_only(&asked, topic, target)
+}
+
+/// 人が押した後の頼みが、URL の書き替え（`url`。履歴は増やさない）と、`topic` の `target` の読みだけである事を
+/// 確かめて、読みの番号を返す（描く回が、その場で、読みも頼む）。
+fn wacz_pressed(app: &mut App, url: &str, topic: Topic, target: &str) -> u32 {
+    let effects = taken(app);
+    assert_eq!(effects.len(), 2, "{effects:?}");
+    assert_eq!(effects[0], Effect::Url(url.to_owned()));
+    let asked: Vec<(Topic, u32, String)> = effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }) => Some((topic, turn, target)),
+            _ => None,
+        })
+        .collect();
+    wacz_only(&asked, topic, target)
+}
+
+fn wacz_only(asked: &[(Topic, u32, String)], topic: Topic, target: &str) -> u32 {
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(topic, target)]
+    );
+    asked[0].1
+}
+
+#[test]
+fn wacz_の中身は_検証を頼み_木を出し_ファイルと行を押すと_読んで_url_に書く() {
+    let id = archive_key(0);
+    let mut app = wacz_open("");
+    assert_eq!(
+        (
+            app.status()["screen"].as_str(),
+            app.status()["view"].as_str()
+        ),
+        ("wacz", "table")
+    );
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Spec]);
+    assert_eq!(app.status()["wacz"], "asking");
+    // 答えを待つ間は、もう 1 度頼まない。
+    app.tick(2.0);
+    assert_eq!(validates(&mut app), []);
+    app.tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    assert_eq!(app.status()["wacz"], "5");
+    // ファイルを選ぶまでは、中身を訊かない。
+    app.tick(3.0);
+    assert_eq!(wacz_reads(&mut app), []);
+    let mut shown = harness(app);
+    shown.get_by_label("WACZ / 00000000");
+    // 結論は、検証の画面と同じ言い方。
+    shown.get_by_label("警告の rule 1");
+    shown.get_by_label("wacz-validator 0.63.0 · profile spec · 42 ms");
+    // 木: フォルダ・ファイル・大きさ・印（指摘・在るはずなのに無い）。
+    for said in [
+        "archive",
+        "data.warc.gz",
+        "  47.1 KiB",
+        "index.cdx",
+        "  ⚠",
+        "extraPages.jsonl",
+        "  (無い — datapackage が宣言)",
+        "左の木から、ファイルを選ぶ",
+    ] {
+        shown.get_by_label(said);
+    }
+    // ファイルを押すと、URL に書き（履歴は増やさない）、行の窓を読む。
+    taken(shown.state_mut());
+    shown.get_by_label("pages.jsonl").click();
+    shown.run_steps(3);
+    let url = format!("/archive/{id}/pages%2Fpages.jsonl?view=table");
+    let lines = format!("/wacz/{id}/lines?path=pages%2Fpages.jsonl&from=0&count=200");
+    let turn = wacz_pressed(shown.state_mut(), &url, Topic::WaczLines, &lines);
+    assert_eq!(shown.state().status()["wacz-rows"], "asking");
+    shown.state_mut().tell(read_answer(
+        Topic::WaczLines,
+        turn,
+        Ok(wacz_lines_json(0, 3, Some(200))),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["wacz-rows"], "3");
+    // 見出し: 名・大きさ・圧縮・なぜ要るか・指摘。
+    for said in [
+        "pages/pages.jsonl",
+        "263 B",
+        "DEFLATE",
+        "datapackage が宣言、WACZ 1.1.1 §5.2.3 が要求",
+        "指摘なし",
+        r#"{"id":"p1"}"#,
+    ] {
+        shown.get_by_label(said);
+    }
+    // 行の番号を押すと、URL に、その行を書き、その 1 行を読む。
+    shown.get_by_label("    2").click();
+    shown.run_steps(3);
+    let url = format!("/archive/{id}/pages%2Fpages.jsonl:1?view=table");
+    let line = format!("/wacz/{id}/line?path=pages%2Fpages.jsonl&n=1");
+    let turn = wacz_pressed(shown.state_mut(), &url, Topic::WaczLine, &line);
+    let detail = serde_json::json!({
+        "bytes": 30, "cut": false, "binary": false, "text": "{…}",
+        "fields": [
+            { "label": "urlkey", "value": "com,example)/", "fromJson": false },
+            { "label": "filename", "value": "data.warc.gz", "fromJson": true },
+            { "label": "offset", "value": "300", "fromJson": true },
+            { "label": "length", "value": 900, "fromJson": true },
+        ],
+    });
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::WaczLine, turn, Ok(detail.to_string())));
+    shown.run_steps(3);
+    shown.get_by_label("2 行目 · 30 B");
+    shown.get_by_label("com,example)/");
+    // 索引の行の欄が、レコードの位置を言えば、そのレコードを開ける。
+    shown
+        .get_by_label("このレコードを開く（archive/data.warc.gz の 300 から 900 B）")
+        .click();
+    shown.run_steps(3);
+    // URL は、替えない（レコードは、URL に書かない）。
+    let record = format!("/wacz/{id}/record?path=archive%2Fdata.warc.gz&offset=300&length=900");
+    let turn = wacz_asked(shown.state_mut(), Topic::WaczRecord, &record);
+    let answer = serde_json::json!({
+        "warc": [{ "name": "WARC-Type", "value": "response" }, { "name": "WARC-Target-URI", "value": "https://example.com/" }],
+        "http": { "status": "HTTP/1.1 200 OK", "headers": [{ "name": "content-type", "value": "text/html" }] },
+        "body": { "kind": "text", "content": "<h1>見出し</h1>", "truncated": true, "byteLength": 90000 },
+    });
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::WaczRecord, turn, Ok(answer.to_string())));
+    shown.run_steps(3);
+    shown.get_by_label("レコード · archive/data.warc.gz の 300 から 900 B");
+    shown.get_by_label("WARC-Type: response\nWARC-Target-URI: https://example.com/");
+    shown.get_by_label("HTTP/1.1 200 OK\ncontent-type: text/html");
+    shown.get_by_label("<h1>見出し</h1>");
+    shown.get_by_label("…（64 KiB で切った）");
+    // 「続きを読む」は、次の窓を、後ろへ足す。
+    shown
+        .get_by_label("続きを読む（201 行目から 200 行）")
+        .click();
+    shown.run_steps(3);
+    let more = format!("/wacz/{id}/lines?path=pages%2Fpages.jsonl&from=200&count=200");
+    let turn = wacz_asked(shown.state_mut(), Topic::WaczLines, &more);
+    shown.state_mut().tell(read_answer(
+        Topic::WaczLines,
+        turn,
+        Ok(wacz_lines_json(200, 2, None)),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["wacz-rows"], "5");
+    shown.get_by_label(r#"{"id":"p201"}"#);
+    assert!(shown.query_by_label_contains("続きを読む").is_none());
+}
+
+#[test]
+fn wacz_の_warc_の本は_レコードの一覧で開き_種別で絞り_1_本と_絵を開く() {
+    let id = archive_key(0);
+    let mut app = wacz_ready("/archive%2Fdata.warc.gz");
+    app.tick(2.0);
+    let records = format!("/wacz/{id}/records?path=archive%2Fdata.warc.gz&from=0&count=200");
+    let turn = wacz_asked(&mut app, Topic::WaczRecords, &records);
+    app.tell(read_answer(
+        Topic::WaczRecords,
+        turn,
+        Ok(wacz_records_json(Some(3))),
+    ));
+    assert_eq!(app.status()["wacz-rows"], "3");
+    let mut shown = harness(app);
+    // 見出しと、その本の warcinfo（名前と値は、WARC が書いたまま。定義への link は、新しいタブで開く）。
+    for said in [
+        "archive/data.warc.gz",
+        "STORE",
+        "レコードの一覧",
+        "warcinfo · 1 件目のレコード · 2026-12-01T00:00:00Z",
+        "software",
+        "BrowserHive/35",
+    ] {
+        shown.get_by_label(said);
+    }
+    taken(shown.state_mut());
+    shown.get_by_label("WARC software ↗").click();
+    shown.run_steps(3);
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Open("https://example.com/warc#software".to_owned())]
+    );
+    // 種別の絞り。数は、読んだ窓の中の数（続きが在れば `+`）。
+    for said in [
+        "すべて 3+ / 9",
+        "warcinfo 1",
+        "応答 1",
+        "節目の絵 1",
+        "▪ 索引が指す · ▫ 索引に無い",
+        "https://example.com/",
+        "image/webp",
+    ] {
+        shown.get_by_label(said);
+    }
+    shown.get_by_label("節目の絵 1").click();
+    shown.run_steps(3);
+    assert!(shown.query_by_label("https://example.com/").is_none());
+    shown.get_by_label("image/webp");
+    // 行の種別を押すと、そのレコードを読む。
+    shown.get_by_label("節目の絵").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(3.0);
+    let record = format!("/wacz/{id}/record?path=archive%2Fdata.warc.gz&offset=1200&length=4096");
+    let turn = wacz_asked(shown.state_mut(), Topic::WaczRecord, &record);
+    let answer = serde_json::json!({
+        "warc": [{ "name": "WARC-Type", "value": "resource" }],
+        "body": { "kind": "image", "mime": "image/webp", "byteLength": 4096 },
+    });
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::WaczRecord, turn, Ok(answer.to_string())));
+    shown.run_steps(3);
+    shown.get_by_label("レコード · archive/data.warc.gz の 1200 から 4.0 KiB");
+    shown.get_by_label("image/webp · 4.0 KiB");
+    // 絵は、この画面に出さず、新しいタブで開く。
+    shown.get_by_label("絵を新しいタブで開く").click();
+    shown.run_steps(3);
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Open(format!(
+            "/wacz/{id}/record/body?path=archive%2Fdata.warc.gz&offset=1200&length=4096"
+        ))]
+    );
+    // 絞りを解いて、続きを読む。
+    shown.get_by_label("すべて 3+ / 9").click();
+    shown.run_steps(3);
+    shown.get_by_label("https://example.com/");
+    shown
+        .get_by_label("続きを読む（4 件目から 200 件・全 9 件）")
+        .click();
+    shown.run_steps(3);
+    shown.state_mut().tick(4.0);
+    let more = format!("/wacz/{id}/records?path=archive%2Fdata.warc.gz&from=3&count=200");
+    let turn = wacz_asked(shown.state_mut(), Topic::WaczRecords, &more);
+    shown.state_mut().tell(read_answer(
+        Topic::WaczRecords,
+        turn,
+        Ok(wacz_records_json(None)),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["wacz-rows"], "6");
+    shown.get_by_label("すべて 6 / 9");
+    shown.get_by_label("応答 2");
+    // WARC の本は、レコードの一覧で開くので、URL が行を名指していても、行は読まない。
+    let mut app = wacz_ready("/archive%2Fdata.warc.gz:3");
+    app.tick(2.0);
+    wacz_asked(&mut app, Topic::WaczRecords, &records);
+}
+
+#[test]
+fn wacz_の中身は_覚えた検証の答えを使い_読めない時は_訳を出して_開き直すと頼み直す() {
+    let id = archive_key(0);
+    // 検証の画面で読めた報告（仕様の profile）が在れば、頼まずに使う。
+    let mut app = check_open("");
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Spec]);
+    app.tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    app.open(&format!("/archive/{id}"), "?view=table");
+    app.tick(2.0);
+    assert_eq!(validates(&mut app), []);
+    assert_eq!(app.status()["wacz"], "5");
+    // ほかのアーカイブの答え・ほかの profile の答えは、受けない。
+    let mut app = wacz_open("/pages%2Fpages.jsonl");
+    app.tick(1.0);
+    assert_eq!(validates(&mut app), [Profile::Spec]);
+    app.tell(Answer::Validated {
+        archive: archive_key(1),
+        profile: Profile::Spec,
+        result: Ok(wacz_report_json()),
+    });
+    app.tell(validated(Profile::Browserhive, Ok(wacz_report_json())));
+    assert_eq!(app.status()["wacz"], "asking");
+    // 検証できない時は、検証器の言った訳を出す。報告が無い間は、中身を訊かない。
+    app.tell(validated(
+        Profile::Spec,
+        Err(Refusal::Status {
+            status: 400,
+            body: r#"{"code":"openFailed","message":"cannot open the source"}"#.to_owned(),
+        }),
+    ));
+    assert_eq!(app.status()["wacz"], "failed");
+    app.tick(2.0);
+    assert!(!taken(&mut app).iter().any(|effect| matches!(
+        effect,
+        Effect::Validate { .. } | Effect::Ask(Ask::Read { .. })
+    )));
+    let mut shown = harness(app);
+    shown.get_by_label("検証できなかった（400）: cannot open the source");
+    // 開き直すと、頼み直す。
+    let here = format!("/archive/{id}/pages%2Fpages.jsonl");
+    shown.state_mut().open(&here, "?view=table");
+    shown.state_mut().tick(3.0);
+    assert_eq!(validates(shown.state_mut()), [Profile::Spec]);
+    shown
+        .state_mut()
+        .tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    shown.state_mut().tick(4.0);
+    let lines = format!("/wacz/{id}/lines?path=pages%2Fpages.jsonl&from=0&count=200");
+    let turn = wacz_asked(shown.state_mut(), Topic::WaczLines, &lines);
+    // 行を読めない時は、検証の daemon の言った訳を出す。
+    shown.state_mut().tell(read_answer(
+        Topic::WaczLines,
+        turn,
+        Err(Refusal::Status {
+            status: 404,
+            body: r#"{"message":"entry not found"}"#.to_owned(),
+        }),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["wacz-rows"], "failed");
+    shown.get_by_label("読めません: 404 — entry not found");
+    // ファイルを替えた後に届いた、前のファイルの答えは、受けない。
+    shown.get_by_label("index.cdx").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(5.0);
+    let index = format!("/wacz/{id}/lines?path=indexes%2Findex.cdx&from=0&count=200");
+    let old = wacz_asked(shown.state_mut(), Topic::WaczLines, &index);
+    shown.get_by_label("datapackage.json").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(6.0);
+    let package = format!("/wacz/{id}/lines?path=datapackage.json&from=0&count=200");
+    let new = wacz_asked(shown.state_mut(), Topic::WaczLines, &package);
+    shown.state_mut().tell(read_answer(
+        Topic::WaczLines,
+        old,
+        Ok(wacz_lines_json(0, 3, None)),
+    ));
+    assert_eq!(shown.state().status()["wacz-rows"], "asking");
+    shown.state_mut().tell(read_answer(
+        Topic::WaczLines,
+        new,
+        Ok(wacz_lines_json(0, 2, None)),
+    ));
+    assert_eq!(shown.state().status()["wacz-rows"], "2");
+    // 指摘の在るファイルは、見出しに、その指摘を出す。
+    shown.get_by_label("index.cdx").click();
+    shown.run_steps(3);
+    shown.get_by_label("指摘 1");
+    shown.get_by_label("cdxj/sorted");
+    shown.get_by_label("行が並んでいない");
+    // この WACZ に無い名（報告の一覧に無い・在るはずなのに無い）は、そう言って、訊かない。
+    for (tail, said) in [
+        (
+            "/pages%2FextraPages.jsonl",
+            "この WACZ に、pages/extraPages.jsonl は在りません",
+        ),
+        ("/nope.txt:4", "この WACZ に、nope.txt は在りません"),
+    ] {
+        let mut app = wacz_ready(tail);
+        app.tick(2.0);
+        assert_eq!(wacz_reads(&mut app), [], "{tail}");
+        harness(app).get_by_label(said);
+    }
+}
+
+#[test]
+fn 作り物のデータでは_作り物の_wacz_を出す() {
+    let id = archive_key(0);
+    let mut app = App::new(
+        Lang::Ja,
+        &format!("/archive/{id}/indexes%2Findex.cdx.gz:0"),
+        "?view=table",
+    );
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    // server には、訊かない（検証も、頼まない）。
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(
+        (
+            app.status()["wacz"].as_str(),
+            app.status()["wacz-rows"].as_str()
+        ),
+        ("6", "200")
+    );
+    let mut shown = harness(app);
+    shown.get_by_label("作り物のデータ（どのアーカイブにも、同じ作り物の WACZ を出す）");
+    shown.get_by_label("gzip 展開");
+    shown.get_by_label("urlkey");
+    // 索引の行から、レコードを開く。
+    shown
+        .get_by_label("このレコードを開く（archive/data.warc.gz の 300 から 900 B）")
+        .click();
+    shown.run_steps(3);
+    shown.state_mut().tick(2.0);
+    shown.run_steps(3);
+    shown.get_by_label("レコード · archive/data.warc.gz の 300 から 900 B");
+    // WARC の本は、レコードの一覧。絵のレコードは、開くボタンを出さない（作り物には、絵が無い）。
+    let warc = format!("/archive/{id}/archive%2Fdata.warc.gz");
+    shown.state_mut().open(&warc, "?view=table");
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["wacz-rows"], "9");
+    shown.get_by_label("節目の絵").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(5.0);
+    shown.run_steps(3);
+    shown.get_by_label("（作り物のデータには、絵が無い）");
+    assert!(shown.query_by_label("絵を新しいタブで開く").is_none());
+    assert!(
+        shown
+            .state_mut()
+            .take_effects()
+            .iter()
+            .all(|effect| matches!(effect, Effect::Url(_)))
+    );
+}
+
+#[test]
+fn アーカイブと検証の画面から_wacz_の中身へ移り_検証の頼みは_分け合う() {
+    let id = archive_key(0);
+    // 検証の画面が、検証を頼んでいる。
+    let mut shown = harness(check_open(""));
+    assert_eq!(validates(shown.state_mut()), [Profile::Spec]);
+    // 検証の画面から、WACZ の中身へ。同じ検証の答えを待っているので、もう 1 度は頼まない。
+    shown.get_by_label("WACZ の中身を見る").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(effects.contains(&Effect::Visit(format!("/archive/{id}?view=table"))));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Validate { .. }))
+    );
+    let status = shown.state().status();
+    assert_eq!(
+        (status["screen"].as_str(), status["wacz"].as_str()),
+        ("wacz", "asking")
+    );
+    // 答えは、両方の画面が受ける。
+    shown
+        .state_mut()
+        .tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    shown.run_steps(3);
+    let status = shown.state().status();
+    assert_eq!(
+        (status["wacz"].as_str(), status["validation"].as_str()),
+        ("5", "report")
+    );
+    // WACZ の中身から、検証の画面へ。
+    shown.get_by_label("検証の画面で見る").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(effects.contains(&Effect::Visit(format!("/check/{id}?view=table"))));
+    // 検証の画面から、アーカイブ 1 つの画面へ。そこから、WACZ の中身へ（報告は、覚えているので、頼まない）。
+    shown.get_by_label("← アーカイブへ").click();
+    shown.run_steps(3);
+    shown.state_mut().tell(Answer::Archive {
+        id: id.clone(),
+        result: Ok(serde_json::json!({ "archive": archive_item(0) }).to_string()),
+    });
+    shown.run_steps(3);
+    taken(shown.state_mut());
+    shown.get_by_label("WACZ の中身を見る").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(effects.contains(&Effect::Visit(format!("/archive/{id}?view=table"))));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Validate { .. }))
+    );
+    assert_eq!(shown.state().status()["wacz"], "5");
+    // WACZ の中身から、アーカイブへ。
+    shown.get_by_label("← アーカイブへ").click();
+    shown.run_steps(3);
+    assert!(
+        taken(shown.state_mut()).contains(&Effect::Visit(format!("/archives/{id}?view=table")))
+    );
+}

@@ -33,3 +33,4 @@ pub mod screen;
 pub mod search;
 pub mod space;
 pub mod view;
+pub mod wacz;

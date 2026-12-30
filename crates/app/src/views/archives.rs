@@ -253,6 +253,16 @@ pub fn one(
                 profile: Profile::Spec,
             });
         }
+        if ui
+            .button(t(lang, "WACZ の中身を見る", "Browse the WACZ"))
+            .clicked()
+        {
+            acts.go = Some(Screen::Wacz {
+                archive: id.to_owned(),
+                path: None,
+                line: None,
+            });
+        }
         // 絵は、この画面に出さず、新しいタブで開く。開けるのは、絵が在る時だけ（撮らなかった・傷が在る時は、訳を出す）。
         match &archive.screenshot {
             Shot::Taken => {
