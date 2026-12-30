@@ -88,6 +88,8 @@ impl Shell {
             })
             .is_some_and(|query| query.matches());
         app.set_reduced_motion(reduced);
+        // 起動の演出を始める（動きを減らす端末と、URL の `boot=off` では、出ない）。
+        app.start_boot();
         // 日の境と、表の時刻は、この端末の暦。
         app.set_calendar(crate::Calendar {
             midnight: local_midnight,
