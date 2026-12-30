@@ -21,6 +21,9 @@
 //! クロールの詳細の、規則の判断の決め（規則ごとの数・落とした物・robots.txt の当たった行と、本文の行の印・行き先）
 //! も、`public/decisions.js`・`public/robots.js` と並べる。
 //!
+//! 「新しいクロール」の、走らせるもの（capture scripts）の欄の決め（起点のホスト名・既定の顔ぶれ・走る順・送る
+//! `scripts` と `variables`・宣言・大きさ・型の検査を外す印・下敷き）も、`public/start.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -38,6 +41,7 @@ use capture_deck_core::history;
 use capture_deck_core::ledger;
 use capture_deck_core::links;
 use capture_deck_core::reading;
+use capture_deck_core::run::{self, Inline, Keeping, Kind, Run};
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
@@ -3061,4 +3065,393 @@ fn 規則の判断の_数_落とした物_robots_の行と印は_capture_workben
     .map(decisions::fetch_tone)
     .to_vec();
     assert_eq!(json!(kinds), said["kinds"]);
+}
+
+#[test]
+fn 走らせるものの欄の_顔ぶれ_順_送る_scripts_と変数_宣言_大きさ_印_下敷きは_capture_workbench_と同じ()
+ {
+    let Some(dir) = workbench_dir() else { return };
+    // 登録済みの capture scripts（capture-ledger の並び）。宣言は、同じ名前を 2 本が持つ物・必須が食い違う物・選べる値・
+    // シークレット（残す・言わない・知らない値）。
+    let scripts = json!([
+        { "id": "autoscroll", "version": 2, "sha256": "a2", "sites": [], "enabled": true, "params": [
+            { "name": "query", "kind": "variable", "summary": "探す語" },
+            { "name": "token", "kind": "secret" },
+        ] },
+        { "id": "consent", "version": 1, "sha256": "c1", "sites": ["shop.example.com", "example.org"], "enabled": true, "params": [
+            { "name": "mode", "kind": "variable", "required": true, "schema": { "enum": ["accept", "reject"] } },
+            { "name": "session", "kind": "secret", "required": true, "archive": "keep" },
+        ] },
+        { "id": "lazy", "version": 3, "sha256": "l3", "sites": [], "enabled": false, "params": [
+            { "name": "query", "kind": "variable", "required": true, "summary": "別の説明" },
+            { "name": "token", "kind": "secret", "required": true, "archive": "keep" },
+            { "name": "odd", "kind": "secret", "archive": "later" },
+            { "name": "other", "kind": "flag" },
+        ] },
+        { "id": "site-off", "version": 1, "sha256": "s1", "sites": ["shop.example.com"], "enabled": false },
+    ]);
+    let inline = |name: &str, phase: &str, source: &str, hidden: bool| json!({ "name": name, "phase": phase, "source": source, "hidden": hidden });
+    let none = inline("", "behavior", "", false);
+    let written = inline(" probe ", "behavior", "  (() => {})();\n", false);
+    let preload = inline("early", "preload", "void 0;", true);
+    let blank = inline("x", "behavior", " \n\t", true);
+    let params = json!([
+        { "name": "depth", "kind": "variable", "required": true },
+        { "name": "query", "kind": "variable" },
+        { "name": "key", "kind": "secret" },
+    ]);
+    let shop = "https://Shop.Example.COM:8443/a?b#c\n\n  http://user:pw@news.example.jp/x  \nexample.org\nhttps://\nHTTPS://[::1]:8080/x\nhttps://example.com.\n";
+    let plain = "https://example.com/日本語?q=\"1\"\\n\n";
+    let case = |seeds: &str,
+                moved: Value,
+                chosen: Value,
+                inline: &Value,
+                values: Value,
+                shift: Value| {
+        json!({ "seeds": seeds, "moved": moved, "chosen": chosen, "inline": inline, "inlineParams": params, "values": values, "move": shift })
+    };
+    let cases = json!([
+        // 既定のまま: 送らない。起点に合うサイト用の物は、既定に入る。
+        case(
+            plain,
+            json!(null),
+            json!({}),
+            &none,
+            json!({}),
+            json!(["autoscroll", 1])
+        ),
+        case(
+            shop,
+            json!(null),
+            json!({}),
+            &none,
+            json!({ "mode": "accept" }),
+            json!(["consent", -1])
+        ),
+        // 選びを替える・みな外す・起点に合わない物を付ける（走らない行）。
+        case(
+            plain,
+            json!(null),
+            json!({ "lazy": true }),
+            &none,
+            json!({ "query": " 語 ", "gone": "x" }),
+            json!(["lazy", -1])
+        ),
+        case(
+            plain,
+            json!(null),
+            json!({ "autoscroll": false }),
+            &none,
+            json!({ "query": "x" }),
+            json!(["autoscroll", 1])
+        ),
+        case(
+            plain,
+            json!(null),
+            json!({ "consent": true, "site-off": true, "lazy": true }),
+            &none,
+            json!({ "query": "  " }),
+            json!(["consent", 1])
+        ),
+        case(
+            shop,
+            json!(null),
+            json!({ "consent": false, "site-off": true }),
+            &none,
+            json!({}),
+            json!(["site-off", -1])
+        ),
+        // 順を動かした後（知らない id・新しく現れた id）。
+        case(
+            shop,
+            json!(["lazy", "gone", "@inline", "autoscroll"]),
+            json!({ "lazy": true }),
+            &written,
+            json!({ "depth": "3", "mode": "reject" }),
+            json!(["@inline", 1])
+        ),
+        case(
+            shop,
+            json!(["consent", "@inline", "autoscroll"]),
+            json!({}),
+            &written,
+            json!({}),
+            json!(["@inline", -1])
+        ),
+        // このクロール専用の script: 読み込みの後（走る順の位置）・遷移の前（先頭）・空白だけ（書いていない）。
+        case(
+            plain,
+            json!(null),
+            json!({}),
+            &written,
+            json!({ "depth": "0", "query": "q" }),
+            json!(["@inline", 1])
+        ),
+        case(
+            plain,
+            json!(null),
+            json!({ "autoscroll": false }),
+            &preload,
+            json!({ "depth": " 1 " }),
+            json!(["@inline", 1])
+        ),
+        case(
+            plain,
+            json!(["autoscroll", "@inline"]),
+            json!({}),
+            &preload,
+            json!({}),
+            json!(["autoscroll", -1])
+        ),
+        case(
+            plain,
+            json!(null),
+            json!({}),
+            &blank,
+            json!({ "depth": "1" }),
+            json!(["nobody", 1])
+        ),
+    ]);
+    let sources = json!([
+        "",
+        "x",
+        "x\ny",
+        "// @ts-nocheck",
+        "// @ts-nocheck\n",
+        "  // @ts-nocheck \nx\ny",
+        "x\n// @ts-nocheck",
+        "//@ts-nocheck\nx",
+        "\n// @ts-nocheck\nx",
+    ]);
+    // [TypeScript, 本文の byte, 上限（無ければ null）]。
+    let sizes = json!([
+        ["", 10, null],
+        ["a", 0, 1000],
+        ["a\nb\n", 1234, 1000],
+        ["a\n", 5, 1000],
+        ["a", 4, 1000],
+        ["a", 15, 1000],
+        ["a", 1000, 1000],
+        ["a", 1001, 1000],
+        ["a\r\nb", 995, 1000],
+        ["a", 1048576, 1048576],
+        ["a", 524288, 1048576],
+    ]);
+    // [TypeScript, 元の id, 名前]。
+    let templates = json!([
+        [
+            "const o = __bh.opts[\"autoscroll\"];\n// opts[\"autoscroll\"]\n__bh.opts[\"other\"]; __bh.opts[\"autoscroll\"].x; __bh.opts[\"autoscroll\"]",
+            "autoscroll",
+            "mine"
+        ],
+        ["no ids here\n", "autoscroll", "my-autoscroll"],
+        [
+            "__bh.opts['autoscroll']\n__bh.opts[\"autoscroll\"]\n",
+            "autoscroll",
+            ""
+        ],
+        ["", "a", "b"],
+    ]);
+    let checks = json!([
+        { "params": params, "diagnostics": [
+            { "code": "TS2304", "message": "Cannot find name" },
+            { "code": "BH0002", "message": "cannot read defineParams" },
+            { "code": "BH0004", "message": "preload cannot declare" },
+        ] },
+        { "params": [], "diagnostics": [] },
+        { "params": [{ "name": "a", "kind": "variable", "required": true, "summary": "s" }] },
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { scripts, cases, sources, sizes, templates, checks } = JSON.parse(input);
+        const said = cases.map((c) => {
+          const hosts = m.seedHosts(c.seeds);
+          const chosen = new Map(Object.entries(c.chosen));
+          const picked = scripts.filter((s) => m.onSeed(s, hosts) && (chosen.get(s.id) ?? s.enabled)).map((s) => s.id);
+          const run = {
+            order: m.orderOf(c.moved ?? undefined, scripts.map((s) => s.id)),
+            picked,
+            defaults: m.defaultIds(scripts, hosts),
+            inline: c.inline,
+          };
+          const stranded = m.strandedIds(scripts, hosts, chosen);
+          const live = m.liveOrder(run);
+          const vars = m.declaredWith(scripts, picked, c.inline, c.inlineParams, "variable");
+          const secrets = m.declaredWith(scripts, picked, c.inline, c.inlineParams, "secret");
+          const variables = m.variablesOf(vars, new Map(Object.entries(c.values)));
+          const body = m.startBody(c.seeds, null, run, variables, "");
+          return {
+            hosts: [...hosts].sort(),
+            defaults: run.defaults,
+            order: run.order,
+            live,
+            rows: m.runListOf(run, stranded).map((id) => [id, live.includes(id)]),
+            stranded,
+            added: scripts.filter((s) => m.addedBySeed(s, hosts, chosen)).map((s) => s.id),
+            scripts: m.scriptsOf(run) ?? null,
+            moved: m.movedOrder(run, c.move[0], c.move[1]),
+            vars: vars.map((d) => [d.name, d.required, d.summary, d.schema?.enum ?? [], d.by]),
+            secrets: secrets.map((d) => [d.name, d.required, d.archive ?? null, d.by]),
+            variables,
+            body,
+            bytes: m.bodyBytes(body),
+          };
+        });
+        console.log(JSON.stringify({
+          cases: said,
+          sources: sources.map((s) => [m.hasNocheck(s), m.withNocheck(s, true), m.withNocheck(s, false)]),
+          sizes: sizes.map(([source, bytes, limit]) => {
+            const size = m.sizeOf(source, bytes, limit ?? Infinity);
+            return [size.lines, size.bytes, limit === null ? null : size.percent, size.over];
+          }),
+          templates: templates.map(([source, from, name]) => m.asTemplate(source, from, name)),
+          checks: checks.map((body) => {
+            const said = m.inlineDeclared(200, body);
+            return [said.params.map((p) => p.name), said.note];
+          }),
+        }));
+    "#;
+    let input = json!({ "scripts": scripts, "cases": cases, "sources": sources, "sizes": sizes, "templates": templates, "checks": checks });
+    let theirs = node(&dir, "start.js", script, &input);
+
+    let listed = reading::list(&json!({ "scripts": scripts }).to_string()).expect("一覧を読める");
+    let text = |value: &Value| value.as_str().expect("字").to_owned();
+    let strings = |value: &Value| -> Vec<String> {
+        value.as_array().expect("並び").iter().map(text).collect()
+    };
+    let ours_cases: Vec<Value> = cases
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|case| {
+            let seeds = text(&case["seeds"]);
+            let hosts = run::seed_hosts(&seeds);
+            let pairs = |value: &Value| -> Vec<(String, Value)> {
+                value.as_object().expect("組").iter().map(|(name, value)| (name.clone(), value.clone())).collect()
+            };
+            let run = Run {
+                moved: case["moved"].as_array().map(|_| strings(&case["moved"])),
+                chosen: pairs(&case["chosen"]).into_iter().map(|(id, on)| (id, on == json!(true))).collect(),
+                inline: Inline {
+                    name: text(&case["inline"]["name"]),
+                    preload: case["inline"]["phase"] == "preload",
+                    source: text(&case["inline"]["source"]),
+                    hidden: case["inline"]["hidden"] == json!(true),
+                },
+                values: pairs(&case["values"]).into_iter().map(|(name, value)| (name, text(&value))).collect(),
+            };
+            let inline_params: Vec<reading::Param> =
+                case["inlineParams"].as_array().expect("並び").iter().filter_map(reading::Param::read).collect();
+            let vars = run.declared(&listed, &hosts, &inline_params, Kind::Variable);
+            let secrets = run.declared(&listed, &hosts, &inline_params, Kind::Secret);
+            let form = Form { seeds: seeds.clone(), ..Form::default() };
+            let mut start = form.start().expect("起点が在る");
+            start.scripts = run.scripts_of(&listed, &hosts);
+            start.variables = run.variables(&vars);
+            let body = start.body();
+            let shift = &case["move"];
+            let delta = isize::try_from(shift[1].as_i64().expect("数")).expect("小さい数");
+            json!({
+                "hosts": hosts.iter().collect::<Vec<_>>(),
+                "defaults": run::default_ids(&listed, &hosts),
+                "order": run.order(&listed),
+                "live": run.live(&listed, &hosts),
+                "rows": run.rows(&listed, &hosts).into_iter().map(|(id, runs)| json!([id, runs])).collect::<Vec<_>>(),
+                "stranded": run.stranded(&listed, &hosts),
+                "added": listed.iter().filter(|script| run.added_by_seed(script, &hosts)).map(|script| script.id.clone()).collect::<Vec<_>>(),
+                "scripts": start.scripts.as_ref().map(|items| items.iter().map(run::Item::json).collect::<Vec<_>>()),
+                "moved": run.moved_by(&listed, &hosts, &text(&shift[0]), delta),
+                "vars": vars.iter().map(|one| json!([one.name, one.required, one.summary, one.choices, one.by])).collect::<Vec<_>>(),
+                "secrets": secrets.iter().map(|one| {
+                    let keeping = match one.keeping.as_ref().expect("シークレットは、残すかを持つ") {
+                        Keeping::Hide => Value::Null,
+                        Keeping::Keep => json!("keep"),
+                        Keeping::Other(other) => json!(other),
+                    };
+                    json!([one.name, one.required, keeping, one.by])
+                }).collect::<Vec<_>>(),
+                "variables": start.variables.iter().cloned().map(|(name, value)| (name, json!(value))).collect::<serde_json::Map<_, _>>(),
+                "body": serde_json::from_str::<Value>(&body).expect("本文は JSON"),
+                "bytes": body.len(),
+            })
+        })
+        .collect();
+    let ours_sources: Vec<Value> = sources
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|source| {
+            let source = text(source);
+            json!([
+                run::has_nocheck(&source),
+                run::with_nocheck(&source, true),
+                run::with_nocheck(&source, false)
+            ])
+        })
+        .collect();
+    let ours_sizes: Vec<Value> = sizes
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|size| {
+            let bytes = usize::try_from(size[1].as_u64().expect("数")).expect("小さい数");
+            let limit = size[2]
+                .as_u64()
+                .map(|limit| usize::try_from(limit).expect("小さい数"));
+            let said = run::size_of(&text(&size[0]), bytes, limit);
+            json!([said.lines, said.bytes, said.percent, said.over])
+        })
+        .collect();
+    let ours_templates: Vec<Value> = templates
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|one| {
+            let (source, changed) =
+                run::as_template(&text(&one[0]), &text(&one[1]), &text(&one[2]));
+            json!({ "source": source, "changed": changed })
+        })
+        .collect();
+    let ours_checks: Vec<Value> = checks
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|body| {
+            // 訳の並びの区切りは、言語の字（Node の側は、英語で流れる）。
+            let read = run::checked(&body.to_string()).expect("読める");
+            let note = read
+                .blocking
+                .iter()
+                .map(|(code, message)| format!("{code}: {message}"))
+                .collect::<Vec<_>>()
+                .join(" / ");
+            json!([
+                read.params
+                    .iter()
+                    .map(|param| param.name.clone())
+                    .collect::<Vec<_>>(),
+                note
+            ])
+        })
+        .collect();
+    let ours = json!({ "cases": ours_cases, "sources": ours_sources, "sizes": ours_sizes, "templates": ours_templates, "checks": ours_checks });
+    for name in ["cases", "sources", "sizes", "templates", "checks"] {
+        let (ours, theirs) = (
+            ours[name].as_array().expect("並び"),
+            theirs[name].as_array().expect("並び"),
+        );
+        assert_eq!(ours.len(), theirs.len(), "{name}");
+        for (at, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
+            match (ours.as_object(), theirs.as_object()) {
+                (Some(ours), Some(theirs)) => {
+                    for (key, theirs) in theirs {
+                        assert_eq!(&ours[key], theirs, "{name}[{at}].{key}");
+                    }
+                    assert_eq!(ours.len(), theirs.len(), "{name}[{at}]");
+                }
+                _ => assert_eq!(ours, theirs, "{name}[{at}]"),
+            }
+        }
+    }
 }

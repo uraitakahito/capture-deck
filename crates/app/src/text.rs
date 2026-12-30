@@ -2630,6 +2630,319 @@ pub fn pack_too_many(lang: Lang, count: u32, limit: u32) -> String {
     }
 }
 
+/// 「新しいクロール」: 走らせるものの欄の見出し。既定のままか・走る本数・このクロール専用の script を書いたか。
+pub fn run_header(lang: Lang, default: bool, live: usize, inline: bool) -> String {
+    let said = match (default, lang) {
+        (true, Lang::Ja) => format!("既定のまま・{live} 本が走る"),
+        (true, Lang::En) => format!("defaults, {live} will run"),
+        (false, Lang::Ja) => format!("{live} 本が走る（既定から替えた）"),
+        (false, Lang::En) => format!("{live} will run (changed from the defaults)"),
+    };
+    match (inline, lang) {
+        (false, Lang::Ja) => format!("Capture scripts と TypeScript — {said}"),
+        (false, Lang::En) => format!("Capture scripts and TypeScript — {said}"),
+        (true, Lang::Ja) => {
+            format!("Capture scripts と TypeScript — {said}・このクロール専用の script あり")
+        }
+        (true, Lang::En) => {
+            format!("Capture scripts and TypeScript — {said}, with a one-off script")
+        }
+    }
+}
+
+/// 送る本文が、書く道の上限を越えた（送らない）。
+pub fn start_too_large(lang: Lang, bytes: usize, limit: usize) -> String {
+    let (over, limit) = (
+        grouped(bytes.saturating_sub(limit) as u64),
+        grouped(limit as u64),
+    );
+    match lang {
+        Lang::Ja => {
+            format!("本文が上限（{limit} バイト）を {over} バイト超えています。始められません")
+        }
+        Lang::En => format!(
+            "The body is {over} bytes over the limit ({limit} bytes). The crawl cannot start"
+        ),
+    }
+}
+
+/// 登録済みの capture scripts の一覧を、読めていないので、このクロール専用の script を入れては、始められない。
+pub fn run_unread(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "登録済みの capture scripts の一覧を読めていないので、このクロール専用の script を入れては始められません（一覧が無いまま送ると、既定の capture scripts が外れます）。一覧を読み直すか、TypeScript の欄を空にしてください",
+        "The list of registered capture scripts has not been read, so a crawl with a one-off script cannot start (sending without the list would drop the default capture scripts). Reload the list or empty the TypeScript field",
+    )
+}
+
+/// 走る順の中の、このクロール専用の script の行の名。
+pub fn run_inline_row(lang: Lang) -> &'static str {
+    t(lang, "このクロール専用の script", "The one-off script")
+}
+
+/// 走る列の、走る行（番号と名）。
+pub fn run_row(n: usize, name: &str) -> String {
+    format!("{n}. {name}")
+}
+
+/// 走る列の行を動かすボタンの説明。
+pub fn run_move(lang: Lang, name: &str, up: bool) -> String {
+    match (up, lang) {
+        (true, Lang::Ja) => format!("{name} を上へ移す"),
+        (true, Lang::En) => format!("Move {name} up"),
+        (false, Lang::Ja) => format!("{name} を下へ移す"),
+        (false, Lang::En) => format!("Move {name} down"),
+    }
+}
+
+/// 走る列の、走らない行（人が付けたのに、起点に合わない、サイト用の capture script）。
+pub fn run_stranded(lang: Lang, id: &str, sites: &[String]) -> String {
+    let sites = sites.join("・");
+    match lang {
+        Lang::Ja => format!("— {id}　走らない: 起点に {sites} がありません"),
+        Lang::En => format!("— {id}: will not run; no seed is on {sites}"),
+    }
+}
+
+/// 選ぶ列の、capture script の名（id と版）。
+pub fn run_pick(id: &str, version: u32) -> String {
+    format!("{id} v{version}")
+}
+
+/// 選ぶ列の、capture script を読む link。
+pub fn run_read(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Ja => format!("{id} を読む"),
+        Lang::En => format!("Read {id}"),
+    }
+}
+
+/// 対象サイトの印（サイト用の capture script）。
+pub fn run_sites(lang: Lang, sites: &[String]) -> String {
+    let sites = sites.join("・");
+    match lang {
+        Lang::Ja => format!("{sites} 用"),
+        Lang::En => format!("for {sites}"),
+    }
+}
+
+/// サイト用の capture script を、選べない訳。
+pub fn run_off_seed(lang: Lang, no_seeds: bool, sites: &[String]) -> String {
+    let sites = sites.join("・");
+    match (no_seeds, lang) {
+        (true, Lang::Ja) => "起点を書くと選べます".to_owned(),
+        (true, Lang::En) => "Write a seed to choose this".to_owned(),
+        (false, Lang::Ja) => format!("起点に {sites} がありません"),
+        (false, Lang::En) => format!("No seed is on {sites}"),
+    }
+}
+
+/// 登録済みの capture scripts の一覧を、読めなかった。
+pub fn run_catalogue_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("登録済みの capture scripts を読めません: {said}"),
+        Lang::En => format!("Could not read the registered capture scripts: {said}"),
+    }
+}
+
+/// 欄の下の 1 行: TypeScript の行の数・送る本文の大きさ・上限に対する割合。上限を越えたら、始められない、と言う。
+pub fn run_size(lang: Lang, size: &capture_deck_core::run::Size, limit: Option<usize>) -> String {
+    let (lines, bytes) = (grouped(size.lines as u64), grouped(size.bytes as u64));
+    match (limit, size.percent, lang) {
+        (Some(limit), _, _) if size.over => start_too_large(lang, size.bytes, limit),
+        (_, Some(percent), Lang::Ja) => {
+            format!("{lines} 行 · 本文 {bytes} バイト · 上限の {percent}%")
+        }
+        (_, Some(percent), Lang::En) => {
+            format!("{lines} lines · body {bytes} bytes · {percent}% of the limit")
+        }
+        (_, None, Lang::Ja) => format!("{lines} 行 · 本文 {bytes} バイト"),
+        (_, None, Lang::En) => format!("{lines} lines · body {bytes} bytes"),
+    }
+}
+
+/// 書きかけの TypeScript の宣言を、確かめられなかった。
+pub fn run_check_failed(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("宣言を確かめられません（{said}）"),
+        Lang::En => format!("Could not check the declarations ({said})"),
+    }
+}
+
+/// 書きかけの確かめが言った、欄が出ない訳（code と文）の並び。
+pub fn run_blocking(lang: Lang, blocking: &[(String, String)]) -> String {
+    blocking
+        .iter()
+        .map(|(code, message)| format!("{code}: {message}"))
+        .collect::<Vec<_>>()
+        .join(t(lang, " ／ ", " / "))
+}
+
+/// シークレットの値を、WARC に残すかの印と、その説明。
+pub fn run_keeping(
+    lang: Lang,
+    keeping: &capture_deck_core::run::Keeping,
+) -> (String, &'static str) {
+    use capture_deck_core::run::Keeping;
+    match keeping {
+        Keeping::Keep => (
+            t(lang, "WARC に残す（keep）", "kept in the WARC (keep)").to_owned(),
+            t(
+                lang,
+                "値は WARC の通信の記録（request・response・metadata と、その URL）に値のまま残る",
+                "The value stays as is in the WARC's records of the exchange (request, response, metadata and their URLs)",
+            ),
+        ),
+        Keeping::Hide => (
+            t(lang, "WARC で隠す", "hidden in the WARC").to_owned(),
+            t(
+                lang,
+                "値は BrowserHive の WARC で *** に置き換わる",
+                "The value is replaced with *** in BrowserHive's WARC",
+            ),
+        ),
+        Keeping::Other(other) => (other.clone(), ""),
+    }
+}
+
+/// シークレットの列の後ろの注。
+pub fn run_secrets_note(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "値はここには書きません。Windmill の変数 f/waggle_secrets/<名前> に人が置き、capture-ledger が在るかを確かめます",
+        "Values are not written here. A person puts them in the Windmill variable f/waggle_secrets/<name>, and capture-ledger checks that they exist",
+    )
+}
+
+/// クロールごとの値の欄の注。
+pub fn run_values_note(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "選んだ capture scripts と、このクロール専用の script が宣言した変数が並びます。値は文字列です。任意の欄は、空なら送りません（capture script は undefined を読む）。必須の欄が空なら、capture-ledger が 400 で名指します。",
+        "The variables declared by the chosen capture scripts and the one-off script. Values are strings. An empty optional field is not sent (the capture script reads undefined). If a required field is empty, capture-ledger names it with a 400.",
+    )
+}
+
+/// このクロール専用の script の欄の注。
+pub fn run_inline_note(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "strict の TypeScript として型を検査します（最初の段の compile）。束ねた JavaScript は「型を検査しない」で（1 行目に // @ts-nocheck が入る）。defineParams で宣言した変数は、「クロールごとの値」に欄が出ます。export は書けません。名前の綴りは、capture-ledger が確かめます。",
+        "Checked as strict TypeScript (compiled at the first level). For bundled JavaScript, tick \"Skip type checking\" (puts // @ts-nocheck on line 1). Variables declared with defineParams get a field under \"Per-crawl values\". export is not allowed. capture-ledger checks the spelling of the name.",
+    )
+}
+
+/// 「欄に戻す」の TypeScript を、読めなかった。
+pub fn run_back_failed(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("欄に戻せません: {said}"),
+        Lang::En => format!("Could not put it back in the form: {said}"),
+    }
+}
+
+/// Capture scripts の画面: 新しいクロールの欄に、書きかけが在る（置き換えるかを訊く）。
+pub fn run_replace_ask(lang: Lang, lines: usize) -> String {
+    let lines = grouped(lines as u64);
+    match lang {
+        Lang::Ja => {
+            format!("新しいクロールの欄に、書きかけの TypeScript（{lines} 行）があります。")
+        }
+        Lang::En => {
+            format!("The new-crawl form holds unfinished TypeScript ({lines} lines).")
+        }
+    }
+}
+
+/// 下敷きにした後の知らせ: 何を写したか・id を替えた行・元を外した事・隠す選び・対象サイトが付かない事。
+pub fn run_template(
+    lang: Lang,
+    (id, version): (&str, u32),
+    changed: &[usize],
+    name: &str,
+    doc: &capture_deck_core::reading::Doc,
+) -> String {
+    let lines = changed
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("・");
+    let sites = doc.sites.join("・");
+    let mut said = Vec::new();
+    match lang {
+        Lang::Ja => {
+            said.push(format!("下敷き: {id} v{version} を写しました。"));
+            said.push(if changed.is_empty() {
+                "id を替える所はありませんでした。".to_owned()
+            } else {
+                format!("{lines} 行目の id を inline-{name} に替えました。")
+            });
+            said.push(format!(
+                "登録済みの {id} は外しました（両方走ると 2 回走ります）。"
+            ));
+            if doc.hidden {
+                said.push("「中身をアーカイブに残さない」を入れました。".to_owned());
+            }
+            if !doc.sites.is_empty() {
+                said.push(format!(
+                    "対象サイト（{sites}）は写しに付きません。このクロール専用の script は、どの起点でも走ります。"
+                ));
+            }
+            said.concat()
+        }
+        Lang::En => {
+            said.push(format!("Template: copied {id} v{version}."));
+            said.push(if changed.is_empty() {
+                "There was no id to replace.".to_owned()
+            } else {
+                format!("Replaced the id on line {lines} with inline-{name}.")
+            });
+            said.push(format!(
+                "Unticked the registered {id} (both would run it twice)."
+            ));
+            if doc.hidden {
+                said.push("Ticked \"Keep the contents out of the archive\".".to_owned());
+            }
+            if !doc.sites.is_empty() {
+                said.push(format!(
+                    "The target sites ({sites}) do not carry over. A one-off script runs on any seed."
+                ));
+            }
+            said.join(" ")
+        }
+    }
+}
+
+/// クロールの詳細: 走らせた capture script 1 本の説明（登録済みの物は、版と走る時。このクロール専用の物は、走る時と
+/// 大きさ）。
+pub fn ran_about(lang: Lang, ran: &capture_deck_core::ledger::Ran) -> String {
+    let phase = &ran.phase;
+    match (&ran.inline, ran.version, lang) {
+        (Some((_, bytes)), _, Lang::Ja) => {
+            format!("このクロール専用・{phase}・{} バイト", grouped(*bytes))
+        }
+        (Some((_, bytes)), _, Lang::En) => {
+            format!("one-off · {phase} · {} bytes", grouped(*bytes))
+        }
+        (None, Some(version), Lang::Ja) => format!("登録 v{version}・{phase}"),
+        (None, Some(version), Lang::En) => format!("registered v{version} · {phase}"),
+        (None, None, Lang::Ja) => format!("登録・{phase}"),
+        (None, None, Lang::En) => format!("registered · {phase}"),
+    }
+}
+
+/// クロールの詳細: 中身を、アーカイブに残さなかった capture script の、アーカイブでの名前。
+pub fn ran_hidden(lang: Lang, alias: Option<&str>) -> String {
+    let alias = alias.unwrap_or("—");
+    match lang {
+        Lang::Ja => {
+            format!("中身はアーカイブに残していない（アーカイブでの名前は {alias}）")
+        }
+        Lang::En => {
+            format!("contents kept out of the archive (its name in the archive is {alias})")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -393,6 +393,12 @@ pub struct App {
     check_due: Option<f64>,
     /// この人が、クロールを始めてよいか（まだ訊けていなければ、無い）。
     can_submit: Option<bool>,
+    /// 書く道の本文の上限（byte。`/healthz` の `writeLimit`。知らなければ、無い）。
+    write_limit: Option<usize>,
+    /// クロールの詳細の「欄に戻す」で、TypeScript を読めなかった訳（押し直すと、消す）。
+    back_said: Option<String>,
+    /// 「欄に戻す」で、置き換えるかを訊いている物（新しいクロールの欄に、書きかけが在る時）。
+    back_ask: Option<screens::run::BackAsk>,
     /// クロールを始める要求の控え（届いたか分からない間だけ持つ。同じ本文を送り直す時に、同じ鍵を使う）。
     held: Option<Held>,
     /// 鍵の種（外の層が、起きた時に、推し当てられない字を渡す）。鍵は、種と、作った順の番号から作る。
@@ -456,6 +462,9 @@ impl App {
             check_due: None,
             can_submit: None,
             held: None,
+            write_limit: None,
+            back_said: None,
+            back_ask: None,
             key_seed: None,
             keys_made: 0,
             now: 0.0,
@@ -584,6 +593,7 @@ impl App {
             }
             Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
             Some(Screen::Schedules) => self.open_schedules(),
+            Some(Screen::Start) => self.screens.run.open(),
             Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
             Some(Screen::Scripts(target)) => self.screens.scripts.open(target.clone()),
             Some(Screen::Trace { crawl, page }) => self.screens.trace.open(crawl, page),
@@ -853,12 +863,13 @@ impl App {
         self.ask_wacz();
         self.ask_trace();
         self.ask_decided();
-        // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
-        let links = self.ask_links_screen();
-        match (self.ask_schedules(), links) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // 時を待つ読みが 3 つ（予定・リンクの構成・書きかけの TypeScript の確かめ）。いちばん早い時刻に、起こしてもらう。
+        let waits = [
+            self.ask_run(),
+            self.ask_links_screen(),
+            self.ask_schedules(),
+        ];
+        waits.into_iter().flatten().reduce(f64::min)
     }
 
     /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
@@ -873,7 +884,17 @@ impl App {
         let dug = self.act_wacz();
         let traced = self.act_trace();
         let decided = self.act_decided();
-        searched || exempted || scheduled || linked || compared || read || dug || traced || decided
+        let ran = self.act_run();
+        searched
+            || exempted
+            || scheduled
+            || linked
+            || compared
+            || read
+            || dug
+            || traced
+            || decided
+            || ran
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -902,15 +923,18 @@ impl App {
     pub fn tell(&mut self, answer: Answer) {
         match answer {
             Answer::Health(Ok(body)) => match ledger::health(&body) {
-                Ok(health) => match (health.sign_in, health.signed_in) {
-                    (false, _) => self.session = Session::Off,
-                    (true, Some(who)) => {
-                        self.session = Session::In(who);
-                        self.ask_crawls();
-                        self.effects.push(Effect::Ask(Ask::Me));
+                Ok(health) => {
+                    self.write_limit = health.write_limit;
+                    match (health.sign_in, health.signed_in) {
+                        (false, _) => self.session = Session::Off,
+                        (true, Some(who)) => {
+                            self.session = Session::In(who);
+                            self.ask_crawls();
+                            self.effects.push(Effect::Ask(Ask::Me));
+                        }
+                        (true, None) => self.sign_in_again(),
                     }
-                    (true, None) => self.sign_in_again(),
-                },
+                }
                 Err(error) => {
                     self.session = Session::Unknown;
                     self.troubles.session = Some(Trouble::Unreadable(error.0));
@@ -1103,8 +1127,11 @@ impl App {
                 Topic::TraceFailure => self.tell_trace_failure(turn, result),
                 Topic::Decided => self.tell_decided(turn, result),
                 Topic::RobotsTxt => self.tell_robots_txt(turn, result),
+                Topic::RunScripts => self.tell_run_scripts(turn, result),
+                Topic::RunBack => self.tell_run_back(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
-                Topic::ExemptionRegister
+                Topic::RunCheck
+                | Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
                 | Topic::ScheduleAct
                 | Topic::ScheduleCreate
@@ -1120,8 +1147,11 @@ impl App {
                 Topic::ScheduleAct => self.tell_schedule_acted(turn, result),
                 Topic::ScheduleCreate => self.tell_schedule_created(turn, result),
                 Topic::HistorySummary => self.tell_history_summary(turn, result),
+                Topic::RunCheck => self.tell_run_check(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
-                Topic::Search
+                Topic::RunScripts
+                | Topic::RunBack
+                | Topic::Search
                 | Topic::Exemptions
                 | Topic::ExemptionsMe
                 | Topic::Schedules
@@ -1454,7 +1484,13 @@ impl App {
         if self.prompt.busy {
             return;
         }
-        match self.form.start() {
+        // 一覧を読めていないのに、このクロール専用の script を書いている時は、始めない（既定の capture scripts が、
+        // 黙って外れる）。サインインしていない時の訳は、送る所が言う。
+        if matches!(self.session, Session::In(_)) && self.run_unread() {
+            self.say(Tone::Bad, text::run_unread(self.lang).to_owned());
+            return;
+        }
+        match self.start_of_form() {
             Ok(start) => self.send(&start),
             Err(mistake) => self.say(Tone::Bad, text::form_mistake(self.lang, &mistake)),
         }
@@ -1479,6 +1515,11 @@ impl App {
             return;
         };
         let body = start.body();
+        // 上限を越えた本文は、送らない（server の門が、413 で断る大きさ）。
+        if let Some(limit) = self.write_limit.filter(|limit| body.len() > *limit) {
+            self.say(Tone::Bad, text::start_too_large(lang, body.len(), limit));
+            return;
+        }
         let made = &mut self.keys_made;
         let held = command::key_for(self.held.take(), &body, || {
             *made += 1;
@@ -1940,6 +1981,38 @@ impl App {
                     ),
                 },
             ),
+            // 新しいクロールの、走らせるものの欄: 読めた capture scripts の数と、書きかけの確かめの様子（`数/様子`）。
+            ("run", {
+                let pane = &self.screens.run;
+                let list = match &pane.catalogue {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |list| list.len().to_string()),
+                };
+                let check = if pane.checking() {
+                    "checking"
+                } else if pane.check_said.is_some() {
+                    "failed"
+                } else {
+                    "idle"
+                };
+                format!("{list}/{check}")
+            }),
+            // 書きかけの確かめが答えた、宣言の名（`,` で並べる）。
+            (
+                "run-declared",
+                self.screens
+                    .run
+                    .checked
+                    .params
+                    .iter()
+                    .map(|param| param.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
             // 経緯: 読めた答えの、ログの行の数と、要求の行の数（`ログ/要求`）。
             (
                 "trace",
@@ -2115,6 +2188,8 @@ impl App {
         let mut shelved = (false, false, false, false);
         let mut shot = None;
         let mut pack = None;
+        let mut put_back = None;
+        let mut put_back_answer = None;
         // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
         let mut recheck = false;
         let mut link = None;
@@ -2124,6 +2199,7 @@ impl App {
                     // 開いているクロールが、見ているクロールの時だけ、読めた物を渡す。
                     let watched = self.data.watched().map(|crawl| crawl.key.as_str());
                     let opened = &self.opened;
+                    let back_busy = self.screens.run.putting_back();
                     let pane = if watched == Some(opened.crawl.as_str()) {
                         CrawlPane {
                             detail: opened.detail.as_ref(),
@@ -2131,6 +2207,14 @@ impl App {
                             more: opened.next.is_some(),
                             loading: opened.waiting_rows,
                             now_ms: self.wall_ms,
+                            back_busy,
+                            back_said: self.back_said.as_deref(),
+                            // 置き換えるかの問いは、訊いたクロールを開いている時だけ、出す。
+                            back_ask: self
+                                .back_ask
+                                .as_ref()
+                                .filter(|ask| ask.crawl == opened.crawl)
+                                .map(|ask| (ask.name.as_str(), ask.lines)),
                         }
                     } else {
                         CrawlPane {
@@ -2138,12 +2222,18 @@ impl App {
                             ..CrawlPane::default()
                         }
                     };
+                    let unread = matches!(self.session, Session::In(_)) && self.run_unread();
+                    // 欄の下の 1 行（送る本文の大きさ）は、「新しいクロール」を出す時だけ、数える。
+                    let size = (self.screen == Some(Screen::Start)).then(|| self.start_size());
                     let starting = StartPane {
                         form: &mut self.form,
                         check: &self.check,
                         busy: self.prompt.busy,
                         allowed: self.can_submit,
                         said: self.prompt.said.as_ref(),
+                        size,
+                        limit: self.write_limit,
+                        unread,
                     };
                     // アーカイブを読むのは、サインインしている時だけ（作り物のデータに、アーカイブは無い）。
                     let live = matches!(self.session, Session::In(_));
@@ -2202,6 +2292,8 @@ impl App {
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
                     shot = acts.shot;
                     pack = acts.pack;
+                    put_back = acts.put_back;
+                    put_back_answer = acts.put_back_answer;
                     recheck = acts.recheck;
                     link = acts.open;
                 }
@@ -2291,6 +2383,15 @@ impl App {
         if let Some(target) = pack {
             self.effects.push(Effect::Open(target));
         }
+        // このクロール専用の script を、欄に戻す（TypeScript を読んでから、「新しいクロール」へ移る）。
+        if let Some((crawl, name, hidden)) = put_back {
+            self.put_back(&crawl, &name, hidden);
+            ui.ctx().request_repaint();
+        }
+        if let Some(replace) = put_back_answer {
+            self.answer_put_back(replace);
+            ui.ctx().request_repaint();
+        }
         if let Some(id) = shot {
             self.effects.push(Effect::Open(format!(
                 "/api/archives/{id}/screenshots/after-load"
@@ -2309,6 +2410,10 @@ impl App {
             let before = self.check_due;
             self.sync_check();
             if self.check_due != before {
+                ui.ctx().request_repaint();
+            }
+            // このクロール専用の script の欄も、同じ（書きかけの確かめを頼む時を決めて、次の回の時計に、待たせる）。
+            if self.sync_run_check() {
                 ui.ctx().request_repaint();
             }
         }

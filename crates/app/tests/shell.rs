@@ -8261,3 +8261,650 @@ fn ページの表の_ログの数から_経緯のログを_絞って開く() {
     shown.run_steps(3);
     assert!(shown.query_by_label_contains("step navigate").is_some());
 }
+
+/// 「新しいクロール」が読む、登録済みの capture scripts の一覧の答え（既定で走る物・サイト用・既定では走らない物）。
+fn run_scripts_json() -> String {
+    let script = |id: &str, version: u32, sites: serde_json::Value, enabled: bool| {
+        serde_json::json!({ "id": id, "version": version, "phase": "behavior", "sha256": "ab12", "sites": sites,
+            "params": [], "archive": "source", "enabled": enabled, "category": null })
+    };
+    let mut lazy = script("lazy-media", 3, serde_json::json!([]), false);
+    lazy["params"] = serde_json::json!([
+        { "name": "query", "kind": "variable", "required": true, "summary": "探す語" },
+        { "name": "token", "kind": "secret", "archive": "keep" },
+    ]);
+    serde_json::json!({ "scripts": [
+        script("autoscroll", 2, serde_json::json!([]), true),
+        script("consent-banner", 1, serde_json::json!(["shop.example.com"]), true),
+        lazy,
+    ] })
+    .to_string()
+}
+
+/// 積んだ頼みのうち、「新しいクロール」の、走らせるものの欄の読み（何の読みか・番号・行き先）。
+fn run_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| matches!(topic, Topic::RunScripts | Topic::RunBack))
+        .collect()
+}
+
+/// 積んだ頼みのうち、書きかけの TypeScript の確かめ（番号・行き先・本文）。
+fn run_checks(app: &mut App) -> Vec<(u32, String, String)> {
+    writes(app)
+        .into_iter()
+        .filter(|(topic, _, _, _)| *topic == Topic::RunCheck)
+        .map(|(_, turn, target, body)| (turn, target, body))
+        .collect()
+}
+
+/// 「新しいクロール」を開き、capture scripts の一覧を読んだ形（始めてよい人）。
+fn run_ready() -> App {
+    let mut app = ready_to_start();
+    app.tick(1.0);
+    let asked = run_reads(&mut app);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(Topic::RunScripts, "/api/capture-scripts")]
+    );
+    assert_eq!(app.status()["run"], "asking/idle");
+    app.tell(read_answer(
+        Topic::RunScripts,
+        asked[0].1,
+        Ok(run_scripts_json()),
+    ));
+    assert_eq!(app.status()["run"], "3/idle");
+    app
+}
+
+/// このクロール専用の script の欄に、TypeScript を書く。
+fn write_inline(app: &mut App, source: &str) {
+    let mut run = app.run_form().clone();
+    run.inline.source = source.to_owned();
+    app.fill_run(run);
+}
+
+#[test]
+fn 走らせるものは_既定のままなら送らず_選びと順と値を替えると_走る順で送る() {
+    // 既定のまま: scripts を送らない（capture-ledger が、起点から、同じ顔ぶれを選ぶ）。
+    let mut app = run_ready();
+    app.fill(form_of("https://shop.example.com/", false));
+    app.press_start();
+    assert_eq!(
+        starts(&mut app)[0].0,
+        r#"{"maxDepth":0,"seeds":["https://shop.example.com/"]}"#
+    );
+
+    let mut app = run_ready();
+    app.fill(form_of("https://shop.example.com/", false));
+    let mut shown = harness(app);
+    // 畳んだ見出しが、走る本数を言う。開くと、走る列（番号の順）と、選ぶ列。起点に合ったサイト用の物は、印つきで入る。
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 既定のまま・2 本が走る",
+    );
+    for said in [
+        "1. autoscroll",
+        "2. consent-banner",
+        "起点で足した",
+        "既定では走らない",
+        "shop.example.com 用",
+    ] {
+        shown.get_by_label(said);
+    }
+    assert!(shown.query_by_label("クロールごとの値").is_none());
+    // 既定では走らない物を選ぶ: 走る列に入り、宣言した変数の欄と、シークレットの名が出る。
+    press(&mut shown, "lazy-media v3");
+    for said in [
+        "3. lazy-media",
+        "クロールごとの値",
+        "探す語",
+        "使うシークレット:",
+        "token",
+        "WARC に残す（keep）",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 順を動かす: lazy-media を、先頭へ。
+    press(&mut shown, "lazy-media を上へ移す");
+    press(&mut shown, "lazy-media を上へ移す");
+    shown.get_by_label("1. lazy-media");
+    shown.get_by_label("3. consent-banner");
+    shown.get_by_label("Capture scripts と TypeScript — 3 本が走る（既定から替えた）");
+    // 値を書いて、始める: 走る順のとおりに名指し、値の在る変数だけを送る。
+    let mut run = shown.state().run_form().clone();
+    run.values.insert("query".to_owned(), "語".to_owned());
+    run.values.insert("gone".to_owned(), "x".to_owned());
+    shown.state_mut().fill_run(run);
+    taken(shown.state_mut());
+    press(&mut shown, "クロールを始める");
+    assert_eq!(
+        starts(shown.state_mut())[0].0,
+        r#"{"maxDepth":0,"scripts":[{"catalog":"lazy-media"},{"catalog":"autoscroll"},{"catalog":"consent-banner"}],"seeds":["https://shop.example.com/"],"variables":{"query":"語"}}"#
+    );
+}
+
+#[test]
+fn 書きかけの_typescript_は_欄が止まってから確かめ_走らせるのは_1_本で_古い答えは捨てる() {
+    let mut app = run_ready();
+    write_inline(&mut app, "const a = 1;");
+    // 欄が替わった: 止まるのを、0.8 秒待つ。待つ間は、送らない。
+    app.tick(2.0);
+    assert_eq!(run_checks(&mut app), []);
+    assert_eq!(app.status()["run"], "3/checking");
+    app.tick(2.5);
+    assert_eq!(run_checks(&mut app), []);
+    app.tick(2.9);
+    let first = run_checks(&mut app);
+    assert_eq!(
+        first
+            .iter()
+            .map(|(_, target, body)| (target.as_str(), body.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "/api/capture-scripts/check",
+            r#"{"phase":"behavior","source":"const a = 1;"}"#
+        )]
+    );
+    // 答えを待つ間に、欄を替える: 走らせるのは 1 本だけなので、次は、まだ送らない。
+    write_inline(&mut app, "const a = 2;");
+    app.tick(3.0);
+    app.tick(4.5);
+    assert_eq!(run_checks(&mut app), []);
+    // 前の答えが届く: 前の TypeScript の物なので、捨てる。今の欄の確かめを、送る。
+    app.tell(wrote(
+        Topic::RunCheck,
+        first[0].0,
+        Ok(r#"{"params":[{"name":"old","kind":"variable"}],"diagnostics":[]}"#.to_owned()),
+    ));
+    assert_eq!(app.status()["run-declared"], "");
+    app.tick(4.6);
+    let second = run_checks(&mut app);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        second[0].2,
+        r#"{"phase":"behavior","source":"const a = 2;"}"#
+    );
+    // 同じ答えが 2 度届いても、古い番号の答えは、受けない。
+    app.tell(wrote(
+        Topic::RunCheck,
+        first[0].0,
+        Ok(r#"{"params":[{"name":"old","kind":"variable"}],"diagnostics":[]}"#.to_owned()),
+    ));
+    assert_eq!(app.status()["run-declared"], "");
+    // 今の欄の答え: 宣言した変数が、欄に出る。欄が出ない訳（BH0002）は、言う。ふつうの型の誤りは、言わない。
+    app.tell(wrote(
+        Topic::RunCheck,
+        second[0].0,
+        Ok(r#"{"params":[{"name":"depth","kind":"variable","required":true,"summary":"辿る深さ"}],
+            "diagnostics":[{"code":"TS2304","message":"Cannot find name"},{"code":"BH0002","message":"cannot read defineParams"}]}"#
+            .to_owned()),
+    ));
+    assert_eq!(app.status()["run"], "3/idle");
+    assert_eq!(app.status()["run-declared"], "depth");
+    // 始める: このクロール専用の script は、走る順の位置（動かす前は、先頭）に。宣言した変数の値を、送る。
+    let mut run = app.run_form().clone();
+    run.inline.name = " probe ".to_owned();
+    run.values.insert("depth".to_owned(), "2".to_owned());
+    app.fill_run(run);
+    app.fill(form_of("https://example.com/", false));
+    app.press_start();
+    assert_eq!(
+        starts(&mut app)[0].0,
+        r#"{"maxDepth":0,"scripts":[{"inline":{"name":"probe","phase":"behavior","source":"const a = 2;"}},{"catalog":"autoscroll"}],"seeds":["https://example.com/"],"variables":{"depth":"2"}}"#
+    );
+    let mut shown = harness(app);
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 2 本が走る（既定から替えた）・このクロール専用の script あり",
+    );
+    for said in [
+        "1. このクロール専用の script",
+        "2. autoscroll",
+        "BH0002: cannot read defineParams",
+        "辿る深さ",
+        "1 行 · 本文 181 バイト · 上限の 0%",
+    ] {
+        shown.get_by_label(said);
+    }
+    assert!(shown.query_by_label_contains("TS2304").is_none());
+}
+
+#[test]
+fn 書きかけの確かめを訊けない時は_訳を言い_欄を空にすると_訊かずに_前の答えを消す() {
+    let mut app = run_ready();
+    write_inline(&mut app, "const a = 1;");
+    app.tick(2.0);
+    app.tick(2.9);
+    let asked = run_checks(&mut app);
+    app.tell(wrote(
+        Topic::RunCheck,
+        asked[0].0,
+        Ok(r#"{"params":[{"name":"depth","kind":"variable"}],"diagnostics":[]}"#.to_owned()),
+    ));
+    assert_eq!(app.status()["run-declared"], "depth");
+    // 遷移の前に替える: 本文が替わるので、確かめ直す。訊けない時は、訳を言い、前の宣言は、消す。
+    let mut run = app.run_form().clone();
+    run.inline.preload = true;
+    app.fill_run(run);
+    app.tick(10.0);
+    app.tick(10.9);
+    let asked = run_checks(&mut app);
+    assert_eq!(asked[0].2, r#"{"phase":"preload","source":"const a = 1;"}"#);
+    app.tell(wrote(
+        Topic::RunCheck,
+        asked[0].0,
+        refused_with(503, r#"{"error":"ts-compile unreachable"}"#),
+    ));
+    assert_eq!(app.status()["run"], "3/failed");
+    assert_eq!(app.status()["run-declared"], "");
+    // 遷移の前に走る物は、走る順には入らない（送る時は、先頭）。
+    let mut shown = harness(app);
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 1 本が走る（既定から替えた）・このクロール専用の script あり",
+    );
+    shown.get_by_label("宣言を確かめられません（503 — ts-compile unreachable）");
+    shown.get_by_label("1. autoscroll");
+    // 欄を空にする: 訊かない。訳も、消す。
+    write_inline(shown.state_mut(), " \n");
+    shown.state_mut().tick(20.0);
+    shown.state_mut().tick(21.0);
+    assert_eq!(run_checks(shown.state_mut()), []);
+    assert_eq!(shown.state().status()["run"], "3/idle");
+    shown.run_steps(3);
+    assert!(
+        shown
+            .query_by_label_contains("宣言を確かめられません")
+            .is_none()
+    );
+}
+
+/// 「新しいクロール」の、TypeScript の欄（字の欄は、起点・User-Agent・TypeScript の順）。
+fn typescript_field<'a>(shown: &'a Harness<'static, App>) -> egui_kittest::Node<'a> {
+    shown
+        .get_all_by_role(egui::accesskit::Role::MultilineTextInput)
+        .nth(2)
+        .expect("TypeScript の欄")
+}
+
+#[test]
+fn 欄を描いた回のうちに_書きかけの確かめを頼む時を決める() {
+    // 描く回は、時計を先に進めてから、欄を描く。その回に打った字は、次の回まで、時計に見えない。描いた直後に、
+    // 確かめを頼む時を決める（決めないと、書き終えて手を止めた人には、確かめが始まらない）。
+    let mut shown = harness(run_ready());
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 既定のまま・1 本が走る",
+    );
+    assert_eq!(shown.state().status()["run"], "3/idle");
+    typescript_field(&shown).scroll_to_me();
+    shown.run_steps(3);
+    typescript_field(&shown).focus();
+    shown.run_steps(2);
+    typescript_field(&shown).type_text("const a = 1;");
+    // 字を受けた、その 1 回のうちに。
+    shown.run_steps(1);
+    assert_eq!(shown.state().run_form().inline.source, "const a = 1;");
+    assert_eq!(shown.state().status()["run"], "3/checking");
+}
+
+#[test]
+fn 上限を越えた本文は_始められない() {
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    // 書く道の上限は、/healthz の writeLimit（1 MiB）。
+    write_inline(&mut app, &"x".repeat(1_048_577));
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_577));
+    let mut shown = harness(app);
+    // 畳んでいても、越えた事を言う。押しても、送らない。
+    shown.get_by_label("本文が上限（1,048,576 バイト）を 139 バイト超えています。始められません");
+    taken(shown.state_mut());
+    press(&mut shown, "クロールを始める");
+    assert_eq!(starts(shown.state_mut()), []);
+}
+
+#[test]
+fn 一覧を読めていない間は_このクロール専用の_script_を入れて_始めさせない() {
+    let unread = "登録済みの capture scripts の一覧を読めていないので、このクロール専用の script を入れては始められません（一覧が無いまま送ると、既定の capture scripts が外れます）。一覧を読み直すか、TypeScript の欄を空にしてください";
+    // 一覧の答えが、まだ無い: 書いた 1 本だけの並びを送ると、既定の capture scripts が、黙って外れる。始めない。
+    let mut app = ready_to_start();
+    app.tick(1.0);
+    let asked = run_reads(&mut app);
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, "const a = 1;");
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    // 「定期にする」も、作らない（狭い顔ぶれが、予定に残り続ける）。
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // 一覧を読めなかった時も、同じ。訳は、欄を畳んでいても、出る。
+    app.tell(read_answer(
+        Topic::RunScripts,
+        asked[0].1,
+        refused_with(503, r#"{"error":"down"}"#),
+    ));
+    app.press_start();
+    assert_eq!(starts(&mut app), []);
+    let mut shown = harness(app);
+    // 訳は 3 か所: 欄の上（止めている間、ずっと）・「クロールを始める」の答え・「定期にする」の答え。
+    assert_eq!(shown.get_all_by_label(unread).count(), 3);
+    // 書いていなければ、止めない（scripts を送らないので、capture-ledger が、既定の顔ぶれを選ぶ）: 欄の上の訳が、消える。
+    write_inline(shown.state_mut(), "");
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 2);
+    // 一覧を読み直して、読めたら、書いた script を入れて、始められる。
+    write_inline(shown.state_mut(), "const a = 1;");
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 3);
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 1 本が走る（既定から替えた）・このクロール専用の script あり",
+    );
+    taken(shown.state_mut());
+    press(&mut shown, "一覧を読み直す");
+    let again = run_reads(shown.state_mut());
+    assert_eq!(again.len(), 1);
+    shown.state_mut().tell(read_answer(
+        Topic::RunScripts,
+        again[0].1,
+        Ok(run_scripts_json()),
+    ));
+    shown.run_steps(3);
+    assert_eq!(shown.get_all_by_label(unread).count(), 2);
+    taken(shown.state_mut());
+    shown.state_mut().press_start();
+    assert_eq!(
+        starts(shown.state_mut())[0].0,
+        r#"{"maxDepth":0,"scripts":[{"inline":{"name":"","phase":"behavior","source":"const a = 1;"}},{"catalog":"autoscroll"}],"seeds":["https://example.com/"]}"#
+    );
+}
+
+#[test]
+fn 定期にするも_上限を越えた本文は_送らない() {
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_577));
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // ボタンも、押せない（押しても、送らない）。
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    press(&mut shown, "この中身で、定期にする");
+    assert_eq!(
+        writes(shown.state_mut())
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    // 本文そのもの（上限まで、あと 10 バイト）は上限の内でも、名と cron を足すと越える時は、送る所で止めて、訳を言う。
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_428));
+    app.press_start();
+    assert_eq!(starts(&mut app).len(), 1);
+    let mut app = run_ready();
+    app.fill(form_of("https://example.com/", false));
+    write_inline(&mut app, &"x".repeat(1_048_428));
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(
+        writes(&mut app)
+            .iter()
+            .filter(|(topic, _, _, _)| *topic == Topic::ScheduleCreate)
+            .count(),
+        0
+    );
+    assert!(
+        harness(app)
+            .query_by_label_contains("バイト超えています。始められません")
+            .is_some()
+    );
+}
+
+/// 下敷きにする版の答え（設定を読む行・遷移の前・アーカイブに残さない版・サイト用）。
+fn template_json() -> String {
+    serde_json::json!({
+        "id": "autoscroll", "version": 2, "phase": "preload",
+        "source": "// scroll\nconst step = __bh.opts[\"autoscroll\"].step;\nwindow.scrollBy(0, step);\n",
+        "bytes": 80, "sha256": "c9956819ffea11", "createdAt": "2026-10-14T03:00:00.000Z",
+        "archive": "digest", "options": {}, "sites": ["shop.example.com"], "enabled": true,
+    })
+    .to_string()
+}
+
+#[test]
+fn 下敷きにするは_欄に写して_新しいクロールへ移り_書きかけは_訊いてから置き換える() {
+    let mut app = scripts_ready("/capture-scripts/autoscroll@2");
+    app.tick(2.0);
+    let doc = script_reads(&mut app);
+    assert_eq!(doc.len(), 1);
+    app.tell(read_answer(Topic::Script, doc[0].1, Ok(template_json())));
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    press(&mut shown, "下敷きにする");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    // 名前は、書いていなければ `my-<元の id>`。設定を読む id だけを、替える。元は、外す（両方走ると、2 回走る）。
+    let run = shown.state().run_form().clone();
+    assert_eq!(
+        (
+            run.inline.name.as_str(),
+            run.inline.preload,
+            run.inline.hidden,
+            run.inline.source.as_str()
+        ),
+        (
+            "my-autoscroll",
+            true,
+            true,
+            "// scroll\nconst step = __bh.opts[\"inline-my-autoscroll\"].step;\nwindow.scrollBy(0, step);\n"
+        )
+    );
+    assert_eq!(run.chosen.get("autoscroll"), Some(&false));
+    // 欄は、開いて出る。何をしたかを、言う。
+    shown.run_steps(3);
+    shown.get_by_label("下敷き: autoscroll v2 を写しました。2 行目の id を inline-my-autoscroll に替えました。登録済みの autoscroll は外しました（両方走ると 2 回走ります）。「中身をアーカイブに残さない」を入れました。対象サイト（shop.example.com）は写しに付きません。このクロール専用の script は、どの起点でも走ります。");
+    shown.get_by_label("遷移の前");
+    // もう 1 度、下敷きにする: 欄に書きかけが在るので、黙って消さずに、訊く。
+    shown
+        .state_mut()
+        .open("/capture-scripts/autoscroll@2", "?view=table");
+    shown.run_steps(3);
+    taken(shown.state_mut());
+    press(&mut shown, "下敷きにする");
+    assert!(
+        !taken(shown.state_mut())
+            .iter()
+            .any(|effect| matches!(effect, Effect::Visit(_)))
+    );
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（4 行）があります。");
+    press(&mut shown, "やめる");
+    assert!(
+        shown
+            .query_by_label_contains("書きかけの TypeScript")
+            .is_none()
+    );
+    // 「置き換える」を押した時だけ、写す。
+    write_inline(shown.state_mut(), "mine");
+    press(&mut shown, "下敷きにする");
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（1 行）があります。");
+    press(&mut shown, "置き換える");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    assert!(
+        shown
+            .state()
+            .run_form()
+            .inline
+            .source
+            .starts_with("// scroll\n")
+    );
+}
+
+/// クロールの詳細を開いた形（走らせたもの: 登録済みの 1 本と、このクロール専用の 1 本）。
+fn ran_ready() -> App {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    taken(&mut app);
+    app.tick(1.0);
+    taken(&mut app);
+    let mut detail: serde_json::Value = serde_json::from_str(&detail_json(0)).expect("JSON");
+    detail["scripts"] = serde_json::json!([
+        { "id": "autoscroll", "version": 2, "phase": "behavior", "sha256": "c9956819ffea11aa", "sites": [],
+          "archive": "source", "alias": null },
+        { "id": "inline-probe", "version": 1, "phase": "preload", "sha256": "dd00", "sites": [],
+          "archive": "digest", "alias": "hidden-1", "inline": { "name": "probe", "phase": "preload", "bytes": 1200 } },
+    ]);
+    tell_crawl(&mut app, 0, Ok(detail.to_string()));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 1, None)));
+    app
+}
+
+#[test]
+fn クロールの詳細は_走らせたものを出し_このクロール専用の_script_を_欄に戻せる() {
+    let crawl = crawl_key(0);
+    let mut shown = harness(ran_ready());
+    for said in [
+        "走らせたもの（並びが実行順）",
+        "登録 v2・behavior",
+        "このクロール専用・preload・1,200 バイト",
+        "中身はアーカイブに残していない（アーカイブでの名前は hidden-1）",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 欄に戻す: TypeScript は、詳細の答えに無いので、名前で引く。
+    taken(shown.state_mut());
+    press(&mut shown, "probe を欄に戻す");
+    shown.state_mut().tick(2.0);
+    let asked = run_reads(shown.state_mut());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::RunBack,
+            format!("/api/crawls/{crawl}/inline/probe").as_str()
+        )]
+    );
+    shown.run_steps(3);
+    shown.get_by_label("欄に戻す TypeScript を読んでいる…");
+    // 読めたら、欄に入れて、「新しいクロール」へ移る。「中身をアーカイブに残さない」も、元のクロールのとおりに戻す。
+    shown.state_mut().tell(read_answer(
+        Topic::RunBack,
+        asked[0].1,
+        Ok(r#"{"name":"probe","phase":"preload","source":"void 0;\n","sha256":"dd00"}"#.to_owned()),
+    ));
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    let run = shown.state().run_form().clone();
+    assert_eq!(
+        (
+            run.inline.name.as_str(),
+            run.inline.preload,
+            run.inline.hidden,
+            run.inline.source.as_str()
+        ),
+        ("probe", true, true, "void 0;\n")
+    );
+    assert_eq!(shown.state().status()["screen"], "start");
+
+    // 読めない時は、移らずに、訳を、詳細に出す。押し直すと、訳を消して、読み直す。
+    let mut shown = harness(ran_ready());
+    press(&mut shown, "probe を欄に戻す");
+    shown.state_mut().tick(2.0);
+    let asked = run_reads(shown.state_mut());
+    shown.state_mut().tell(read_answer(
+        Topic::RunBack,
+        asked[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("欄に戻せません: 404 — not found");
+    assert_eq!(shown.state().status()["screen"], "crawls");
+    press(&mut shown, "probe を欄に戻す");
+    assert!(shown.query_by_label_contains("欄に戻せません").is_none());
+
+    // 欄に書きかけが在る時は、黙って置き換えずに、訊く。「やめる」なら、読まない。
+    let mut app = ran_ready();
+    write_inline(&mut app, "mine\nline 2");
+    let mut shown = harness(app);
+    press(&mut shown, "probe を欄に戻す");
+    shown.state_mut().tick(2.0);
+    assert_eq!(run_reads(shown.state_mut()), []);
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（2 行）があります。");
+    press(&mut shown, "やめる");
+    assert!(
+        shown
+            .query_by_label_contains("書きかけの TypeScript")
+            .is_none()
+    );
+    shown.state_mut().tick(3.0);
+    assert_eq!(run_reads(shown.state_mut()), []);
+    assert_eq!(shown.state().run_form().inline.source, "mine\nline 2");
+    // 「置き換える」を押した時だけ、読んで、置き換える。
+    press(&mut shown, "probe を欄に戻す");
+    press(&mut shown, "probe で置き換える");
+    shown.state_mut().tick(4.0);
+    let asked = run_reads(shown.state_mut());
+    assert_eq!(asked.len(), 1);
+    shown.state_mut().tell(read_answer(
+        Topic::RunBack,
+        asked[0].1,
+        Ok(r#"{"name":"probe","phase":"behavior","source":"back\n","sha256":"dd00"}"#.to_owned()),
+    ));
+    assert_eq!(shown.state().run_form().inline.source, "back\n");
+
+    // 読む: 走った版と、sha256 の頭を名指して、Capture scripts の画面へ。
+    let mut shown = harness(ran_ready());
+    taken(shown.state_mut());
+    press(&mut shown, "autoscroll を読む");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit(
+        "/capture-scripts/autoscroll@2~c9956819ffea?view=table".to_owned()
+    )));
+}
+
+#[test]
+fn 作り物のデータでは_作り物の_capture_scripts_を選べ_書きかけの確かめは_送らない() {
+    let mut app = App::new(Lang::Ja, "/start", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    // server には、訊かない（一覧は、作り物）。
+    app.tick(1.0);
+    assert_eq!(taken(&mut app), []);
+    assert_eq!(app.status()["run"], "3/idle");
+    write_inline(&mut app, "void 0;");
+    app.tick(2.0);
+    app.tick(3.0);
+    assert_eq!(taken(&mut app), []);
+    assert_eq!(app.status()["run"], "3/idle");
+    let mut shown = harness(app);
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 2 本が走る（既定から替えた）・このクロール専用の script あり",
+    );
+    shown.get_by_label("作り物のデータでは、宣言を確かめません");
+    // 既定では走らない物を選ぶと、宣言した変数の欄が出る。
+    press(&mut shown, "lazy-media v3");
+    shown.get_by_label("selector");
+    shown.get_by_label("読み込みを待つ画像の selector（作り物の説明）");
+}

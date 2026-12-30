@@ -302,12 +302,24 @@ impl App {
         }
         let said = if self.can_submit == Some(false) {
             Some((Tone::Bad, text::start_not_allowed(lang).to_owned()))
+        } else if matches!(self.session, crate::app::Session::In(_)) && self.run_unread() {
+            // 一覧を読めていないのに、このクロール専用の script を書いている: 予定に、狭い顔ぶれが残り続けるので、作らない。
+            Some((Tone::Bad, text::run_unread(lang).to_owned()))
         } else {
-            match self.form.start() {
+            match self.start_of_form() {
                 Err(mistake) => Some((Tone::Bad, text::form_mistake(lang, &mistake))),
                 Ok(start) => {
                     let draft = &self.screens.schedules.writes.draft;
                     let body = schedules::create_body(&draft.name, &draft.cron, &start.body());
+                    // 上限を越えた本文は、送らない（「クロールを始める」と同じ。server の門が、413 で断る大きさ）。
+                    let too_large = body.as_ref().and_then(|body| {
+                        let limit = self.write_limit.filter(|limit| body.len() > *limit)?;
+                        Some(text::start_too_large(lang, body.len(), limit))
+                    });
+                    if let Some(said) = too_large {
+                        self.screens.schedules.writes.creating.said = Some((Tone::Bad, said));
+                        return;
+                    }
                     let turn = self.next_turn();
                     let sent = body.is_some_and(|body| {
                         self.write(

@@ -126,10 +126,21 @@ pub fn show(
         }
         Screen::Start => {
             let has_seeds = !panes.start.form.seed_list().is_empty();
+            // 送る本文が上限を越えた時・一覧を読めていないのに、このクロール専用の script を書いている時は、
+            // 「定期にする」も、押せない（「クロールを始める」と同じ）。
+            let stopped = panes.start.unread || panes.start.size.is_some_and(|size| size.over);
             let (allowed, screens) = (panes.start.allowed, panes.screens);
-            start::show(ui, lang, palette, panes.start, &mut acts);
-            let writes = &mut screens.schedules.writes;
-            start::schedule(ui, lang, palette, (has_seeds, allowed), writes);
+            // 走らせるものの欄を開くと、窓より長くなる。縦に巻く。
+            ScrollArea::vertical()
+                .id_salt("start-scroll")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    let run = (&mut screens.run, panes.source);
+                    start::show(ui, lang, palette, panes.start, run, &mut acts);
+                    let writes = &mut screens.schedules.writes;
+                    let can = (has_seeds && !stopped, allowed);
+                    start::schedule(ui, lang, palette, can, writes);
+                });
         }
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
         Screen::Archive(id) => archives::one(ui, lang, palette, id, panes.archive, &mut acts),
@@ -452,6 +463,63 @@ fn detail(
     }
 }
 
+/// 走らせた capture scripts（並びが、走る順）。登録済みの物は、走った版を読む link（番号は使い回されうるので、sha256 の
+/// 頭も渡す。読む所が、食い違いを言う）。このクロール専用の物は、「欄に戻す」（直して、撮り直すため）。
+fn ran_list(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    (crawl, scripts): (Option<&str>, &[capture_deck_core::ledger::Ran]),
+    acts: &mut TableActs,
+) {
+    use capture_deck_core::reading::Target;
+    if scripts.is_empty() {
+        return;
+    }
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    ui.label(mute(t(
+        lang,
+        "走らせたもの（並びが実行順）",
+        "What ran (in order)",
+    )));
+    for ran in scripts {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&ran.id).monospace().small());
+            if !ran.sites.is_empty() {
+                ui.label(mute(&text::run_sites(lang, &ran.sites)));
+            }
+            ui.label(mute(&text::ran_about(lang, ran)));
+            if ran.hidden {
+                ui.label(mute(&text::ran_hidden(lang, ran.alias.as_deref())));
+            }
+            match (&ran.inline, ran.version, crawl) {
+                (Some((name, _)), _, Some(crawl)) => {
+                    let back = match lang {
+                        Lang::Ja => format!("{name} を欄に戻す"),
+                        Lang::En => format!("Put {name} back in the form"),
+                    };
+                    if ui.small_button(back).clicked() {
+                        acts.put_back = Some((crawl.to_owned(), name.clone(), ran.hidden));
+                    }
+                }
+                (None, Some(version), _) => {
+                    let read = RichText::new(text::run_read(lang, &ran.id)).small();
+                    if ui.link(read).clicked() {
+                        let sha: String = ran.sha256.chars().take(12).collect();
+                        acts.go = Some(Screen::Scripts(Some(Target::Script {
+                            id: ran.id.clone(),
+                            version: Some(version),
+                            sha: Some(sha).filter(|sha| !sha.is_empty()),
+                            line: None,
+                        })));
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+}
+
 /// 本物のクロールの、一覧に無い欄と、ページの表。
 fn live_detail(
     ui: &mut Ui,
@@ -505,6 +573,44 @@ fn live_detail(
                         .small(),
                 );
             }
+        }
+        ran_list(ui, lang, palette, (crawl, &detail.scripts), acts);
+        if let Some((name, lines)) = pane.back_ask {
+            // 書きかけを、黙って消さない: 欄が空でなければ、置き換えるかを訊く。
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(text::run_replace_ask(lang, lines))
+                        .color(palette.warn)
+                        .small(),
+                );
+                let replace = match lang {
+                    Lang::Ja => format!("{name} で置き換える"),
+                    Lang::En => format!("Replace with {name}"),
+                };
+                if ui.small_button(replace).clicked() {
+                    acts.put_back_answer = Some(true);
+                }
+                if ui.small_button(t(lang, "やめる", "Cancel")).clicked() {
+                    acts.put_back_answer = Some(false);
+                }
+            });
+        }
+        if pane.back_busy {
+            ui.label(
+                RichText::new(t(
+                    lang,
+                    "欄に戻す TypeScript を読んでいる…",
+                    "Loading the TypeScript to put back…",
+                ))
+                .color(palette.mute)
+                .small(),
+            );
+        } else if let Some(said) = pane.back_said {
+            ui.label(
+                RichText::new(text::run_back_failed(lang, said))
+                    .color(palette.bad)
+                    .small(),
+            );
         }
     }
     ui.separator();

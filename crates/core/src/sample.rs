@@ -314,7 +314,13 @@ fn script_doc(id: Option<(&str, &[&str], bool)>, version: u32, source: &str) -> 
         body["id"] = serde_json::json!(id);
         body["phase"] = serde_json::json!("behavior");
         body["sites"] = serde_json::json!(sites);
-        body["params"] = serde_json::json!([]);
+        // 作り物の宣言: 既定では走らない 1 本だけが、変数を 1 つ持つ（選ぶと、「クロールごとの値」に欄が出る）。
+        body["params"] = if enabled {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{ "name": "selector", "kind": "variable", "required": false,
+                "summary": "読み込みを待つ画像の selector（作り物の説明）" }])
+        };
         body["archive"] = serde_json::json!("source");
         body["enabled"] = serde_json::json!(enabled);
         body["options"] = serde_json::json!({});
@@ -335,7 +341,7 @@ fn scripts_answer() -> String {
             .unwrap_or_default();
             serde_json::json!({
                 "id": id, "version": version, "phase": "behavior", "sha256": doc["sha256"],
-                "sites": sites, "params": [], "archive": "source", "enabled": enabled, "category": null,
+                "sites": sites, "params": doc["params"], "archive": "source", "enabled": enabled, "category": null,
             })
         })
         .collect();
