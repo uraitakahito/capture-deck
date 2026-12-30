@@ -279,7 +279,7 @@ impl App {
         };
         match read {
             Ok((preload, source)) => {
-                self.into_run_form(Inline {
+                self.fill_inline(Inline {
                     name: back.name,
                     preload,
                     source,
@@ -292,7 +292,7 @@ impl App {
 
     /// このクロール専用の script の欄に `inline` を入れて、「新しいクロール」へ移る。前の知らせは、消す（入れた
     /// TypeScript の物ではない）。
-    pub(in crate::app) fn into_run_form(&mut self, inline: Inline) {
+    pub(in crate::app) fn fill_inline(&mut self, inline: Inline) {
         let pane = &mut self.screens.run;
         pane.run.inline = inline;
         pane.said = None;
@@ -330,7 +330,7 @@ impl App {
         };
         // 元を外す（両方走ると、2 回走る）。
         self.screens.run.run.chosen.insert(id, false);
-        self.into_run_form(filled);
+        self.fill_inline(filled);
         self.screens.run.said = Some((Tone::Plain, said));
     }
 

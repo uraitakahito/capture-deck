@@ -671,12 +671,14 @@ mod tests {
     fn このクロール専用の_script_は_遷移の前なら先頭に_読み込みの後なら走る順の位置に送る() {
         let scripts = catalogue();
         let hosts = Hosts::new();
-        let mut run = Run::default();
-        run.inline = Inline {
-            name: " probe ".to_owned(),
-            preload: false,
-            source: "  (() => {})();\n".to_owned(),
-            hidden: true,
+        let mut run = Run {
+            inline: Inline {
+                name: " probe ".to_owned(),
+                preload: false,
+                source: "  (() => {})();\n".to_owned(),
+                hidden: true,
+            },
+            ..Run::default()
         };
         let item = Item::Inline {
             name: "probe".to_owned(),
@@ -830,7 +832,7 @@ mod tests {
         // 割合は、四捨五入（0.5 は、上へ）。
         assert_eq!(size_of("a", 5, Some(1000)).percent, Some(1));
         assert_eq!(size_of("a", 4, Some(1000)).percent, Some(0));
-        assert_eq!(size_of("a", 1000, Some(1000)).over, false);
+        assert!(!size_of("a", 1000, Some(1000)).over);
     }
 
     #[test]
