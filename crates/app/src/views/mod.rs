@@ -424,7 +424,7 @@ impl Data {
         }
     }
 
-    /// 作り物のデータ（サインインの設定が無い時の物）。
+    /// 作り物のデータ（起きた時に出す。クロールの一覧を読めたら、本物に替える）。
     pub fn sample() -> Self {
         Self::new(
             capture_deck_core::sample::crawls(),

@@ -1,8 +1,8 @@
 # capture-deck
 
-Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールとアーカイブを、3 つの見せ方（表・卓・空間）で見る。作っている途中で、今できる事と、まだ無い物は、[CHANGELOG.md](CHANGELOG.md) に書く。
+Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。アーカイブと、その検証は、表で見る。作っている途中で、今できる事と、まだ無い物は、[CHANGELOG.md](CHANGELOG.md) に書く。
 
-A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls and archives in three views (table, deck, space). It is still being built; [CHANGELOG.md](CHANGELOG.md) lists what works so far and what is missing.
+A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls in three views (table, deck, space); archives and their validation open in the table view. It is still being built; [CHANGELOG.md](CHANGELOG.md) lists what works so far and what is missing.
 
 ## 作り / Layout
 
