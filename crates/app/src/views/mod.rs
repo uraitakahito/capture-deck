@@ -167,7 +167,7 @@ pub fn sweep(ctx: &egui::Context, rect: egui::Rect, palette: &Palette, through: 
 /// 0 から 1）。
 pub fn boot(ctx: &egui::Context, lang: Lang, through: f32) {
     use capture_deck_core::view::View;
-    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fx-boot"));
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("fx-boot"));
     let painter = ctx.layer_painter(layer);
     let rect = ctx.content_rect();
     let deck = crate::theme::of(View::Deck);
