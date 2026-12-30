@@ -8,6 +8,7 @@
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
 pub mod exemptions;
+pub mod schedules;
 pub mod search;
 
 /// どの画面の、何の読みか（答えを、その画面に渡すための名）。
@@ -23,6 +24,8 @@ pub enum Topic {
     ExemptionRegister,
     /// 例外を取り消す（`POST /api/robots-exemptions/<番号>/revoke`）。
     ExemptionRevoke,
+    /// 予定の一覧（`GET /api/schedules`）。
+    Schedules,
 }
 
 /// 画面が読む先。
@@ -92,6 +95,18 @@ impl<T> Reading<T> {
         self.stale || self.waiting.is_some()
     }
 
+    /// 答えを待っている（頼みを出して、まだ、答えを受けていない）。
+    pub fn waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// 答えを待つのを、やめる（読めなかった事にする）。訳を持ち、前に読めた物は、残す。待っていた答えが、後から届い
+    /// ても、受けない。
+    pub fn give_up(&mut self, said: String) {
+        self.waiting = None;
+        self.said = Some(said);
+    }
+
     /// 読めた物・訳・待ちを、みな捨てる（待っていた答えが後から届いても、受けない）。
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -137,6 +152,7 @@ impl Writing {
 pub struct Screens {
     pub search: search::Search,
     pub exemptions: exemptions::Exemptions,
+    pub schedules: schedules::Schedules,
 }
 
 #[cfg(test)]
@@ -166,5 +182,15 @@ mod tests {
         reading.asked(3);
         reading.clear();
         assert!(!reading.take(3));
+        // 待つのをやめた後に届いた答えも、受けない。前に読めた物は、残す。
+        reading.got = Some(7);
+        reading.refresh();
+        reading.asked(4);
+        reading.give_up("答えが来ない".to_owned());
+        assert!(!reading.busy() && !reading.take(4));
+        assert_eq!(
+            (reading.got, reading.said.as_deref()),
+            (Some(7), Some("答えが来ない"))
+        );
     }
 }

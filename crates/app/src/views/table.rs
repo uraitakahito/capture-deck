@@ -1,15 +1,15 @@
 //! 表: 上のタブで画面を選び、その下に、その画面を出す。
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
-//! - 新しいクロール・アーカイブ・検証・検索・例外: 表だけが持つ画面。
+//! - 新しいクロール・アーカイブ・検証・検索・例外・定期実行: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, page_color, search, start,
-    state_color,
+    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, page_color, schedules, search,
+    start, state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -24,6 +24,9 @@ pub fn show(
     panes: Panes<'_>,
 ) -> TableActs {
     let mut acts = TableActs::default();
+    let now_ms = panes.crawl.now_ms;
+    let trouble = capture_deck_core::schedules::trouble_count(panes.screens.schedules.rows());
+    let schedules_tab = text::tab_schedules(lang, trouble);
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
     Panel::top("table-tabs").show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -45,6 +48,12 @@ pub fn show(
                         screen,
                         Screen::Archives | Screen::Archive(_) | Screen::Check { .. }
                     ),
+                ),
+                // 定期実行のタブには、上の帯に出ている予定の数を付ける。
+                (
+                    schedules_tab.as_str(),
+                    Screen::Schedules,
+                    matches!(screen, Screen::Schedules),
                 ),
                 (
                     text::tab_search(lang),
@@ -68,6 +77,22 @@ pub fn show(
             }
         });
     });
+    // 定期実行の帯: 撮れていない予定（走ったまま・遅れている・直近の回が失敗）と、予定を読めない時に、どの画面でも出す。
+    // 手では、閉じない（原因が直ると、消える）。
+    if let Some(said) = schedule_band(lang, &panes.screens.schedules, now_ms) {
+        Panel::top("schedule-band").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(said).color(palette.bad).small());
+                if !matches!(screen, Screen::Schedules)
+                    && ui
+                        .link(RichText::new(t(lang, "定期実行を開く", "open schedules")).small())
+                        .clicked()
+                {
+                    acts.go = Some(Screen::Schedules);
+                }
+            });
+        });
+    }
     match screen {
         Screen::Crawls | Screen::Crawl(_) => {
             crawls(
@@ -94,6 +119,14 @@ pub fn show(
         Screen::Exemptions(_) => {
             let (screens, env) = (panes.screens, (panes.source, panes.offset));
             exemptions::show(ui, lang, palette, &mut screens.exemptions, env, &mut acts);
+        }
+        Screen::Schedules => {
+            let env = schedules::Env {
+                source: panes.source,
+                offset: panes.offset,
+                now_ms,
+            };
+            schedules::show(ui, lang, palette, &panes.screens.schedules, env, &mut acts);
         }
     }
     acts
@@ -399,4 +432,20 @@ fn live_detail(
                 });
             }
         });
+}
+
+/// 定期実行の帯の文。予定を読めなかった時は、そう言う（読めない事を、「何も起きていない」と取り違えない）。出す物が
+/// 無ければ、`None`。
+fn schedule_band(
+    lang: Lang,
+    schedules: &crate::app::screens::schedules::Schedules,
+    now_ms: Option<i64>,
+) -> Option<String> {
+    if let Some(said) = &schedules.list.said {
+        return Some(text::schedules_unreadable(lang, said));
+    }
+    let lines: Vec<String> = capture_deck_core::schedules::in_band(schedules.rows())
+        .map(|schedule| text::schedule_band(lang, schedule, now_ms))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(" / "))
 }
