@@ -65,7 +65,7 @@ fn 表は_一覧と_選んだクロールの様子を出す() {
     harness.get_by_label("取れなかったページ");
     harness.get_by_label(SAMPLE_NOTE);
 
-    // 行の id を押すと、右の枠がそのクロールに替わる。
+    // 行の id を押すと、下の枠がそのクロールに替わる。
     harness.get_by_label("7c1e09f1").click();
     harness.run_steps(3);
     harness.get_by_label("DETAIL / 7c1e09f1");
