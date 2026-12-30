@@ -622,7 +622,7 @@ pub fn exemption_missing(lang: Lang, number: &str) -> String {
     }
 }
 
-/// 表のタブ: 定期実行。`trouble` は、上の帯に出ている予定の数（0 なら、数を付けない）。
+/// 表のタブ: 定期実行。`trouble` は、定期実行の帯に出ている予定の数（0 なら、数を付けない）。
 pub fn tab_schedules(lang: Lang, trouble: usize) -> String {
     let name = t(lang, "定期実行", "Schedules");
     if trouble == 0 {
@@ -706,7 +706,7 @@ pub fn schedule_health(
     }
 }
 
-/// 上の帯の文: 予定 1 つぶん（走ったまま・遅れている・直近の回が失敗）。失敗の理由は、capture-ledger の字のまま添える。
+/// 定期実行の帯の文: 予定 1 つぶん（走ったまま・遅れている・直近の回が失敗）。失敗の理由は、capture-ledger の字のまま添える。
 pub fn schedule_band(
     lang: Lang,
     schedule: &capture_deck_core::schedules::Schedule,
@@ -726,7 +726,7 @@ pub fn schedule_band(
     }
 }
 
-/// 上の帯の文: 予定を読めなかった（読めない事を、「何も起きていない」と取り違えない）。
+/// 定期実行の帯の文: 予定を読めなかった（読めない事を、「何も起きていない」と取り違えない）。
 pub fn schedules_unreadable(lang: Lang, said: &str) -> String {
     match lang {
         Lang::Ja => format!("定期実行の状態を読めない（{said}）"),

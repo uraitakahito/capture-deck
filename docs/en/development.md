@@ -47,7 +47,7 @@ The tests record the time one frame took (the screen writes it to `data-frame-ms
 
 ## Adding or updating dependencies
 
-Rebuild the list of third-party licenses for the crates and fonts that go into the screen (`licenses/web.third-party.txt`). The "Licenses" link in the top bar of the screen opens this list.
+Rebuild the list of third-party licenses for the crates and fonts that go into the screen (`licenses/web.third-party.txt`). "Licenses" at the right end of the top bar (inside the name menu when signed in) opens this list.
 
 ```sh
 ci/licenses.sh             # needs cargo-about; the CI job licenses watches for drift

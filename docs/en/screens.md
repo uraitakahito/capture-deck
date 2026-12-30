@@ -1,6 +1,6 @@
 # Table screens
 
-Detailed screens all open in the table view. Opening one of the URLs below while the deck or the space is shown switches to the table. The tabs at the top (Crawls, New crawl, Archives, Schedules, Changes, Capture scripts, Search, Exemptions) lead to the main ones; the others open from links in rows.
+Detailed screens all open in the table view. Opening one of the URLs below while the deck or the space is shown switches to the table. The tabs in the top bar (Crawls, New crawl, Archives, Schedules, Changes, Capture scripts, Search, Exemptions) lead to the main ones; the others open from links in rows. When the window is too narrow for all the tabs, the last ones go into "More ▾" in the bar (it lights when it holds the current screen's tab, and reads "More ●" when it holds a tab with a count).
 
 The URLs have the same shape as the same screens of capture-workbench, so the same thing opens at the same URL.
 
@@ -25,7 +25,7 @@ The URLs have the same shape as the same screens of capture-workbench, so the sa
 What appears depends on the rights of the signed-in person.
 
 - People who cannot start crawls cannot press the start button on New crawl (the screen says why), and cannot use the filters of the archive list.
-- The Exemptions tab appears only for people allowed to see it.
+- The Exemptions tab is hidden from people once it is known that there is no organisation they may see (until then, it is shown).
 
 ## How long the screen waits
 

@@ -47,7 +47,7 @@ pnpm test                                # 1 つの engine だけなら pnpm tes
 
 ## 依存を足す・上げる
 
-画面（WebAssembly）に入る、第三者の crate と font の、許しの文の一覧（`licenses/web.third-party.txt`）を、作り直します。画面の上の帯の「ライセンス」が、この一覧を開きます。
+画面（WebAssembly）に入る、第三者の crate と font の、許しの文の一覧（`licenses/web.third-party.txt`）を、作り直します。上の帯の右の端の「ライセンス」（サインインしている時は、名の選びの中）が、この一覧を開きます。
 
 ```sh
 ci/licenses.sh             # cargo-about が要る。CI の job licenses が、ずれを見張る
