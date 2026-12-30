@@ -23,6 +23,7 @@ pub mod crawl;
 pub mod decisions;
 pub mod events;
 pub mod exemptions;
+pub mod fix;
 pub mod history;
 pub mod ledger;
 pub mod links;

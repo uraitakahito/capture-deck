@@ -12,6 +12,7 @@ use super::{
     page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
 use crate::app::screens::decided::{Decided, Pick, Tab};
+use crate::app::screens::fix::{Answer, Fixing};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -121,7 +122,11 @@ pub fn show(
     match screen {
         Screen::Crawls | Screen::Crawl(_) => {
             let (pane, screens) = (panes.crawl, panes.screens);
-            let more = (pane, &mut screens.decided);
+            let more = More {
+                decided: &mut screens.decided,
+                fixing: &mut screens.fixing,
+            };
+            let more = (pane, more);
             crawls(ui, lang, palette, data, more, panes.offset, &mut acts);
         }
         Screen::Start => {
@@ -214,12 +219,18 @@ pub fn show(
 
 /// クロールの画面: 一覧と、選んだクロールの様子。人がした事（行の id を押して選んだクロール・行の link・「続きを読む」）
 /// を、`acts` に書く。
+/// クロールの詳細が、欄の様子を書き替える物（規則と robots.txt の欄・型の誤りと直し方）。
+struct More<'a> {
+    decided: &'a mut Decided,
+    fixing: &'a mut Fixing,
+}
+
 fn crawls(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    (pane, decided): (CrawlPane<'_>, &mut Decided),
+    (pane, more): (CrawlPane<'_>, More<'_>),
     offset: fn(i64) -> i32,
     acts: &mut TableActs,
 ) {
@@ -235,7 +246,7 @@ fn crawls(
                     .resizable(false)
                     .exact_size(SUMMARY_WIDTH)
                     .show(ui, |ui| summary(ui, lang, palette, crawl, acts));
-                detail(ui, lang, palette, data, (pane, decided, offset), acts);
+                detail(ui, lang, palette, data, (pane, more, offset), acts);
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -440,12 +451,12 @@ fn detail(
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    (pane, decided, offset): (CrawlPane<'_>, &mut Decided, fn(i64) -> i32),
+    (pane, more, offset): (CrawlPane<'_>, More<'_>, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     if data.live {
         let crawl = data.watched().map(|crawl| crawl.key.as_str());
-        live_detail(ui, lang, palette, (crawl, pane), (decided, offset), acts);
+        live_detail(ui, lang, palette, (crawl, pane), (more, offset), acts);
         return;
     }
     if !data.pages_loaded() {
@@ -470,6 +481,7 @@ fn ran_list(
     lang: Lang,
     palette: &Palette,
     (crawl, scripts): (Option<&str>, &[capture_deck_core::ledger::Ran]),
+    fixing: &mut Fixing,
     acts: &mut TableActs,
 ) {
     use capture_deck_core::reading::Target;
@@ -501,6 +513,30 @@ fn ran_list(
                     if ui.small_button(back).clicked() {
                         acts.put_back = Some((crawl.to_owned(), name.clone(), ran.hidden));
                     }
+                    // 型の誤りの在る「このクロール専用の script」には、直し方を訊く道も（押した時だけ、Claude を呼ぶ）。
+                    let errors = fixing.crawl == crawl
+                        && fixing
+                            .diagnosis
+                            .got
+                            .as_ref()
+                            .is_some_and(|found| found.has_errors_in(&ran.id));
+                    if errors {
+                        // 答えを待つ間は、どの script の物も、押せない（送るのは、1 つずつ）。
+                        let busy = fixing.asking.busy();
+                        let mine = fixing.asked_of(crawl, name);
+                        let label = text::fix_ask(
+                            lang,
+                            name,
+                            mine && busy,
+                            mine && fixing.answer.is_some(),
+                        );
+                        if ui
+                            .add_enabled(!busy, egui::Button::new(label).small())
+                            .clicked()
+                        {
+                            fixing.ask = Some(name.clone());
+                        }
+                    }
                 }
                 (None, Some(version), _) => {
                     let read = RichText::new(text::run_read(lang, &ran.id)).small();
@@ -517,7 +553,144 @@ fn ran_list(
                 _ => {}
             }
         });
+        // 訊いた答え（訊いた相手の行の下に）。
+        if let (Some((name, _)), Some(crawl)) = (&ran.inline, crawl)
+            && fixing.asked_of(crawl, name)
+            && fix_answer(ui, lang, palette, fixing)
+        {
+            fixing.apply = true;
+        }
     }
+}
+
+/// 取り直した、型の誤り。**Claude は、呼ばずに出る**: 行の失敗の文は、capture-ledger の上限で切られ、初めの数件しか
+/// 無い。ここには、みなが、capture script・行と列つきで並ぶ。
+fn type_errors(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) {
+    use capture_deck_core::fix::Diagnosis;
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    if let Some(said) = &fixing.diagnosis.said {
+        ui.label(
+            RichText::new(text::diag_trouble(lang, said))
+                .color(palette.bad)
+                .small(),
+        );
+    } else if fixing.no_route {
+        let said = text::diag_trouble(lang, text::diag_no_route(lang));
+        ui.label(RichText::new(said).color(palette.bad).small());
+    }
+    match &fixing.diagnosis.got {
+        None => {
+            if fixing.diagnosis.busy() {
+                ui.label(mute(t(
+                    lang,
+                    "型の誤りを取り直している…",
+                    "Fetching the type errors again…",
+                )));
+            }
+        }
+        Some(Diagnosis::Clean { typescript }) => {
+            ui.label(mute(&text::diag_clean(lang, typescript)));
+        }
+        Some(found @ Diagnosis::Errors { typescript, rows }) => {
+            ui.label(RichText::new(text::diag_title(lang, typescript, rows.len())).small());
+            Grid::new("type-errors")
+                .num_columns(4)
+                .spacing([10.0, 2.0])
+                .show(ui, |ui| {
+                    for head in [
+                        "Capture script",
+                        t(lang, "行:列", "Line:col"),
+                        "code",
+                        t(lang, "文", "Message"),
+                    ] {
+                        ui.label(mute(head));
+                    }
+                    ui.end_row();
+                    for row in rows {
+                        for cell in [&row.place, &row.at, &row.code] {
+                            ui.label(RichText::new(cell).monospace().small());
+                        }
+                        ui.label(RichText::new(&row.message).small());
+                        ui.end_row();
+                    }
+                });
+            if found.lacks_values() {
+                ui.label(
+                    RichText::new(text::diag_lacks(lang))
+                        .color(palette.warn)
+                        .small(),
+                );
+            }
+        }
+    }
+}
+
+/// 直し方を訊いた答え: 通った直しなら、1 行（検査に使った版・回数と費用）・直した誤りの訳・差分（消した行と、足した
+/// 行を、行の番号と印で）・「直した版を欄に戻す」。断りなら、訳と、断った案。「欄に戻す」を押したかを返す。
+fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> bool {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    let mut apply = false;
+    match &fixing.answer {
+        None => {}
+        Some(Answer::Fixed(fixed)) => {
+            ui.label(
+                RichText::new(text::fix_passed(lang, fixed))
+                    .color(palette.ok)
+                    .small(),
+            );
+            for note in &fixed.notes {
+                ui.label(mute(&text::fix_note(lang, note)));
+            }
+            for hunk in capture_deck_core::fix::diff(&fixed.edits) {
+                ui.label(mute(&text::fix_hunk(lang, hunk.from, hunk.to)));
+                for line in &hunk.lines {
+                    let (sign, color) = if line.added {
+                        ('+', palette.ok)
+                    } else {
+                        ('-', palette.bad)
+                    };
+                    ui.label(
+                        RichText::new(format!("{:>4} {sign} {}", line.no, line.text))
+                            .monospace()
+                            .small()
+                            .color(color),
+                    );
+                }
+            }
+            if fixed.source.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .small_button(t(
+                            lang,
+                            "直した版を欄に戻す",
+                            "Put the fixed version back in the form",
+                        ))
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    ui.label(mute(text::fix_only_types(lang)));
+                });
+            }
+        }
+        Some(Answer::Refused {
+            tone,
+            said,
+            refusals,
+        }) => {
+            let color = match tone {
+                super::Tone::Ok => palette.ok,
+                super::Tone::Warn => palette.warn,
+                super::Tone::Bad => palette.bad,
+                super::Tone::Plain => palette.mute,
+            };
+            ui.label(RichText::new(said).color(color).small());
+            if !refusals.is_empty() {
+                ui.label(mute(&text::fix_refusals(lang, refusals)));
+            }
+        }
+    }
+    apply
 }
 
 /// 本物のクロールの、一覧に無い欄と、ページの表。
@@ -526,12 +699,17 @@ fn live_detail(
     lang: Lang,
     palette: &Palette,
     (crawl, pane): (Option<&str>, CrawlPane<'_>),
-    (decided, offset): (&mut Decided, fn(i64) -> i32),
+    (more, offset): (More<'_>, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
+    let More { decided, fixing } = more;
     if let Some(detail) = pane.detail {
         if let Some(error) = &detail.error {
             ui.label(RichText::new(error).color(palette.bad));
+        }
+        // 型の検査で落ちたクロール: 取り直した、型の誤り（開いているクロールの物の時だけ）。
+        if crawl == Some(fixing.crawl.as_str()) {
+            type_errors(ui, lang, palette, fixing);
         }
         // いちばん新しい段を、Windmill に送り直した様子（1 回で受け取られた段には、何も言わない）。
         if let Some(resend) = detail
@@ -574,7 +752,7 @@ fn live_detail(
                 );
             }
         }
-        ran_list(ui, lang, palette, (crawl, &detail.scripts), acts);
+        ran_list(ui, lang, palette, (crawl, &detail.scripts), fixing, acts);
         if let Some((name, lines)) = pane.back_ask {
             // 書きかけを、黙って消さない: 欄が空でなければ、置き換えるかを訊く。
             ui.horizontal_wrapped(|ui| {

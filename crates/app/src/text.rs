@@ -2943,6 +2943,165 @@ pub fn ran_hidden(lang: Lang, alias: Option<&str>) -> String {
     }
 }
 
+/// クロールの詳細: 型の誤りを、取り直せなかった。
+pub fn diag_trouble(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("型の誤りを取り直せません: {said}"),
+        Lang::En => format!("Could not fetch the type errors again: {said}"),
+    }
+}
+
+/// クロールの詳細: 型の誤りを取り直す道が、capture-ledger に無い（ts-compile の宛先の無い配備）。
+pub fn diag_no_route(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "404 — この capture-ledger では、型の誤りを取り直せません（ts-compile の宛先の無い配備）",
+        "404 — this capture-ledger cannot fetch the type errors again (a deployment without a ts-compile address)",
+    )
+}
+
+/// クロールの詳細: 取り直すと、今の組み合わせは、型を通る。
+pub fn diag_clean(lang: Lang, typescript: &str) -> String {
+    match lang {
+        Lang::Ja => {
+            format!("取り直すと、いまの組み合わせは型を通ります（TypeScript {typescript}）")
+        }
+        Lang::En => format!(
+            "Fetched again, the combination now passes the type check (TypeScript {typescript})"
+        ),
+    }
+}
+
+/// クロールの詳細: 取り直した、型の誤りの見出し。
+pub fn diag_title(lang: Lang, typescript: &str, count: usize) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "型の誤り（組み合わせを ts-compile-service に送り直した。TypeScript {typescript}・{count} 件）"
+        ),
+        Lang::En => format!(
+            "Type errors (the combination sent to ts-compile-service again; TypeScript {typescript}, {count})"
+        ),
+    }
+}
+
+/// クロールの詳細: 必須の変数が、渡されていない（TypeScript の誤りではない）。
+pub fn diag_lacks(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "必須の変数が渡されていません。値を渡して始め直してください",
+        "A required variable was not passed. Pass a value and start again",
+    )
+}
+
+/// 「直し方を訊く」のボタンの字（訊いている間・もう訊いた後・初め）。
+pub fn fix_ask(lang: Lang, name: &str, asking: bool, again: bool) -> String {
+    match (asking, again, lang) {
+        (true, _, Lang::Ja) => format!("{name} の直し方を訊いています…"),
+        (true, _, Lang::En) => format!("Asking how to fix {name}…"),
+        (false, true, Lang::Ja) => format!("{name} の直し方をもう 1 度訊く"),
+        (false, true, Lang::En) => format!("Ask how to fix {name} again"),
+        (false, false, Lang::Ja) => format!("{name} の直し方を訊く"),
+        (false, false, Lang::En) => format!("Ask how to fix {name}"),
+    }
+}
+
+/// 使った回数と費用（Claude を呼んだ答えにだけ、在る）。括弧まで含めた字（無ければ、空）。
+pub fn fix_spent(lang: Lang, spent: &capture_deck_core::fix::Spent) -> String {
+    let mut parts = Vec::new();
+    if let Some(rounds) = spent.rounds {
+        parts.push(match lang {
+            Lang::Ja => format!("{rounds} 往復"),
+            Lang::En => format!("{rounds} rounds"),
+        });
+    }
+    if let Some(usd) = spent.usd {
+        parts.push(format!("${}", to_fixed(usd, 4)));
+    }
+    match (parts.is_empty(), lang) {
+        (true, _) => String::new(),
+        (false, Lang::Ja) => format!("（{}）", parts.join("・")),
+        (false, Lang::En) => format!(" ({})", parts.join(", ")),
+    }
+}
+
+/// 直し方の答え（通った直し）の 1 行。
+pub fn fix_passed(lang: Lang, fixed: &capture_deck_core::fix::Fixed) -> String {
+    let spent = fix_spent(lang, &fixed.spent);
+    match (&fixed.compiled, lang) {
+        (None, Lang::Ja) => format!("型の検査に通った直し{spent}"),
+        (None, Lang::En) => format!("A fix that passed the type check{spent}"),
+        (Some((typescript, host)), Lang::Ja) => {
+            format!("TypeScript {typescript}・受け皿の型 {host} の検査に通った直し{spent}")
+        }
+        (Some((typescript, host)), Lang::En) => format!(
+            "A fix that passed the check with TypeScript {typescript} and host types {host}{spent}"
+        ),
+    }
+}
+
+/// 直し方を訊く道が、capture-ledger に無い（Claude の鍵の無い配備）。
+pub fn fix_no_route(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "404 — この capture-ledger では直し方を訊けません（Claude の鍵の無い配備）。Claude は呼んでいません",
+        "404 — this capture-ledger cannot be asked for a fix (a deployment without a Claude key). Claude was not called",
+    )
+}
+
+/// 直し方の頼みを断られた。`budget` は、この月に使った額と、上限（月の上限で断られた時）。
+pub fn fix_refused(
+    lang: Lang,
+    status: u16,
+    said: Option<&str>,
+    budget: Option<(f64, f64)>,
+    spent: &capture_deck_core::fix::Spent,
+) -> String {
+    match budget {
+        Some(_) => history_summary_refused(lang, status, said, budget),
+        None => format!(
+            "{}{}",
+            history_summary_refused(lang, status, said, None),
+            fix_spent(lang, spent)
+        ),
+    }
+}
+
+/// 直した誤り 1 件の訳。
+pub fn fix_note(lang: Lang, note: &capture_deck_core::fix::Note) -> String {
+    let (code, line, why) = (&note.code, &note.line, &note.why);
+    match lang {
+        Lang::Ja => format!("{code}（{line} 行目）: {why}"),
+        Lang::En => format!("{code} (line {line}): {why}"),
+    }
+}
+
+/// 差分の、置き換えた範囲の見出し（元の行の番号）。
+pub fn fix_hunk(lang: Lang, from: u32, to: u32) -> String {
+    match (from == to, lang) {
+        (true, Lang::Ja) => format!("{from} 行目"),
+        (true, Lang::En) => format!("Line {from}"),
+        (false, Lang::Ja) => format!("{from}〜{to} 行目"),
+        (false, Lang::En) => format!("Lines {from}–{to}"),
+    }
+}
+
+/// 断った案の訳の並び。
+pub fn fix_refusals(lang: Lang, refusals: &[String]) -> String {
+    match lang {
+        Lang::Ja => format!("断った案: {}", refusals.join(" ／ ")),
+        Lang::En => format!("Rejected attempts: {}", refusals.join(" / ")),
+    }
+}
+
+/// 直した版の下の注。
+pub fn fix_only_types(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "確かめたのは型だけです。動きは差分を読み、撮って確かめてください",
+        "Only the types were checked. Read the diff and capture to confirm the behaviour",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
