@@ -7353,3 +7353,47 @@ fn アーカイブと検証の画面から_wacz_の中身へ移り_検証の頼�
         taken(shown.state_mut()).contains(&Effect::Visit(format!("/archives/{id}?view=table")))
     );
 }
+
+#[test]
+fn 検証の指摘の場所から_wacz_の中身の_その行を開く() {
+    let id = archive_key(0);
+    let mut app = check_open("");
+    app.tick(1.0);
+    taken(&mut app);
+    app.tell(validated(Profile::Spec, Ok(wacz_report_json())));
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    // 場所（中のファイルと、1 始まりの行）は、WACZ の中身の画面への link。画面の行は、0 始まり。
+    shown.get_by_label("indexes/index.cdx:2").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    let visit = format!("/archive/{id}/indexes%2Findex.cdx:1?view=table");
+    assert!(effects.contains(&Effect::Visit(visit)));
+    // 報告は、覚えているので、検証は頼まず、その行の窓と、その 1 行を読む。
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Validate { .. }))
+    );
+    let asked: Vec<(Topic, String)> = effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read { topic, target, .. }) => Some((topic, target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (
+                Topic::WaczLines,
+                format!("/wacz/{id}/lines?path=indexes%2Findex.cdx&from=0&count=200")
+            ),
+            (
+                Topic::WaczLine,
+                format!("/wacz/{id}/line?path=indexes%2Findex.cdx&n=1")
+            ),
+        ]
+    );
+    assert_eq!(shown.state().status()["wacz"], "5");
+}

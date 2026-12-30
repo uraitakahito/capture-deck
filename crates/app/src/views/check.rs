@@ -77,7 +77,7 @@ pub fn show(
     ScrollArea::vertical()
         .id_salt("table-check")
         .auto_shrink(false)
-        .show(ui, |ui| body(ui, lang, palette, report, acts));
+        .show(ui, |ui| body(ui, lang, palette, (archive, report), acts));
 }
 
 /// 結論の字と、その色（WACZ の中身の画面も、同じ言い方で出す）。
@@ -103,7 +103,13 @@ pub(super) fn about_text(report: &Report) -> String {
 }
 
 /// 報告の中身。
-fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut TableActs) {
+fn body(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    (archive, report): (&str, &Report),
+    acts: &mut TableActs,
+) {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
     // 結論。
     let (said, color) = verdict_text(lang, palette, report);
@@ -159,7 +165,7 @@ fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut 
     for group in &ran {
         ui.label(RichText::new(format!("{}/", group.area)).color(palette.mute));
         for rule in &group.rules {
-            rule_row(ui, lang, palette, report, rule, acts);
+            rule_row(ui, lang, palette, (archive, report), rule, acts);
         }
     }
     // 走らせなかった rule は、閉じた束にまとめる。
@@ -239,7 +245,7 @@ fn rule_row(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    report: &Report,
+    (archive, report): (&str, &Report),
     rule: &Rule,
     acts: &mut TableActs,
 ) {
@@ -273,8 +279,19 @@ fn rule_row(
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(name).color(color).small());
                 ui.label(issue.message.as_str());
+                // 場所は、WACZ の中身の画面への link（中のファイルと、行が分かれば、その行）。
                 if let Some(place) = &issue.place {
-                    ui.label(RichText::new(place).monospace().small());
+                    let said = RichText::new(place).monospace().small();
+                    match check::place_screen(archive, issue) {
+                        Some(screen) => {
+                            if ui.link(said).clicked() {
+                                acts.go = Some(screen);
+                            }
+                        }
+                        None => {
+                            ui.label(said);
+                        }
+                    }
                 }
                 // 仕様の節は、新しいタブで開く（http・https の URL だけを、読む所で通してある）。
                 if let Some(url) = &issue.spec_url
