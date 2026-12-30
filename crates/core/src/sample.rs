@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -271,8 +271,121 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/robots-exemptions" => Some(exemptions_answer()),
         "/api/me" => Some(me_answer()),
         "/api/schedules" => Some(schedules_answer()),
-        _ => None,
+        _ => links_answer(path),
     }
+}
+
+/// 作り物の、リンクの構成の答え（`/api/crawls/<id>/links` と、`…/links/<ページ>`）。在るのは、走っているクロール
+/// （[`crawls`] の頭）の物だけ。ページの id は、[`pages`] の並びの番号に 1 を足した数。
+fn links_answer(path: &str) -> Option<String> {
+    let head = crawls().into_iter().next()?;
+    let rest = path
+        .strip_prefix("/api/crawls/")?
+        .strip_prefix(head.key.as_str())?
+        .strip_prefix("/links")?;
+    let pages = pages();
+    let host = "https://news.example.jp";
+    let id = |at: usize| (at + 1).to_string();
+    let cross = cross(&pages);
+    // 規則で落とした URL のホストと、その数。
+    let hosts = [
+        ("ads.example.net", 14),
+        ("cdn.example.org", 6),
+        ("social.example.com", 3),
+    ];
+    if rest.is_empty() {
+        let tally = Tally::of(&pages);
+        let state = |state: PageState| match state {
+            PageState::Captured => "captured",
+            PageState::Failed => "failed",
+            PageState::Pending => "pending",
+            PageState::Skipped => "skipped",
+        };
+        let list: Vec<serde_json::Value> = pages
+            .iter()
+            .enumerate()
+            .map(|(at, page)| {
+                serde_json::json!({
+                    "id": id(at),
+                    "parent": page.parent.map(id),
+                    "depth": page.depth,
+                    "url": format!("{host}{}", page.path),
+                    "title": null,
+                    "state": state(page.state),
+                    "reason": page.reason,
+                })
+            })
+            .collect();
+        return Some(
+            serde_json::json!({
+                "crawlId": head.key,
+                "recorded": true,
+                // 起点は、数えない。
+                "summary": {
+                    "captured": tally.captured.saturating_sub(1),
+                    "failed": tally.failed,
+                    "skipped": tally.skipped,
+                    "pending": tally.pending,
+                    "maxPages": 0, "maxDepth": 0, "closed": 0,
+                    "skip": hosts.iter().map(|(_, urls)| urls).sum::<u32>(),
+                    "hosts": hosts.len(),
+                    "nofollow": 9,
+                },
+                "pages": list,
+                "bundles": [],
+                "hosts": hosts
+                    .iter()
+                    .map(|(hostname, urls)| serde_json::json!({ "hostname": hostname, "urls": urls }))
+                    .collect::<Vec<_>>(),
+                "cross": cross.iter().map(|(from, to)| [id(*from), id(*to)]).collect::<Vec<_>>(),
+                "crossTruncated": false,
+            })
+            .to_string(),
+        );
+    }
+    // 1 ページの、出入りのリンク: 子へは「次の段に入れた」、木に無い辺は「もう行がある」。起点には、規則で落とした
+    // リンクと、nofollow のリンクも在る。
+    let at = rest
+        .strip_prefix('/')?
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+        .filter(|at| *at < pages.len())?;
+    let url = |at: usize| format!("{host}{}", pages[at].path);
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut push = |outcome: &str, to: Option<usize>, url: String| {
+        out.push(serde_json::json!({
+            "seq": out.len(), "url": url, "text": format!("作り物のリンク {}", out.len() + 1),
+            "rule": if outcome == "nofollow" { None } else { Some(1) },
+            "outcome": outcome, "to": to.map(id),
+        }));
+    };
+    for (kid, page) in pages.iter().enumerate() {
+        if page.parent == Some(at) {
+            push("followed", Some(kid), url(kid));
+        }
+    }
+    for (from, to) in &cross {
+        if *from == at {
+            push("known", Some(*to), url(*to));
+        }
+    }
+    if at == 0 {
+        for (hostname, _) in hosts {
+            push("skip", None, format!("https://{hostname}/"));
+        }
+        push("nofollow", None, format!("{host}/login"));
+    }
+    let mut ins: Vec<serde_json::Value> = Vec::new();
+    if let Some(parent) = pages[at].parent {
+        ins.push(serde_json::json!({ "from": id(parent), "text": "作り物のリンク" }));
+    }
+    for (from, to) in &cross {
+        if *to == at {
+            ins.push(serde_json::json!({ "from": id(*from), "text": "作り物のリンク" }));
+        }
+    }
+    Some(serde_json::json!({ "out": out, "in": ins }).to_string())
 }
 
 /// 作り物の id（UUID の形。`n` 番目）。

@@ -24,6 +24,7 @@ use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
 use capture_deck_core::exemptions;
 use capture_deck_core::ledger;
+use capture_deck_core::links;
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
@@ -1206,4 +1207,222 @@ fn 予定を作る本文は_capture_workbench_と同じ() {
     assert_eq!(json!(bodies), workbench["bodies"]);
     assert_eq!(json!(schedules::CRON_PRESETS), workbench["presets"]);
     assert_eq!(workbench["bodies"][1]["name"], "前後の空白");
+}
+
+#[test]
+fn リンクの構成の_内訳_木_畳み方_字_組は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let page = |id: u32, parent: Option<u32>, depth: u32, url: &str, state: &str| {
+        json!({
+            "id": id.to_string(), "parent": parent.map(|parent| parent.to_string()), "depth": depth,
+            "url": url, "title": null, "state": state, "reason": null,
+        })
+    };
+    // 小さい木（起点が 2 つ・親の行が無いページ・束が 4 つ）と、行が 60 を超える木。
+    let small = json!({
+        "recorded": true,
+        "summary": {
+            "captured": 3, "failed": 1, "skipped": 2, "pending": 0, "maxPages": 5,
+            "maxDepth": 9, "closed": 0, "skip": 7, "hosts": 2, "nofollow": 4,
+        },
+        "pages": [
+            page(1, None, 0, "https://example.com/", "captured"),
+            page(2, Some(1), 1, "https://example.com/a?x=1", "captured"),
+            page(3, Some(1), 1, "https://other.example/b", "failed"),
+            page(4, Some(2), 2, "https://example.com/a/deep", "pending"),
+            page(5, None, 0, "https://second.example/", "skipped"),
+            page(6, Some(99), 2, "https://example.com/orphan", "new-word"),
+        ],
+        "bundles": [
+            { "from": "1", "outcome": "closed", "urls": 1 },
+            { "from": "1", "outcome": "max_pages", "urls": 5 },
+            { "from": "2", "outcome": "max_depth", "urls": 9 },
+            { "from": "4", "outcome": "max_depth", "urls": 2 },
+        ],
+        "hosts": [{ "hostname": "ads.example.net", "urls": 6 }],
+        "cross": [["3", "2"]], "crossTruncated": false,
+    });
+    let mut many = vec![page(1, None, 0, "https://example.com/", "captured")];
+    for top in 0..10 {
+        many.push(page(
+            10 + top,
+            Some(1),
+            1,
+            "https://example.com/t",
+            "captured",
+        ));
+        for leaf in 0..6 {
+            many.push(page(
+                100 + top * 10 + leaf,
+                Some(10 + top),
+                2,
+                "https://example.com/l",
+                "captured",
+            ));
+        }
+    }
+    let big = json!({ "recorded": true, "summary": null, "pages": many, "bundles": [{ "from": "10", "outcome": "max_depth", "urls": 3 }] });
+    let outs = json!([
+        { "url": "https://example.com/1", "text": "a", "outcome": "skip", "to": null },
+        { "url": "https://example.com/2", "text": "b", "outcome": "followed", "to": "4" },
+        { "url": "https://example.com/3", "text": "c", "outcome": "new-word", "to": null },
+        { "url": "https://example.com/4", "text": "d", "outcome": "max_depth", "to": null },
+        { "url": "https://example.com/5", "text": "e", "outcome": "followed", "to": "5" },
+    ]);
+    let folds = json!([[], ["2"], ["1"], ["3"], ["2", "5"]]);
+    let labels = json!([
+        ["https://example.com/a/b?c=1", 60],
+        ["https://example.com.evil.test/a", 60],
+        ["https://other.example/a", 60],
+        ["https://example.com/abcdefghij", 6],
+        ["https://example.com/", 1],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { graphs, folds, outs, labels } = JSON.parse(input);
+        // 行は、並びが違う（図は、子の後に親）。集まりで比べる。
+        const rows = (graph, folded) => m.layoutOf(graph, new Set(folded)).rows
+          .map((row) => row.kind === "page"
+            ? `p${row.id}@${row.depth}${row.foldable ? "f" : ""}${row.folded ? `+${row.hidden}` : ""}`
+            : `b${row.from}:${row.outcome}@${row.depth}=${row.urls}`)
+          .sort();
+        const kinds = ["captured", "failed", "skipped", "pending", "new-word"];
+        console.log(JSON.stringify({
+          graphs: graphs.map((graph) => {
+            const split = m.splitOf(graph.summary);
+            return {
+              split: split.parts.map((part) => [part.key, part.kind, part.n]),
+              total: split.total,
+              aside: split.aside !== undefined,
+              rows: folds.map((folded) => rows(graph, folded)),
+              atOpen: [...m.foldedAtOpen(graph)].sort(),
+              below: [...m.foldableBelowSeeds(graph)].sort(),
+              origin: m.originOf(graph) ?? null,
+              labels: labels.map(([url, max]) => m.boxLabelOf(url, m.originOf(graph), max)),
+            };
+          }),
+          groups: m.groupsOf(outs).map((group) => [group.outcome, group.kind, group.links.map((link) => link.text)]),
+          pageKinds: kinds.map((state) => m.pageKind(state)),
+          paths: [m.linksPath("c-1"), m.pageLinksPath("c-1", "42")],
+          hrefs: [m.linksHref("5b0c0003-6a1e-4000-8000-000000000003"), m.linksHref("5b0c0003-6a1e-4000-8000-000000000003", "42")],
+        }));
+    "#;
+    let input = json!({ "graphs": [small, big], "folds": folds, "outs": outs, "labels": labels });
+    let workbench = node(&dir, "links.js", script, &input);
+
+    let row_key = |structure: &links::Structure, row: &links::Row| match row {
+        links::Row::Page {
+            page,
+            depth,
+            foldable,
+            folded,
+            hidden,
+        } => format!(
+            "p{}@{depth}{}{}",
+            structure.pages[*page].id,
+            if *foldable { "f" } else { "" },
+            if *folded {
+                format!("+{hidden}")
+            } else {
+                String::new()
+            },
+        ),
+        links::Row::Bundle {
+            from,
+            depth,
+            outcome,
+            urls,
+        } => {
+            format!("b{}:{outcome}@{depth}={urls}", structure.pages[*from].id)
+        }
+    };
+    let sorted = |ids: std::collections::BTreeSet<String>| {
+        // capture-workbench の側は、字の順（JS の sort）。
+        let mut ids: Vec<String> = ids.into_iter().collect();
+        ids.sort();
+        ids
+    };
+    let graphs: Vec<Value> = input["graphs"]
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|graph| {
+            let structure = links::read(&graph.to_string()).expect("構成を読める");
+            let split = links::split(structure.summary.as_ref());
+            let origin = links::origin_of(&structure);
+            let rows: Vec<Vec<String>> = folds
+                .as_array()
+                .expect("並び")
+                .iter()
+                .map(|folded| {
+                    let folded = folded
+                        .as_array()
+                        .expect("並び")
+                        .iter()
+                        .map(|id| id.as_str().expect("字").to_owned())
+                        .collect();
+                    let mut keys: Vec<String> = links::layout(&structure, &folded)
+                        .iter()
+                        .map(|row| row_key(&structure, row))
+                        .collect();
+                    keys.sort();
+                    keys
+                })
+                .collect();
+            json!({
+                "split": split.parts.iter().map(|part| json!([part.key.word(), part.kind.word(), part.n])).collect::<Vec<_>>(),
+                "total": split.total,
+                "aside": split.nofollow > 0,
+                "rows": rows,
+                "atOpen": sorted(links::folded_at_open(&structure)),
+                "below": sorted(links::foldable_below_seeds(&structure)),
+                "origin": origin,
+                "labels": labels.as_array().expect("並び").iter().map(|pair| {
+                    let max = usize::try_from(pair[1].as_u64().expect("数")).expect("数");
+                    links::label(pair[0].as_str().expect("字"), origin.as_deref(), max)
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    assert_eq!(json!(graphs), workbench["graphs"]);
+    // 行が 60 を超える木は、開いた時に、畳む物が在る。
+    assert_eq!(
+        workbench["graphs"][1]["atOpen"].as_array().map(Vec::len),
+        Some(10)
+    );
+
+    let page_links =
+        links::read_page(&json!({ "in": [], "out": outs }).to_string()).expect("読める");
+    let groups: Vec<Value> = links::groups(&page_links.outs)
+        .iter()
+        .map(|(outcome, list)| {
+            let texts: Vec<&str> = list.iter().map(|link| link.text.as_str()).collect();
+            json!([outcome.word(), outcome.kind().word(), texts])
+        })
+        .collect();
+    assert_eq!(json!(groups), workbench["groups"]);
+    let kinds: Vec<&str> = ["captured", "failed", "skipped", "pending", "new-word"]
+        .into_iter()
+        .map(|state| links::page_kind(state).word())
+        .collect();
+    assert_eq!(json!(kinds), workbench["pageKinds"]);
+    assert_eq!(
+        json!([links::list_path("c-1"), links::page_path("c-1", "42")]),
+        workbench["paths"]
+    );
+    let id = "5b0c0003-6a1e-4000-8000-000000000003";
+    let hrefs = [
+        Screen::Links {
+            crawl: id.to_owned(),
+            page: None,
+        }
+        .path(),
+        Screen::Links {
+            crawl: id.to_owned(),
+            page: Some("42".to_owned()),
+        }
+        .path(),
+    ];
+    assert_eq!(json!(hrefs), workbench["hrefs"]);
 }

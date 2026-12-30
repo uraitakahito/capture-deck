@@ -8,6 +8,7 @@
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
 pub mod exemptions;
+pub mod links;
 pub mod schedules;
 pub mod search;
 
@@ -30,6 +31,10 @@ pub enum Topic {
     ScheduleAct,
     /// 予定を作る（`POST /api/schedules`）。
     ScheduleCreate,
+    /// クロール 1 本のリンクの構成（`GET /api/crawls/<id>/links`。リンクの構成の画面が読む）。
+    Links,
+    /// 1 ページの、出入りのリンク（`GET /api/crawls/<id>/links/<ページ>`）。
+    LinksPage,
 }
 
 /// 画面が読む先。
@@ -157,6 +162,7 @@ pub struct Screens {
     pub search: search::Search,
     pub exemptions: exemptions::Exemptions,
     pub schedules: schedules::Schedules,
+    pub links: links::Links,
 }
 
 #[cfg(test)]

@@ -33,6 +33,8 @@ pub struct SpaceActs {
     pub chosen: Option<usize>,
     /// 「表で開く」を押した。
     pub table: bool,
+    /// 選んだページの欄で、「リンクの構成で開く」を押した（ページの id）。
+    pub links: Option<String>,
 }
 
 /// 空間の様子（人が動かしたカメラと、選んだページ）。
@@ -447,6 +449,15 @@ pub fn show(
             unpick = ui
                 .small_button(t(lang, "選びを解く", "Clear the selection"))
                 .clicked();
+            // 本物のクロールのページは、リンクの構成の画面で開ける（鍵が、capture-ledger のページの id）。
+            if data.live
+                && capture_deck_core::links::is_page(&page.key)
+                && ui
+                    .small_button(t(lang, "リンクの構成で開く", "Open in the link structure"))
+                    .clicked()
+            {
+                acts.links = Some(page.key.clone());
+            }
         });
         if unpick {
             state.picked = None;

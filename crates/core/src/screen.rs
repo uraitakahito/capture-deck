@@ -65,11 +65,14 @@ pub enum Screen {
     Exemptions(Option<String>),
     /// 定期実行（`/schedules`。予定の一覧）。
     Schedules,
+    /// クロール 1 本のリンクの構成（`/links/<クロールの id>`。ページを選ぶと `/links/<クロールの id>/<ページの id>`。
+    /// [`crate::links`]）。
+    Links { crawl: String, page: Option<String> },
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 7] = [
+    pub const HEADS: [&'static str; 8] = [
         "crawls",
         "start",
         "archives",
@@ -77,6 +80,7 @@ impl Screen {
         "search",
         "exemptions",
         "schedules",
+        "links",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -111,6 +115,16 @@ impl Screen {
             ["exemptions", number] => crate::exemptions::is_number(number)
                 .then(|| Self::Exemptions(Some((*number).to_owned()))),
             ["schedules"] => Some(Self::Schedules),
+            ["links", crawl] => id(crawl).map(|crawl| Self::Links { crawl, page: None }),
+            // ページの id は、capture-ledger の連番の形だけ。
+            ["links", crawl, page] => {
+                id(crawl)
+                    .filter(|_| crate::links::is_page(page))
+                    .map(|crawl| Self::Links {
+                        crawl,
+                        page: Some((*page).to_owned()),
+                    })
+            }
             _ => None,
         }
     }
@@ -132,6 +146,11 @@ impl Screen {
             Self::Exemptions(None) => "/exemptions".to_owned(),
             Self::Exemptions(Some(number)) => format!("/exemptions/{number}"),
             Self::Schedules => "/schedules".to_owned(),
+            Self::Links { crawl, page: None } => format!("/links/{crawl}"),
+            Self::Links {
+                crawl,
+                page: Some(page),
+            } => format!("/links/{crawl}/{page}"),
         }
     }
 
@@ -200,6 +219,14 @@ mod tests {
             Screen::Exemptions(None),
             Screen::Exemptions(Some("42".to_owned())),
             Screen::Schedules,
+            Screen::Links {
+                crawl: ID.to_owned(),
+                page: None,
+            },
+            Screen::Links {
+                crawl: ID.to_owned(),
+                page: Some("42".to_owned()),
+            },
         ]
     }
 
@@ -234,6 +261,8 @@ mod tests {
             "/exemptions",
             "/exemptions/42?view=table",
             "/schedules",
+            "/links/5b0c0003-6a1e-4000-8000-000000000003",
+            "/links/5b0c0003-6a1e-4000-8000-000000000003/42?view=table",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -275,6 +304,11 @@ mod tests {
             "/exemptions/x",
             "/exemptions/42/revoke",
             "/schedules/x",
+            "/links",
+            "/links/a.b",
+            "/links/5b0c0003-6a1e-4000-8000-000000000003/x",
+            "/links/5b0c0003-6a1e-4000-8000-000000000003/42/more",
+            "/links/5b0c0003-6a1e-4000-8000-000000000003/1234567890123456789",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -355,7 +389,7 @@ mod tests {
         assert_eq!(
             table_only,
             [
-                false, false, true, true, true, true, true, true, true, true, true
+                false, false, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
     }
