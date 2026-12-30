@@ -98,3 +98,21 @@ test('答えの来ない頼みは、上限で切って、届かなかった時�
   await page.clock.fastForward(10_000);
   await expectState(page, 'session', 'unknown');
 });
+
+test('起動の演出は、開いた時に 1 度出て、終わる（boot=off では、出ない）', async ({ page }) => {
+  const problems = await collectProblems(page);
+  await open(page, '/crawls?view=deck', 'crawls', 'deck');
+  // 出ている間か、もう終わった後（長さは 1.4 秒）。
+  await expectState(page, 'boot', /^(running|done)$/);
+  await expectState(page, 'boot', 'done');
+  // 押すと、すぐ終わる。
+  await page.reload();
+  await started(page);
+  await page.locator('#screen').click({ position: { x: 640, y: 700 } });
+  await expectState(page, 'boot', 'done');
+  // URL で切ると、始めない。
+  await open(page, '/crawls?view=deck&boot=off', 'crawls', 'deck');
+  await painted(page);
+  expect(await state(page, 'boot')).toBe('idle');
+  expect(problems).toEqual([]);
+});
