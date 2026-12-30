@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "capture-deck"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "capture-deck-app"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "capture-deck-core",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "capture-deck-core"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
 ]
