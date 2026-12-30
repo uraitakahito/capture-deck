@@ -11,6 +11,7 @@ use super::{
     CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
     page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
+use crate::app::screens::decided::{Decided, Pick, Tab};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -119,15 +120,9 @@ pub fn show(
     }
     match screen {
         Screen::Crawls | Screen::Crawl(_) => {
-            crawls(
-                ui,
-                lang,
-                palette,
-                data,
-                panes.crawl,
-                panes.offset,
-                &mut acts,
-            );
+            let (pane, screens) = (panes.crawl, panes.screens);
+            let more = (pane, &mut screens.decided);
+            crawls(ui, lang, palette, data, more, panes.offset, &mut acts);
         }
         Screen::Start => {
             let has_seeds = !panes.start.form.seed_list().is_empty();
@@ -213,7 +208,7 @@ fn crawls(
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    pane: CrawlPane<'_>,
+    (pane, decided): (CrawlPane<'_>, &mut Decided),
     offset: fn(i64) -> i32,
     acts: &mut TableActs,
 ) {
@@ -229,7 +224,7 @@ fn crawls(
                     .resizable(false)
                     .exact_size(SUMMARY_WIDTH)
                     .show(ui, |ui| summary(ui, lang, palette, crawl, acts));
-                detail(ui, lang, palette, data, pane, acts);
+                detail(ui, lang, palette, data, (pane, decided, offset), acts);
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -395,12 +390,12 @@ fn detail(
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    pane: CrawlPane<'_>,
+    (pane, decided, offset): (CrawlPane<'_>, &mut Decided, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     if data.live {
         let crawl = data.watched().map(|crawl| crawl.key.as_str());
-        live_detail(ui, lang, palette, (crawl, pane), acts);
+        live_detail(ui, lang, palette, (crawl, pane), (decided, offset), acts);
         return;
     }
     if !data.pages_loaded() {
@@ -424,6 +419,7 @@ fn live_detail(
     lang: Lang,
     palette: &Palette,
     (crawl, pane): (Option<&str>, CrawlPane<'_>),
+    (decided, offset): (&mut Decided, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     if let Some(detail) = pane.detail {
@@ -456,6 +452,29 @@ fn live_detail(
         }
     }
     ui.separator();
+    // 右の欄に出す物を、切り替える: ページの表か、規則と robots.txt の判断。
+    ui.horizontal(|ui| {
+        for (tab, name) in [
+            (Tab::Pages, t(lang, "ページ", "Pages")),
+            (
+                Tab::Decided,
+                t(lang, "規則と robots.txt", "Rules and robots.txt"),
+            ),
+        ] {
+            let on = decided.tab == tab;
+            if ui
+                .selectable_label(on, RichText::new(name).small())
+                .clicked()
+                && !on
+            {
+                decided.pick = Some(Pick::Tab(tab));
+            }
+        }
+    });
+    if decided.tab == Tab::Decided {
+        super::decided::show(ui, lang, palette, decided, offset, acts);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.label(RichText::new(t(lang, "ページの表", "Page rows")).color(palette.mute));
         ui.label(RichText::new(pane.rows.len().to_string()).color(palette.fg));

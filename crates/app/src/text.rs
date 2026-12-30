@@ -2455,6 +2455,136 @@ pub fn trace_notes(lang: Lang) -> [&'static str; 3] {
     ]
 }
 
+/// クロールの詳細: リンクの数（`12 本`）。
+pub fn decided_urls(lang: Lang, n: f64) -> String {
+    let n = grouped(n as u64);
+    match lang {
+        Lang::Ja => format!("{n} 本"),
+        Lang::En => format!("{n} links"),
+    }
+}
+
+/// クロールの詳細: 落とした訳（規則の番号・どれにも当たらない・robots.txt）。
+pub fn decided_why(lang: Lang, why: capture_deck_core::decisions::Why) -> String {
+    use capture_deck_core::decisions::Why;
+    match (why, lang) {
+        (Why::Robots, _) => "robots.txt".to_owned(),
+        (Why::Rule(rule), _) if rule == 0.0 => {
+            t(lang, "どれにも当たらない", "Matched no rule").to_owned()
+        }
+        (Why::Rule(rule), Lang::Ja) => format!("規則 {rule}"),
+        (Why::Rule(rule), Lang::En) => format!("Rule {rule}"),
+    }
+}
+
+/// クロールの詳細: robots.txt の、当たった行の字（頭と、組の注）。robots.txt の字は、相手の site の物なので、訳さない。
+pub fn robots_line(lang: Lang, line: &capture_deck_core::decisions::RobotsLine) -> String {
+    use capture_deck_core::decisions::LineHead;
+    let (head, group) = capture_deck_core::decisions::line_text(line);
+    let head = match (head, lang) {
+        (LineHead::Unrecorded, _) => t(
+            lang,
+            "記録なし（この版より前）",
+            "not recorded (before this version)",
+        )
+        .to_owned(),
+        (LineHead::None, _) => t(
+            lang,
+            "当たった行なし（robots.txt と scheme の違う URL）",
+            "no matching line (a URL whose scheme differs from the robots.txt)",
+        )
+        .to_owned(),
+        (LineHead::Hit { line, rule }, Lang::Ja) => format!("{line} 行目 {rule}"),
+        (LineHead::Hit { line, rule }, Lang::En) => format!("line {line} {rule}"),
+    };
+    match (group, lang) {
+        (None, _) => head,
+        (Some((group, agents, token)), Lang::Ja) => {
+            format!("{head}（組 {group} 行目 {agents}・照らした名 {token}）")
+        }
+        (Some((group, agents, token)), Lang::En) => {
+            format!("{head} (group at line {group} {agents}; matched as {token})")
+        }
+    }
+}
+
+/// クロールの詳細: robots.txt を読んだ結果の字（何が起きたか・どう撮ったか）。知らない結果は、届いた字のまま。
+pub fn robots_read(
+    lang: Lang,
+    read: &capture_deck_core::decisions::Fetch,
+) -> (String, &'static str) {
+    let status = read
+        .http_status
+        .map(|status| status.to_string())
+        .unwrap_or_default();
+    let anyway = t(lang, "制限なしとして撮った", "captured as if unrestricted");
+    match (read.outcome.as_str(), lang) {
+        ("fetched", Lang::Ja) => (format!("取れた（{status}）"), "規則のとおり"),
+        ("fetched", Lang::En) => (format!("fetched ({status})"), "obeyed the rules"),
+        ("missing", Lang::Ja) => (
+            format!("無かった（HTTP {status}）"),
+            "制限なし（RFC 9309 のとおり）",
+        ),
+        ("missing", Lang::En) => (
+            format!("not there (HTTP {status})"),
+            "unrestricted (as RFC 9309 says)",
+        ),
+        ("server-error", Lang::Ja) => (format!("読めなかった（HTTP {status}）"), anyway),
+        ("server-error", Lang::En) => (format!("could not be read (HTTP {status})"), anyway),
+        ("unreachable", _) => (
+            t(
+                lang,
+                "届かなかった（時間切れ・接続の失敗）",
+                "unreachable (timeout or connection failure)",
+            )
+            .to_owned(),
+            anyway,
+        ),
+        ("not-read", _) => (
+            t(lang, "読まなかった（設定）", "not read (by configuration)").to_owned(),
+            t(
+                lang,
+                "robots.txt を見ずに撮った",
+                "captured without looking at robots.txt",
+            ),
+        ),
+        (other, _) => (other.to_owned(), ""),
+    }
+}
+
+/// クロールの詳細: robots.txt の全文の、頭の 1 行（どの robots.txt を、いつ・何で照らしたか）。`depth` が偽なら、段を
+/// 出さない（当たった行の束は、段を跨ぐ）。`at` は、取った時刻の字（端末の暦）。
+pub fn robots_head(
+    lang: Lang,
+    read: &capture_deck_core::decisions::Fetch,
+    depth: bool,
+    at: &str,
+) -> String {
+    let url = format!("{}/robots.txt", read.origin);
+    let status = read
+        .http_status
+        .map(|status| status.to_string())
+        .unwrap_or_default();
+    let token = read.token.as_deref().unwrap_or("");
+    let level = match (depth, lang) {
+        (true, Lang::Ja) => format!("段 {}・", read.depth),
+        (true, Lang::En) => format!("level {}, ", read.depth),
+        (false, _) => String::new(),
+    };
+    let mut head = match lang {
+        Lang::Ja => format!("{url} — {level}{at} に取った・HTTP {status}・照らした名 {token}"),
+        Lang::En => format!("{url} — {level}fetched {at}, HTTP {status}, matched as {token}"),
+    };
+    if read.truncated == Some(true) {
+        let bytes = grouped(read.body_bytes.unwrap_or(0.0) as u64);
+        head.push_str(&match lang {
+            Lang::Ja => format!("・500 KiB で切った（元は {bytes} バイト）"),
+            Lang::En => format!(", cut at 500 KiB ({bytes} bytes originally)"),
+        });
+    }
+    head
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

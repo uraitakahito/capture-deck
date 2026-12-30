@@ -846,6 +846,7 @@ impl App {
         self.ask_scripts();
         self.ask_wacz();
         self.ask_trace();
+        self.ask_decided();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -865,7 +866,8 @@ impl App {
         let read = self.act_scripts();
         let dug = self.act_wacz();
         let traced = self.act_trace();
-        searched || exempted || scheduled || linked || compared || read || dug || traced
+        let decided = self.act_decided();
+        searched || exempted || scheduled || linked || compared || read || dug || traced || decided
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1093,6 +1095,8 @@ impl App {
                 Topic::TraceIndex => self.tell_trace_index(turn, result),
                 Topic::TraceIndexLine => self.tell_trace_index_line(turn, result),
                 Topic::TraceFailure => self.tell_trace_failure(turn, result),
+                Topic::Decided => self.tell_decided(turn, result),
+                Topic::RobotsTxt => self.tell_robots_txt(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1132,7 +1136,9 @@ impl App {
                 | Topic::Trace
                 | Topic::TraceIndex
                 | Topic::TraceIndexLine
-                | Topic::TraceFailure => {}
+                | Topic::TraceFailure
+                | Topic::Decided
+                | Topic::RobotsTxt => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1913,6 +1919,18 @@ impl App {
                                 .len()
                                 .to_string()
                         },
+                    ),
+                },
+            ),
+            // クロールの詳細の「規則と robots.txt」: 読めた判断の、束の数。
+            (
+                "decided",
+                match &self.screens.decided.decided {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |decided| decided.decisions.len().to_string(),
                     ),
                 },
             ),

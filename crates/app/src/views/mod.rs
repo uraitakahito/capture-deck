@@ -2,6 +2,7 @@
 pub mod archives;
 pub mod changes;
 pub mod check;
+pub mod decided;
 pub mod deck;
 pub mod exemptions;
 pub mod history;

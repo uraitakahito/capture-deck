@@ -20,6 +20,7 @@ pub mod changes;
 pub mod check;
 pub mod command;
 pub mod crawl;
+pub mod decisions;
 pub mod events;
 pub mod exemptions;
 pub mod history;
