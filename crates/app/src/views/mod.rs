@@ -93,6 +93,8 @@ pub struct TableActs {
     pub more_archives: bool,
     /// アーカイブ 1 つの画面で、絵を開くボタンを押した（アーカイブの id）。
     pub shot: Option<String>,
+    /// クロールの様子で、「1 つの WACZ に包んで落とす」を押した（落とす行き先）。
+    pub pack: Option<String>,
     /// 検証の画面で、「検証し直す」を押した。
     pub recheck: bool,
     /// 検証の画面で、仕様の節・出典の link を押した（新しいタブで開く URL）。

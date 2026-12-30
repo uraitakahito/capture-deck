@@ -381,6 +381,45 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
             page: None,
         });
     }
+    pack(ui, lang, palette, crawl, acts);
+}
+
+/// クロールの WACZ を、1 つの file（`.multi.wacz`）に包んで落とす link。合本の書けた版が在るクロールだけ。本数が
+/// 上限を越えるクロールには、link の代わりに、訳を出す（越える版は、capture-ledger が断る）。
+fn pack(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut TableActs) {
+    use capture_deck_core::ledger::{PACK_LIMIT, PACK_SLOW, pack_path};
+    let Some(target) = crawl
+        .listing
+        .pack_rev
+        .and_then(|rev| pack_path(&crawl.key, rev))
+    else {
+        return;
+    };
+    let count = crawl.listing.wacz;
+    if count > PACK_LIMIT {
+        ui.label(
+            RichText::new(text::pack_too_many(lang, count, PACK_LIMIT))
+                .color(palette.mute)
+                .small(),
+        );
+        return;
+    }
+    let name = if count > PACK_SLOW {
+        t(
+            lang,
+            "1 つの WACZ に包んで落とす（開くのに時間がかかる）",
+            "Download as one WACZ (slow to open)",
+        )
+    } else {
+        t(lang, "1 つの WACZ に包んで落とす", "Download as one WACZ")
+    };
+    if ui
+        .link(name)
+        .on_hover_text(text::pack_about(lang, count))
+        .clicked()
+    {
+        acts.pack = Some(target);
+    }
 }
 
 /// 選んだクロールの詳細。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の
@@ -425,6 +464,23 @@ fn live_detail(
     if let Some(detail) = pane.detail {
         if let Some(error) = &detail.error {
             ui.label(RichText::new(error).color(palette.bad));
+        }
+        // いちばん新しい段を、Windmill に送り直した様子（1 回で受け取られた段には、何も言わない）。
+        if let Some(resend) = detail
+            .dispatch
+            .as_ref()
+            .and_then(capture_deck_core::ledger::resend)
+        {
+            let color = if resend.bad {
+                palette.bad
+            } else {
+                palette.warn
+            };
+            ui.label(
+                RichText::new(text::resend(lang, &resend))
+                    .color(color)
+                    .small(),
+            );
         }
         if let Some(max_pages) = detail.max_pages {
             ui.label(

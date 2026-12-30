@@ -2107,6 +2107,7 @@ impl App {
         // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
         let mut shelved = (false, false, false, false);
         let mut shot = None;
+        let mut pack = None;
         // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
         let mut recheck = false;
         let mut link = None;
@@ -2192,6 +2193,7 @@ impl App {
                     start = acts.start;
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
                     shot = acts.shot;
+                    pack = acts.pack;
                     recheck = acts.recheck;
                     link = acts.open;
                 }
@@ -2276,6 +2278,10 @@ impl App {
         }
         if filter || clear || reload || more_archives {
             ui.ctx().request_repaint();
+        }
+        // 包んだ WACZ は、新しいタブで開いて、落とす（行き先は、view が、id と版の形を見て組んだ物）。
+        if let Some(target) = pack {
+            self.effects.push(Effect::Open(target));
         }
         if let Some(id) = shot {
             self.effects.push(Effect::Open(format!(

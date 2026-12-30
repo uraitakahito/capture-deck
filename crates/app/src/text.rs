@@ -2585,6 +2585,44 @@ pub fn robots_head(
     head
 }
 
+/// クロールの詳細: いちばん新しい段を、Windmill に送り直した様子（諦めた段は、送った回数）。最後の誤りを添える。
+pub fn resend(lang: Lang, resend: &capture_deck_core::ledger::Resend) -> String {
+    let (depth, count) = (resend.depth, resend.count);
+    let said = match (resend.abandoned, lang) {
+        (true, Lang::Ja) => format!("段 {depth} を Windmill に渡せず諦めた（{count} 回送った）"),
+        (true, Lang::En) => {
+            format!("gave up handing level {depth} to Windmill (sent {count} times)")
+        }
+        (false, Lang::Ja) => format!("段 {depth} を Windmill に送り直し {count} 回"),
+        (false, Lang::En) => format!("level {depth} re-sent to Windmill {count} times"),
+    };
+    match (&resend.error, lang) {
+        (None, _) => said,
+        (Some(error), Lang::Ja) => format!("{said}。最後の誤り: {error}"),
+        (Some(error), Lang::En) => format!("{said}. Last error: {error}"),
+    }
+}
+
+/// クロールの様子: 1 つの WACZ に包んで落とす link の説明。
+pub fn pack_about(lang: Lang, count: u32) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "クロールの WACZ {count} 本を、バイトのまま包んだ 1 つの file（.multi.wacz）に落とします。開けるのは Web Capture（capture-player・Mac のアプリ）です。外は署名していません（中の WACZ の署名は、1 本ずつ確かめます）。"
+        ),
+        Lang::En => format!(
+            "Downloads the crawl's {count} WACZ files, byte for byte, wrapped in one file (.multi.wacz). Web Capture (capture-player, the Mac app) opens it. The wrapper is not signed (the signature of each WACZ inside is checked one by one)."
+        ),
+    }
+}
+
+/// クロールの様子: 本数が多くて、1 つの WACZ に包めない。
+pub fn pack_too_many(lang: Lang, count: u32, limit: u32) -> String {
+    match lang {
+        Lang::Ja => format!("1 つの WACZ: {count} 本で落とせない（上限 {limit} 本）"),
+        Lang::En => format!("One WACZ: {count} files is too many to download (limit {limit})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

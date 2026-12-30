@@ -8072,3 +8072,53 @@ fn クロールの詳細は_規則と_robots_の判断を出し_撮った時の_
         taken(shown.state_mut()).contains(&Effect::Visit("/exemptions/7?view=table".to_owned()))
     );
 }
+
+#[test]
+fn クロールの様子は_段の送り直しを言い_1_つの_wacz_に包んで落とせる() {
+    // 一覧の答えに、合本の版と、WACZ の本数を載せる。
+    let open = |wacz: u32| {
+        let mut list: serde_json::Value = serde_json::from_str(&crawls_json(1)).expect("JSON");
+        list["crawls"][0]["replayBundle"] =
+            serde_json::json!({ "key": "replay/a.json", "rev": 12 });
+        list["crawls"][0]["waczCount"] = wacz.into();
+        let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(list.to_string())));
+        taken(&mut app);
+        app.tick(1.0);
+        taken(&mut app);
+        app
+    };
+    let mut app = open(120);
+    // 詳細の答えに、いちばん新しい段を、Windmill に投げた様子。
+    let mut detail: serde_json::Value = serde_json::from_str(&detail_json(0)).expect("JSON");
+    detail["dispatch"] = serde_json::json!({ "depth": 2, "attempts": 3, "state": "abandoned", "lastError": "503 from windmill" });
+    tell_crawl(&mut app, 0, Ok(detail.to_string()));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 1, None)));
+    let mut shown = harness(app);
+    shown.get_by_label(
+        "段 2 を Windmill に渡せず諦めた（3 回送った）。最後の誤り: 503 from windmill",
+    );
+    // 100 本を越えるクロールは、開くのに時間がかかる、と添える。押すと、今の版を名指して、新しいタブで落とす。
+    taken(shown.state_mut());
+    shown
+        .get_by_label("1 つの WACZ に包んで落とす（開くのに時間がかかる）")
+        .click();
+    shown.run_steps(3);
+    assert!(taken(shown.state_mut()).contains(&Effect::Open(format!(
+        "/api/crawls/{}/replay-bundle/wacz?rev=12",
+        crawl_key(0)
+    ))));
+    // 上限（300 本）を越えるクロールには、link の代わりに、訳を出す。
+    let shown = harness(open(301));
+    shown.get_by_label("1 つの WACZ: 301 本で落とせない（上限 300 本）");
+    assert!(shown.query_by_label_contains("包んで落とす").is_none());
+    // 100 本までは、添えない。合本の無いクロールには、出さない。送り直しの無い段には、何も言わない。
+    harness(open(100)).get_by_label("1 つの WACZ に包んで落とす");
+    let mut app = table_live(1);
+    app.tick(1.0);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    let shown = harness(app);
+    assert!(shown.query_by_label_contains("包んで落とす").is_none());
+    assert!(shown.query_by_label_contains("Windmill").is_none());
+}
