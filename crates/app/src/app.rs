@@ -577,6 +577,9 @@ impl App {
             Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
             Some(Screen::Schedules) => self.open_schedules(),
             Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
+            Some(Screen::Changes { crawl, page }) => {
+                self.screens.changes.open(crawl.as_deref(), page.clone());
+            }
             _ => {}
         }
         if screen.as_ref().is_some_and(Screen::table_only) {
@@ -814,6 +817,7 @@ impl App {
     fn ask_screens(&mut self) -> Option<f64> {
         self.ask_search();
         self.ask_exemptions();
+        self.ask_changes();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -1028,6 +1032,8 @@ impl App {
                 Topic::Schedules => self.tell_schedules(turn, result),
                 Topic::Links => self.tell_links_screen(turn, result),
                 Topic::LinksPage => self.tell_links_page(turn, result),
+                Topic::Changes => self.tell_changes(turn, result),
+                Topic::Change => self.tell_change(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1049,7 +1055,9 @@ impl App {
                 | Topic::ExemptionsMe
                 | Topic::Schedules
                 | Topic::Links
-                | Topic::LinksPage => {}
+                | Topic::LinksPage
+                | Topic::Changes
+                | Topic::Change => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1681,6 +1689,8 @@ impl App {
             Some(Screen::Exemptions(_)) => "exemptions",
             Some(Screen::Schedules) => "schedules",
             Some(Screen::Links { .. }) => "links",
+            Some(Screen::Changes { crawl: None, .. }) => "changes",
+            Some(Screen::Changes { .. }) => "change",
             None => "lost",
         };
         let session = match self.session {
@@ -1769,6 +1779,28 @@ impl App {
                         .got
                         .as_ref()
                         .map_or_else(|| "none".to_owned(), |rows| rows.len().to_string()),
+                },
+            ),
+            (
+                "changes",
+                match &self.screens.changes.list {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |runs| runs.len().to_string()),
+                },
+            ),
+            (
+                "change",
+                match &self.screens.changes.detail {
+                    reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |detail| detail.pages.len().to_string(),
+                    ),
                 },
             ),
             (

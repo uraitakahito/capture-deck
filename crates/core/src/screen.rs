@@ -68,11 +68,17 @@ pub enum Screen {
     /// クロール 1 本のリンクの構成（`/links/<クロールの id>`。ページを選ぶと `/links/<クロールの id>/<ページの id>`。
     /// [`crate::links`]）。
     Links { crawl: String, page: Option<String> },
+    /// 前回からの変化（`/changes` は、回の一覧。`/changes/<クロールの id>` は、回 1 本。ページを選ぶと
+    /// `/changes/<クロールの id>/<今回の WACZ の id>`。[`crate::changes`]）。
+    Changes {
+        crawl: Option<String>,
+        page: Option<String>,
+    },
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 8] = [
+    pub const HEADS: [&'static str; 9] = [
         "crawls",
         "start",
         "archives",
@@ -81,6 +87,7 @@ impl Screen {
         "exemptions",
         "schedules",
         "links",
+        "changes",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -115,6 +122,20 @@ impl Screen {
             ["exemptions", number] => crate::exemptions::is_number(number)
                 .then(|| Self::Exemptions(Some((*number).to_owned()))),
             ["schedules"] => Some(Self::Schedules),
+            ["changes"] => Some(Self::Changes {
+                crawl: None,
+                page: None,
+            }),
+            ["changes", crawl] => id(crawl).map(|crawl| Self::Changes {
+                crawl: Some(crawl),
+                page: None,
+            }),
+            ["changes", crawl, page] => {
+                id(crawl).zip(id(page)).map(|(crawl, page)| Self::Changes {
+                    crawl: Some(crawl),
+                    page: Some(page),
+                })
+            }
             ["links", crawl] => id(crawl).map(|crawl| Self::Links { crawl, page: None }),
             // ページの id は、capture-ledger の連番の形だけ。
             ["links", crawl, page] => {
@@ -146,6 +167,15 @@ impl Screen {
             Self::Exemptions(None) => "/exemptions".to_owned(),
             Self::Exemptions(Some(number)) => format!("/exemptions/{number}"),
             Self::Schedules => "/schedules".to_owned(),
+            Self::Changes { crawl: None, .. } => "/changes".to_owned(),
+            Self::Changes {
+                crawl: Some(crawl),
+                page: None,
+            } => format!("/changes/{crawl}"),
+            Self::Changes {
+                crawl: Some(crawl),
+                page: Some(page),
+            } => format!("/changes/{crawl}/{page}"),
             Self::Links { crawl, page: None } => format!("/links/{crawl}"),
             Self::Links {
                 crawl,
@@ -227,6 +257,18 @@ mod tests {
                 crawl: ID.to_owned(),
                 page: Some("42".to_owned()),
             },
+            Screen::Changes {
+                crawl: None,
+                page: None,
+            },
+            Screen::Changes {
+                crawl: Some(ID.to_owned()),
+                page: None,
+            },
+            Screen::Changes {
+                crawl: Some(ID.to_owned()),
+                page: Some(ID.to_owned()),
+            },
         ]
     }
 
@@ -263,6 +305,9 @@ mod tests {
             "/schedules",
             "/links/5b0c0003-6a1e-4000-8000-000000000003",
             "/links/5b0c0003-6a1e-4000-8000-000000000003/42?view=table",
+            "/changes",
+            "/changes/5b0c0003-6a1e-4000-8000-000000000003",
+            "/changes/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004?view=table",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -309,6 +354,10 @@ mod tests {
             "/links/5b0c0003-6a1e-4000-8000-000000000003/x",
             "/links/5b0c0003-6a1e-4000-8000-000000000003/42/more",
             "/links/5b0c0003-6a1e-4000-8000-000000000003/1234567890123456789",
+            "/changes/",
+            "/changes/a.b",
+            "/changes/5b0c0003-6a1e-4000-8000-000000000003/a.b",
+            "/changes/5b0c0003-6a1e-4000-8000-000000000003/x/y",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -389,7 +438,8 @@ mod tests {
         assert_eq!(
             table_only,
             [
-                false, false, true, true, true, true, true, true, true, true, true, true, true
+                false, false, true, true, true, true, true, true, true, true, true, true, true,
+                true, true, true
             ]
         );
     }
