@@ -183,6 +183,18 @@ impl Shell {
                 let url = target.clone();
                 self.ask(url, move |result| Answer::Check { target, result });
             }
+            // 後から足した画面の読み。行き先は、画面が組んだ物（形を絞るのは、server の中継）。
+            Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }) => {
+                self.ask(target, move |result| Answer::Read {
+                    topic,
+                    turn,
+                    result,
+                });
+            }
             // id と、続きの印は、画面が、形（英数字と `-`・数字）を見てから頼んでいる。
             Effect::Ask(Ask::Crawl { crawl, turn }) => {
                 self.ask(format!("/api/crawls/{crawl}"), move |result| {

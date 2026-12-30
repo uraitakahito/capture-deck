@@ -1,13 +1,15 @@
 //! 表: 上のタブで画面を選び、その下に、その画面を出す。
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
-//! - 新しいクロール・アーカイブ・検証: 表だけが持つ画面。
+//! - 新しいクロール・アーカイブ・検証・検索: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
-use super::{CrawlPane, Data, Panes, TableActs, archives, check, page_color, start, state_color};
+use super::{
+    CrawlPane, Data, Panes, TableActs, archives, check, page_color, search, start, state_color,
+};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -43,6 +45,11 @@ pub fn show(
                         Screen::Archives | Screen::Archive(_) | Screen::Check { .. }
                     ),
                 ),
+                (
+                    text::tab_search(lang),
+                    Screen::Search,
+                    matches!(screen, Screen::Search),
+                ),
             ] {
                 if ui.selectable_label(on, name).clicked() && *screen != target {
                     acts.go = Some(target);
@@ -68,6 +75,10 @@ pub fn show(
         Screen::Check { archive, profile } => {
             let which = (archive.as_str(), *profile);
             check::show(ui, lang, palette, which, panes.check, &mut acts);
+        }
+        Screen::Search => {
+            let (screens, env) = (panes.screens, (panes.live, panes.offset));
+            search::show(ui, lang, palette, &mut screens.search, env, &mut acts);
         }
     }
     acts

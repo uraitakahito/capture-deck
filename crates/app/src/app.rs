@@ -6,6 +6,8 @@
 //! 読み直し: capture-ledger は、変わった事を押し出さない。サインインしている間、画面が、間を置いて訊き直す
 //! （[`App::tick`]）。間合いは capture-workbench と同じ: クロールの一覧は、走っている物が在れば 2 秒・無ければ 30 秒。
 //! 見ているクロールのリンクの構成は、走っている間だけ 5 秒（終わった後に、もう 1 度だけ訊いて、終わりの形を取る）。
+pub(crate) mod screens;
+
 use std::collections::BTreeMap;
 
 use capture_deck_core::archives::{self, Archive, Conditions, Next};
@@ -18,6 +20,8 @@ use capture_deck_core::screen::{Profile, Screen, is_id};
 use capture_deck_core::view::{View, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
+use self::screens::Screens;
+pub use self::screens::Topic;
 use crate::text::{self, Lang};
 use crate::theme;
 use crate::views::{
@@ -79,6 +83,13 @@ pub enum Ask {
     Archives(String),
     /// アーカイブ 1 つ（`GET /api/archives/{id}`）。持つのは、アーカイブの id。
     Archive(String),
+    /// 後から足した画面の読み（`GET <target>`。[`screens`]）。`topic` は、どの画面の何の読みか。`turn` は、頼みの番号
+    /// （答えに、そのまま載せて返す）。`target` は、行き先（path と `?…`）。
+    Read {
+        topic: Topic,
+        turn: u32,
+        target: String,
+    },
 }
 
 /// 端末の暦（外の層が渡す。渡さなければ、UTC）。
@@ -204,6 +215,12 @@ pub enum Answer {
     Validated {
         archive: String,
         profile: Profile,
+        result: Result<String, Refusal>,
+    },
+    /// [`Ask::Read`] の答え。`topic` と `turn` は、頼みに載っていた物。
+    Read {
+        topic: Topic,
+        turn: u32,
         result: Result<String, Refusal>,
     },
 }
@@ -387,6 +404,8 @@ pub struct App {
     /// 検証の画面と、覚えた答え（アーカイブの id と profile ごと。新しい物が後ろ）。
     checking: Checking,
     checked: Vec<(String, Profile, check::Report)>,
+    /// 後から足した画面（検索）の様子。
+    screens: Screens,
 }
 
 impl App {
@@ -435,6 +454,7 @@ impl App {
             viewing: Viewing::default(),
             checking: Checking::default(),
             checked: Vec::new(),
+            screens: Screens::default(),
         }
         .opened(path, search)
     }
@@ -460,17 +480,24 @@ impl App {
         self
     }
 
-    /// アーカイブの一覧の URL なら、`?…` から、絞りの条件を読む。条件が替わったら、読めた行を捨てる。
+    /// URL の `?…` から、その画面の条件を読む: アーカイブの一覧なら、絞りの条件（替わったら、読めた行を捨てる）。
+    /// 検索なら、語（替わったら、前の当たりを捨てて、読み直す）。
     fn read_conditions(&mut self, screen: Option<&Screen>, search: &str) {
-        if screen != Some(&Screen::Archives) {
-            return;
+        match screen {
+            Some(Screen::Archives) => {
+                let conds = Conditions::parse(search);
+                if conds != self.shelf.conds {
+                    self.shelf = Shelf::default();
+                }
+                self.shelf.draft = conds.clone();
+                self.shelf.conds = conds;
+            }
+            Some(Screen::Search) => {
+                let words = capture_deck_core::search::parse(search);
+                self.screens.search.open(words);
+            }
+            _ => {}
         }
-        let conds = Conditions::parse(search);
-        if conds != self.shelf.conds {
-            self.shelf = Shelf::default();
-        }
-        self.shelf.draft = conds.clone();
-        self.shelf.conds = conds;
     }
 
     /// 端末の暦を渡す（外の層が、起きた時に 1 度）。
@@ -555,12 +582,18 @@ impl App {
             .push(Effect::Visit(format!("{}{}", self.path, self.query())));
     }
 
-    /// 今の URL の `?…`（見せ方と、アーカイブの一覧なら絞りの条件と、残す対）。
+    /// 今の URL の `?…`（見せ方と、アーカイブの一覧なら絞りの条件・検索なら語と、残す対）。
     fn query(&self) -> String {
         let mut query = self.view.search();
         if self.screen == Some(Screen::Archives) && self.shelf.conds.any() {
             query.push('&');
             query.push_str(&self.shelf.conds.query());
+        }
+        if self.screen == Some(Screen::Search) && !self.screens.search.words.is_empty() {
+            query.push('&');
+            query.push_str(&capture_deck_core::search::query(
+                &self.screens.search.words,
+            ));
         }
         // 動きの設定は、人が決めた時だけ書く（決めていなければ、端末の好みに従う）。
         if let Some(motion) = self.motion_set {
@@ -695,6 +728,42 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// 頼みに振る、新しい番号。
+    fn next_turn(&mut self) -> u32 {
+        self.turns += 1;
+        self.turns
+    }
+
+    /// 後から足した画面の読みを、頼む。`turn` は、画面が待つと決めた番号（[`App::next_turn`] で振り、画面の様子に
+    /// 控えてから、呼ぶ）。
+    ///
+    /// サインインしていれば、server に訊く。サインインの設定が無ければ、作り物の答えを、本物と同じ道（[`App::tell`]）で
+    /// 渡す（作り物の無い行き先は、404 の断りにする）。
+    fn read(&mut self, topic: Topic, turn: u32, target: String) {
+        if matches!(self.session, Session::In(_)) {
+            self.effects.push(Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }));
+        } else {
+            let result = capture_deck_core::sample::answer(&target).ok_or(Refusal::Status {
+                status: 404,
+                body: String::new(),
+            });
+            self.tell(Answer::Read {
+                topic,
+                turn,
+                result,
+            });
+        }
+    }
+
+    /// 後から足した画面のうち、今、開いている画面が、読み直しを待っていれば、訊く。
+    fn ask_screens(&mut self) {
+        self.ask_search();
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -880,6 +949,13 @@ impl App {
                     Err(refusal) => self.checking.said = Some(self.refusal_text(refusal)),
                 }
             }
+            Answer::Read {
+                topic,
+                turn,
+                result,
+            } => match topic {
+                Topic::Search => self.tell_search(turn, result),
+            },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
                 let more = match &self.shelf.waiting {
@@ -1322,8 +1398,17 @@ impl App {
     /// サインインへ移る所・答えを待っているだけ）は、無い。答えが届けば、外の層が描き直しを頼み、また時が進む。
     pub fn tick(&mut self, now: f64) -> Option<f64> {
         self.now = now;
-        if !matches!(self.session, Session::In(_)) || self.sent_to_sign_in {
+        if self.sent_to_sign_in {
             return None;
+        }
+        match self.session {
+            Session::In(_) => {}
+            // サインインの設定が無い: server には訊かない。後から足した画面だけが、作り物の答えを読む。
+            Session::Off => {
+                self.ask_screens();
+                return None;
+            }
+            Session::Checking | Session::Unknown => return None,
         }
         let busy = self
             .data
@@ -1344,6 +1429,7 @@ impl App {
             self.shelf.stale = true;
         }
         self.ask_archives();
+        self.ask_screens();
         let mut next: Option<f64> = None;
         let mut wait_until =
             |due: f64| next = Some(next.map_or(due - now, |next| next.min(due - now)));
@@ -1480,6 +1566,7 @@ impl App {
             Some(Screen::Archives) => "archives",
             Some(Screen::Archive(_)) => "archive",
             Some(Screen::Check { .. }) => "check",
+            Some(Screen::Search) => "search",
             None => "lost",
         };
         let session = match self.session {
@@ -1536,6 +1623,17 @@ impl App {
                     _ => "none",
                 }
                 .to_owned(),
+            ),
+            (
+                "search",
+                match &self.screens.search.reading {
+                    reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |found| found.hits.len().to_string()),
+                },
             ),
             (
                 "check",
@@ -1704,6 +1802,8 @@ impl App {
                         archives: listing,
                         archive: one,
                         check: validation,
+                        screens: &mut self.screens,
+                        live,
                         offset: self.calendar.offset,
                     };
                     let acts =
@@ -1810,6 +1910,10 @@ impl App {
             if self.check_due != before {
                 ui.ctx().request_repaint();
             }
+        }
+        // 後から足した画面で、人がした事（次の回の時計が、訊く）。
+        if self.act_search() {
+            ui.ctx().request_repaint();
         }
         if let Some(screen) = wanted {
             self.go(screen);

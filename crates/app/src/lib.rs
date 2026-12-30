@@ -9,6 +9,6 @@ mod web;
 
 pub use app::{
     Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
-    LINKS_PACE, ROWS_PAGE, Refusal, Trouble,
+    LINKS_PACE, ROWS_PAGE, Refusal, Topic, Trouble,
 };
 pub use text::Lang;

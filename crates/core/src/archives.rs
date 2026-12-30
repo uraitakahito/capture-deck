@@ -57,17 +57,7 @@ impl Conditions {
     /// 画面の URL の `?…` から条件を読む。読めない値（形の違う日・知らない完全か・長すぎる字）は、空にする（画面は
     /// 開き、その条件は掛けない）。URL の字は、前後の空白を落とす。
     pub fn parse(search: &str) -> Self {
-        let get = |name: &str| {
-            search
-                .trim_start_matches('?')
-                .split('&')
-                .filter_map(|pair| {
-                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                    (form_decode(key) == name).then(|| form_decode(value))
-                })
-                .next()
-                .unwrap_or_default()
-        };
+        let get = |name: &str| query_value(search, name).unwrap_or_default();
         let url = get("url").trim().to_owned();
         let day = |text: String| if is_day(&text) { text } else { String::new() };
         Self {
@@ -237,6 +227,14 @@ pub fn local_clock(at_ms: i64, offset_minutes: i32) -> String {
         of_day / 60,
         of_day % 60
     )
+}
+
+/// URL の `?…`（頭の `?` は、在っても無くてもよい）から、名 `name` の、初めの対の値を読む。無ければ `None`。
+pub(crate) fn query_value(search: &str, name: &str) -> Option<String> {
+    search.trim_start_matches('?').split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (form_decode(key) == name).then(|| form_decode(value))
+    })
 }
 
 /// query の対の字を読む（`application/x-www-form-urlencoded`: `+` は空白、`%XX` は byte。UTF-8 でない byte は、

@@ -304,6 +304,77 @@ pub fn tab_archives(lang: Lang) -> &'static str {
     t(lang, "アーカイブ", "Archives")
 }
 
+/// 表のタブ: 検索。
+pub fn tab_search(lang: Lang) -> &'static str {
+    t(lang, "検索", "Search")
+}
+
+/// 検索: 訊いている。
+pub fn search_asking(lang: Lang, words: &str) -> String {
+    let words: String = words.chars().take(80).collect();
+    match lang {
+        Lang::Ja => format!("「{words}」を探している…"),
+        Lang::En => format!("Searching for \"{words}\"…"),
+    }
+}
+
+/// 検索: 当たりの数（見てよい当たりの数。0 なら、無いと言う）。
+pub fn search_found(lang: Lang, words: &str, total: usize) -> String {
+    let words: String = words.chars().take(80).collect();
+    match (lang, total) {
+        (Lang::Ja, 0) => format!("「{words}」に当たる物は無い"),
+        (Lang::En, 0) => format!("Nothing matches \"{words}\""),
+        (Lang::Ja, total) => format!("「{words}」の当たり: {total} 件"),
+        (Lang::En, total) => format!("{total} hits for \"{words}\""),
+    }
+}
+
+/// 検索: 語が長すぎて、訊けない。
+pub fn search_too_long(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "語が長すぎて、訊けない",
+        "The words are too long to send",
+    )
+}
+
+/// 検索: 検索の索引が答えない（503）。`said` は、capture-ledger の言う文。
+pub fn search_unavailable(lang: Lang, said: Option<&str>) -> String {
+    let said = said.map(|said| format!(" — {said}")).unwrap_or_default();
+    match lang {
+        Lang::Ja => format!("検索の索引が、答えない{said}"),
+        Lang::En => format!("The search index is not answering{said}"),
+    }
+}
+
+/// 検索: capture-ledger に、検索の道が無い（404）。
+pub fn search_no_route(lang: Lang, said: Option<&str>) -> String {
+    let said = said.map(|said| format!(" — {said}")).unwrap_or_default();
+    match lang {
+        Lang::Ja => format!("この capture-ledger には、検索が無い{said}"),
+        Lang::En => format!("This capture-ledger has no search{said}"),
+    }
+}
+
+/// 検索: 本文を、索引に入れなかった訳。
+pub fn search_withheld(lang: Lang, reason: &str) -> String {
+    let reason: String = reason.chars().take(80).collect();
+    match lang {
+        Lang::Ja => format!("本文は、索引に入れていない（{reason}）"),
+        Lang::En => format!("The text is not indexed ({reason})"),
+    }
+}
+
+/// 検索: 取り込んだ URL（答えに在る時だけ）と、撮った時刻。
+pub fn search_source(lang: Lang, source: Option<&str>, at: &str) -> String {
+    match (lang, source) {
+        (Lang::Ja, Some(source)) => format!("取り込んだ URL: {source} ・ 撮った時刻: {at}"),
+        (Lang::En, Some(source)) => format!("Captured from {source} at {at}"),
+        (Lang::Ja, None) => format!("撮った時刻: {at}"),
+        (Lang::En, None) => format!("Captured at {at}"),
+    }
+}
+
 /// 辿り方の型の名。
 pub fn preset(lang: Lang, preset: capture_deck_core::command::Preset) -> &'static str {
     use capture_deck_core::command::Preset;
