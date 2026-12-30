@@ -1,4 +1,4 @@
-//! 表: 上のタブで画面を選び、その下に、その画面を出す。
+//! 表: 上の帯のタブ（[`tabs`]。描くのは上の帯）で画面を選び、その下に、その画面を出す。
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
 //! - 新しいクロール・アーカイブ・検証・WACZ の中身・検索・例外・定期実行: 表だけが持つ画面。
@@ -11,12 +11,106 @@ use super::{
     CrawlPane, Data, Fx, Panes, TableActs, archives, changes, check, exemptions, history, links,
     page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
+use crate::app::screens::Screens;
 use crate::app::screens::decided::{Decided, Pick, Tab};
 use crate::app::screens::fix::{Answer, Fixing};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
-/// 表を描く。`screen` は、今の画面。答えは、人がした事（タブで選んだ画面・行の id を押して選んだクロール）。
+/// 表のタブ 1 つ。
+pub struct TabItem {
+    /// タブの名（数が付いていれば、名の後ろに）。
+    pub name: String,
+    /// 押した時に移る画面。
+    pub target: Screen,
+    /// 今の画面のタブか（灯す）。
+    pub on: bool,
+    /// 数が付いているか（困った予定が在る）。
+    pub marked: bool,
+}
+
+/// 表のタブを、並べる順に。上の帯が描く（[`capture_deck_core::tabs`] で、並べる数を決める）。
+pub fn tabs(lang: Lang, screen: &Screen, screens: &Screens) -> Vec<TabItem> {
+    let trouble = capture_deck_core::schedules::trouble_count(screens.schedules.rows());
+    // 変化のタブには、直近の回の要約が止まった予定の数を付ける。
+    let stalled = capture_deck_core::schedules::stalled_count(screens.schedules.rows());
+    let tab = |name: String, target: Screen, on: bool, marked: bool| TabItem {
+        name,
+        target,
+        on,
+        marked,
+    };
+    let mut tabs = vec![
+        tab(
+            text::tab_crawls(lang).to_owned(),
+            Screen::Crawls,
+            // 経緯は、クロールのページの表から開くので、クロールのタブを灯す。
+            matches!(
+                screen,
+                Screen::Crawls | Screen::Crawl(_) | Screen::Trace { .. }
+            ),
+            false,
+        ),
+        tab(
+            text::tab_start(lang).to_owned(),
+            Screen::Start,
+            matches!(screen, Screen::Start),
+            false,
+        ),
+        // 検証と、WACZ の中身は、アーカイブから開くので、アーカイブのタブを灯す。
+        tab(
+            text::tab_archives(lang).to_owned(),
+            Screen::Archives,
+            matches!(
+                screen,
+                Screen::Archives | Screen::Archive(_) | Screen::Check { .. } | Screen::Wacz { .. }
+            ),
+            false,
+        ),
+        // 定期実行のタブには、上の帯の下に出ている予定の数を付ける。
+        tab(
+            text::tab_schedules(lang, trouble),
+            Screen::Schedules,
+            matches!(screen, Screen::Schedules),
+            trouble > 0,
+        ),
+        tab(
+            text::tab_changes(lang, stalled),
+            Screen::Changes {
+                crawl: None,
+                page: None,
+            },
+            // URL の履歴は、変化の画面から開くので、変化のタブを灯す。
+            matches!(screen, Screen::Changes { .. } | Screen::History { .. }),
+            stalled > 0,
+        ),
+        tab(
+            "Capture scripts".to_owned(),
+            Screen::Scripts(None),
+            matches!(screen, Screen::Scripts(_)),
+            false,
+        ),
+        tab(
+            text::tab_search(lang).to_owned(),
+            Screen::Search,
+            matches!(screen, Screen::Search),
+            false,
+        ),
+    ];
+    // 例外のタブは、見られる組織が無いと分かった時だけ、隠す（今、その画面を開いていれば、出したまま）。
+    let on_exemptions = matches!(screen, Screen::Exemptions(_));
+    if screens.exemptions.access.tab || on_exemptions {
+        tabs.push(tab(
+            text::tab_exemptions(lang).to_owned(),
+            Screen::Exemptions(None),
+            on_exemptions,
+            false,
+        ));
+    }
+    tabs
+}
+
+/// 表を描く。`screen` は、今の画面。答えは、人がした事（行の link で選んだ画面・行の id を押して選んだクロール）。
 pub fn show(
     ui: &mut Ui,
     lang: Lang,
@@ -27,82 +121,6 @@ pub fn show(
 ) -> TableActs {
     let mut acts = TableActs::default();
     let now_ms = panes.crawl.now_ms;
-    let trouble = capture_deck_core::schedules::trouble_count(panes.screens.schedules.rows());
-    let schedules_tab = text::tab_schedules(lang, trouble);
-    // 変化のタブには、直近の回の要約が止まった予定の数を付ける。
-    let stalled = capture_deck_core::schedules::stalled_count(panes.screens.schedules.rows());
-    let changes_tab = text::tab_changes(lang, stalled);
-    // 画面を選ぶタブ。検証と、WACZ の中身は、アーカイブから開くので、アーカイブのタブを灯す。
-    Panel::top("table-tabs").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let mut tabs = vec![
-                (
-                    text::tab_crawls(lang),
-                    Screen::Crawls,
-                    // 経緯は、クロールのページの表から開くので、クロールのタブを灯す。
-                    matches!(
-                        screen,
-                        Screen::Crawls | Screen::Crawl(_) | Screen::Trace { .. }
-                    ),
-                ),
-                (
-                    text::tab_start(lang),
-                    Screen::Start,
-                    matches!(screen, Screen::Start),
-                ),
-                (
-                    text::tab_archives(lang),
-                    Screen::Archives,
-                    matches!(
-                        screen,
-                        Screen::Archives
-                            | Screen::Archive(_)
-                            | Screen::Check { .. }
-                            | Screen::Wacz { .. }
-                    ),
-                ),
-                // 定期実行のタブには、上の帯に出ている予定の数を付ける。
-                (
-                    schedules_tab.as_str(),
-                    Screen::Schedules,
-                    matches!(screen, Screen::Schedules),
-                ),
-                (
-                    changes_tab.as_str(),
-                    Screen::Changes {
-                        crawl: None,
-                        page: None,
-                    },
-                    // URL の履歴は、変化の画面から開くので、変化のタブを灯す。
-                    matches!(screen, Screen::Changes { .. } | Screen::History { .. }),
-                ),
-                (
-                    "Capture scripts",
-                    Screen::Scripts(None),
-                    matches!(screen, Screen::Scripts(_)),
-                ),
-                (
-                    text::tab_search(lang),
-                    Screen::Search,
-                    matches!(screen, Screen::Search),
-                ),
-            ];
-            // 例外のタブは、見られる組織が無いと分かった時だけ、隠す（今、その画面を開いていれば、出したまま）。
-            let on_exemptions = matches!(screen, Screen::Exemptions(_));
-            if panes.screens.exemptions.access.tab || on_exemptions {
-                tabs.push((
-                    text::tab_exemptions(lang),
-                    Screen::Exemptions(None),
-                    on_exemptions,
-                ));
-            }
-            for (name, target, on) in tabs {
-                if ui.selectable_label(on, name).clicked() && *screen != target {
-                    acts.go = Some(target);
-                }
-            }
-        });
-    });
     // 定期実行の帯: 撮れていない予定（走ったまま・遅れている・直近の回が失敗）と、予定を読めない時に、どの画面でも出す。
     // 手では、閉じない（原因が直ると、消える）。
     if let Some(said) = schedule_band(lang, &panes.screens.schedules, now_ms) {

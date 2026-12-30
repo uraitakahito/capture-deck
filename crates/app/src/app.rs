@@ -19,6 +19,7 @@ use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
 use capture_deck_core::sound::{self, Sound};
+use capture_deck_core::tabs as core_tabs;
 use capture_deck_core::view::{View, boot_off_from_search, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
@@ -46,6 +47,25 @@ enum Boot {
 
 /// 許しの文の一覧の URL（server が配る）。
 const LICENSES: &str = "/static/licenses.txt";
+
+/// 上の帯の並び。
+///
+/// 帯は、左から今の順（名・見せ方・タブ・右の端）で描く。右の端の組（訊けなかった訳・動き・音・名乗りかライセンス）の
+/// 幅は、前の回に描いた組の幅を覚えて使い、タブに残す幅を決める（Tab の focus の順を、見た目の左から右の順に保つ。
+/// 右を先に作ると、順が逆に成る）。幅が替わった回は、その回の絵を捨てて描き直す（違う並びを、画面に出さない）。
+#[derive(Clone, Copy, Debug, Default)]
+struct Bar {
+    /// 前の回に描いた、右の端の組の幅（点）。
+    right: f32,
+    /// 並べたタブの数と、「その他」に入れたタブの数（表の時だけ。ほかの見せ方では 0）。
+    shown: usize,
+    more: usize,
+    /// 「その他」に、今の画面のタブが入った（「その他」を灯している）。
+    more_on: bool,
+    /// 最後に並べたタブ（か「その他」）の右の端から、右の端の組（帯の右の端に寄せた時）の左の端までの幅（点）。負なら、
+    /// タブが組の場所に食い込み、組が帯の外へ押し出されている。タブが無ければ無い。
+    gap: Option<f32>,
+}
 
 /// 画面が、外の層に頼む事。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -413,6 +433,8 @@ pub struct App {
     chosen: Option<(Chosen, f64)>,
     /// 起動の演出の様子。
     boot: Boot,
+    /// 上の帯の並び（右の端の幅と、タブを幾つ並べたか）。
+    bar: Bar,
     /// 起動の演出を、出してよいか（URL に `boot=off` が無い）。
     boot_allowed: bool,
     /// 卓のコマンドの行。
@@ -496,6 +518,7 @@ impl App {
             swept: None,
             chosen: None,
             boot: Boot::Idle,
+            bar: Bar::default(),
             boot_allowed: !boot_off_from_search(search),
             prompt: Prompt::default(),
             form: Form::default(),
@@ -2062,6 +2085,20 @@ impl App {
                 if self.motion() { "on" } else { "off" }.to_owned(),
             ),
             ("sound", if self.sound() { "on" } else { "off" }.to_owned()),
+            // 上の帯: 並べたタブの数・「その他」に入れた数・最後のタブから右の端までの幅（重なると負）。
+            ("tabs", self.bar.shown.to_string()),
+            ("tabsMore", self.bar.more.to_string()),
+            (
+                "tabsMoreOn",
+                if self.bar.more_on { "on" } else { "off" }.to_owned(),
+            ),
+            (
+                "tabsGap",
+                self.bar
+                    .gap
+                    .map(|gap| format!("{gap:.0}"))
+                    .unwrap_or_default(),
+            ),
             // 効果: 灯っている物の数（ページとクロール）と、脈を打つ物が在るか。
             (
                 "lit",
@@ -2383,8 +2420,16 @@ impl App {
         let mut toggled = false;
         let mut sounded = false;
         let motion = self.motion();
+        // 表のタブ（表の時だけ、上の帯に並べる）。
+        let tabs = match (&self.screen, view) {
+            (Some(screen), View::Table) => views::table::tabs(self.lang, screen, &self.screens),
+            _ => Vec::new(),
+        };
+        let mut tab_go = None;
         Panel::top("bar").show(ui, |ui| {
             ui.horizontal(|ui| {
+                // 帯の右の端（描く前に控える。中身が溢れると、横並びの枠は中身に合わせて広がる）。
+                let edge = ui.max_rect().max.x;
                 ui.label(RichText::new(text::BRAND).color(palette.accent).strong());
                 ui.separator();
                 for each in View::ALL {
@@ -2395,46 +2440,139 @@ impl App {
                         chosen = each;
                     }
                 }
-                ui.separator();
-                // 動きを出すかの切り替え（灯っていれば、出している）。
-                let switch = ui.selectable_label(motion, text::motion(self.lang));
-                if switch
-                    .on_hover_text(text::motion_about(self.lang))
-                    .clicked()
-                {
-                    toggled = true;
-                }
-                // 音を鳴らすかの切り替え（灯っていれば、鳴らす）。
-                let switch = ui.selectable_label(self.sound(), text::sound(self.lang));
-                if switch.on_hover_text(text::sound_about(self.lang)).clicked() {
-                    sounded = true;
-                }
-                // 右の端に、画面に入っている第三者のソフトウェアの許しの文の一覧への link。
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = RichText::new(text::licenses(self.lang))
-                        .color(palette.mute)
-                        .small();
-                    if ui.link(label).clicked() {
-                        self.effects.push(Effect::Open(LICENSES.to_owned()));
-                    }
-                    // サインインしている人の名と組織、サインアウトの link。
-                    if let Session::In(who) = &self.session {
-                        ui.separator();
-                        if ui.link(text::sign_out(self.lang)).clicked() {
-                            self.effects.push(Effect::Go("/logout".to_owned()));
+                // タブ: 右の端の組に残す幅を引いた幅に、前から並べ、並べきれない物は「その他」に入れる。
+                let (mut shown, mut more, mut more_on, mut last) = (0, 0, false, None);
+                if !tabs.is_empty() {
+                    ui.separator();
+                    let spacing = ui.spacing().item_spacing.x;
+                    let padding = ui.spacing().button_padding.x * 2.0;
+                    let width = |ui: &Ui, label: &str| {
+                        egui::WidgetText::from(label)
+                            .into_galley(
+                                ui,
+                                Some(egui::TextWrapMode::Extend),
+                                f32::INFINITY,
+                                egui::TextStyle::Button,
+                            )
+                            .size()
+                            .x
+                            + padding
+                    };
+                    let measured: Vec<_> = tabs
+                        .iter()
+                        .map(|tab| core_tabs::Tab {
+                            width: width(ui, &tab.name),
+                            marked: tab.marked,
+                            on: tab.on,
+                        })
+                        .collect();
+                    let room = ui.available_width() - self.bar.right - spacing;
+                    let more_width = core_tabs::More {
+                        plain: width(ui, text::tab_more(self.lang, false)),
+                        marked: width(ui, text::tab_more(self.lang, true)),
+                    };
+                    let fit = core_tabs::fit(&measured, room, spacing, more_width);
+                    for tab in &tabs[..fit.shown] {
+                        let response = ui.selectable_label(tab.on, tab.name.as_str());
+                        if response.clicked() && self.screen.as_ref() != Some(&tab.target) {
+                            tab_go = Some(tab.target.clone());
                         }
-                        let groups = who.groups.join(", ");
-                        ui.label(RichText::new(groups).color(palette.mute).small());
-                        ui.label(RichText::new(&who.user).color(palette.accent));
+                        last = Some(response.rect.max.x);
                     }
-                    // server に訊けなかった訳。
-                    if let Some(trouble) = self.troubles.first() {
+                    if fit.more {
+                        let button =
+                            egui::Button::selectable(fit.on, text::tab_more(self.lang, fit.marked));
+                        let (response, _) = egui::containers::menu::MenuButton::from_button(button)
+                            .ui(ui, |ui| {
+                                for tab in &tabs[fit.shown..] {
+                                    if ui.selectable_label(tab.on, tab.name.as_str()).clicked() {
+                                        if self.screen.as_ref() != Some(&tab.target) {
+                                            tab_go = Some(tab.target.clone());
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        last = Some(response.rect.max.x);
+                    }
+                    (shown, more, more_on) = (fit.shown, tabs.len() - fit.shown, fit.on);
+                }
+                // 右の端の組: 前の回に描いた幅だけを残して、右へ寄せる。
+                let space = ui.available_width() - self.bar.right;
+                if space > 0.0 {
+                    ui.add_space(space);
+                }
+                let right = ui
+                    .horizontal(|ui| {
+                        // server に訊けなかった訳。
+                        if let Some(trouble) = self.troubles.first() {
+                            ui.label(
+                                RichText::new(text::trouble(self.lang, trouble)).color(palette.bad),
+                            );
+                            ui.separator();
+                        }
+                        // 動きを出すかの切り替え（灯っていれば、出している）。
+                        let switch = ui.selectable_label(motion, text::motion(self.lang));
+                        if switch
+                            .on_hover_text(text::motion_about(self.lang))
+                            .clicked()
+                        {
+                            toggled = true;
+                        }
+                        // 音を鳴らすかの切り替え（灯っていれば、鳴らす）。
+                        let switch = ui.selectable_label(self.sound(), text::sound(self.lang));
+                        if switch.on_hover_text(text::sound_about(self.lang)).clicked() {
+                            sounded = true;
+                        }
                         ui.separator();
-                        ui.label(
-                            RichText::new(text::trouble(self.lang, trouble)).color(palette.bad),
-                        );
-                    }
-                });
+                        let licenses = RichText::new(text::licenses(self.lang))
+                            .color(palette.mute)
+                            .small();
+                        if let Session::In(who) = &self.session {
+                            // サインインしている人の名の選び: 組・画面に入っている第三者のソフトウェアの許しの文の
+                            // 一覧への link・サインアウト。
+                            let (mut open, mut leave) = (false, false);
+                            let label = format!("{} ▾", who.user);
+                            egui::containers::menu::MenuButton::new(label).ui(ui, |ui| {
+                                if !who.groups.is_empty() {
+                                    let groups = who.groups.join(", ");
+                                    ui.label(RichText::new(groups).color(palette.mute).small());
+                                }
+                                if ui.link(licenses).clicked() {
+                                    open = true;
+                                    ui.close();
+                                }
+                                if ui.link(text::sign_out(self.lang)).clicked() {
+                                    leave = true;
+                                    ui.close();
+                                }
+                            });
+                            if open {
+                                self.effects.push(Effect::Open(LICENSES.to_owned()));
+                            }
+                            if leave {
+                                self.effects.push(Effect::Go("/logout".to_owned()));
+                            }
+                        } else if ui.link(licenses).clicked() {
+                            // 画面に入っている第三者のソフトウェアの許しの文の一覧への link。
+                            self.effects.push(Effect::Open(LICENSES.to_owned()));
+                        }
+                    })
+                    .response
+                    .rect;
+                if (right.width() - self.bar.right).abs() > 0.5 {
+                    self.bar.right = right.width();
+                    ui.ctx().request_discard("上の帯の右の端の幅が替わった");
+                }
+                self.bar.shown = shown;
+                self.bar.more = more;
+                self.bar.more_on = more_on;
+                // 間は、右の端の組が帯の右の端に寄った時の左の端から測る（タブが溢れると、egui は組を右へ押し出して
+                // 帯の外で切るので、描いた組の左の端からでは、負に成らない）。egui は、最後の物の後ろに間を足してから
+                // 組を置くので、その間も引く（0 以上なら、組は帯に収まる）。
+                let home = edge - right.width();
+                let spacing = ui.spacing().item_spacing.x;
+                self.bar.gap = last.map(|last| home - (last + spacing));
             });
         });
         if toggled {
@@ -2446,7 +2584,8 @@ impl App {
             ui.ctx().request_repaint();
         }
         let motion = self.motion();
-        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表のタブで選んだ画面。
+        // 表の行・卓の列で押して選んだクロールの番号と、コマンドの行で Enter を押したか、表の中の link で選んだ画面
+        // （上の帯のタブで選んだ画面は、`tab_go`）。
         let mut pressed = None;
         let mut entered = false;
         let mut wanted = None;
@@ -2736,6 +2875,8 @@ impl App {
         if self.act_screens() {
             ui.ctx().request_repaint();
         }
+        // 上の帯のタブで選んだ画面（表の中の link で選んだ物が在れば、そちら）。
+        let wanted = wanted.or(tab_go);
         if let Some(screen) = wanted {
             self.go(screen);
             // ページの表の、ログの数から移った時は、経緯の画面のログを、気を付ける行と、誤りの行だけに絞る。
