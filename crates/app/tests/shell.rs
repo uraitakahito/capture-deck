@@ -359,7 +359,7 @@ fn server_に訊けない時は_訳を出し_前のデータを残す() {
     app.tell(Answer::Health(Err(Refusal::Unreachable)));
     assert_eq!(taken(&mut app), []);
     assert_eq!(app.status()["session"], "unknown");
-    harness(app).get_by_label("server に届かない");
+    harness(app).get_by_label("server に届かない（か、答えが来ない）");
 
     let mut app = App::new(Lang::Ja, "/crawls", "");
     app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
@@ -766,7 +766,7 @@ fn 訊けなかった訳は_訊いた物ごとに持ち_片方が通っても消
     told(vec![Answer::Crawls(Ok(crawls_json(1)))]).get_by_label(LINKS_TROUBLE);
     // 一覧も訊けなければ、一覧の訳を先に出す。一覧が通れば、リンクの構成の訳に戻る。
     let unreachable = Answer::Crawls(Err(Refusal::Unreachable));
-    told(vec![unreachable.clone()]).get_by_label("server に届かない");
+    told(vec![unreachable.clone()]).get_by_label("server に届かない（か、答えが来ない）");
     told(vec![unreachable, Answer::Crawls(Ok(crawls_json(1)))]).get_by_label(LINKS_TROUBLE);
 
     // リンクの構成が読めたら、消える。
@@ -1113,7 +1113,7 @@ fn 始める要求の答えを_知らせに出す() {
         "始まったか分からない（server が 503 で答えた）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
     );
     harness(said(Err(Refusal::Unreachable))).get_by_label(
-        "始まったか分からない（server に届かない）。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
+        "始まったか分からない（server に届かない（か、答えが来ない））。このまま Enter で送り直せる（同じ鍵で送るので、二重には始まらない）",
     );
     // サインインが切れた、と server が言えば、サインインへ移る。行の上の知らせも、訳に替わる（「送っている」のまま
     // 残らない）。2 度目は、移らない。
@@ -2736,7 +2736,7 @@ fn 検証できない時は_訳を出し_検証し直せる() {
         .state_mut()
         .tell(validated(Profile::Spec, Err(Refusal::Unreachable)));
     harness.run_steps(3);
-    harness.get_by_label("server に届かない");
+    harness.get_by_label("server に届かない（か、答えが来ない）");
     // サインインが切れた、と server が言えば、サインインへ移る。
     let mut app = check_open("");
     app.tick(1.0);
@@ -3354,7 +3354,7 @@ fn 検索を断られたら_訳を出し_サインインが切れていれば_�
     app.tick(1.0);
     let asks = search_asks(&mut app);
     app.tell(search_answer(asks[0].0, Err(Refusal::Unreachable)));
-    harness(app).get_by_label("server に届かない");
+    harness(app).get_by_label("server に届かない（か、答えが来ない）");
 }
 
 #[test]
@@ -6339,6 +6339,75 @@ fn 変化の画面から_url_の履歴へ移れる() {
     )));
 }
 
+/// 「履歴」の link が `count` 個在る事を見て、頭の 1 つを押し、その後の頼みを返す。
+fn press_history(shown: &mut Harness<'static, App>, count: usize) -> Vec<Effect> {
+    assert_eq!(shown.query_all_by_label("履歴").count(), count);
+    taken(shown.state_mut());
+    shown
+        .get_all_by_label("履歴")
+        .next()
+        .expect("履歴の link")
+        .click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["screen"], "history");
+    taken(shown.state_mut())
+}
+
+#[test]
+fn アーカイブ_検索の当たり_撮れたページの行から_url_の履歴へ移れる() {
+    let visit = |name: &str| {
+        Effect::Visit(format!(
+            "/history/https%3A%2F%2Fexample.com%2F{name}?view=table"
+        ))
+    };
+    // ページの表: 撮れたページの行（3 行のうち 2 行）にだけ、link が出る。取れなかった行には、出ない。
+    let mut app = table_live(2);
+    app.tick(1.0);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
+    let mut shown = harness(app);
+    assert!(press_history(&mut shown, 2).contains(&visit("page-0")));
+
+    // アーカイブの一覧: 行ごと。
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(archives_json(0, 2, None)),
+    });
+    let mut shown = harness(app);
+    assert!(press_history(&mut shown, 2).contains(&visit("archived-0")));
+
+    // アーカイブ 1 つ。
+    let id = archive_key(0);
+    let mut app = App::new(Lang::Ja, &format!("/archives/{id}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tick(1.0);
+    app.tell(Answer::Archive {
+        id,
+        result: Ok(serde_json::json!({ "archive": archive_item(0) }).to_string()),
+    });
+    let mut shown = harness(app);
+    assert!(press_history(&mut shown, 1).contains(&visit("archived-0")));
+
+    // 検索の当たり: 履歴は、取り込んだ URL で引く。写しの行（`url` が、`urn:` で始まる写しの URI）は、取り込んだ URL が
+    // 在れば、それで（1 行目）。無ければ、link を出さない（3 行目）。文書の行は、その行の URL で（2 行目）。
+    let mut hits: serde_json::Value = serde_json::from_str(&search_json(3)).unwrap();
+    for at in [0, 2] {
+        hits["hits"][at]["url"] = serde_json::json!(format!(
+            "urn:browserhive:snapshot:after-load:https://example.com/found-{at}"
+        ));
+    }
+    hits["hits"][0]["sourceUrl"] = serde_json::json!("https://example.com/taken-0");
+    let mut app = search_open("?view=table&q=mark+0");
+    app.tick(1.0);
+    let asks = search_asks(&mut app);
+    app.tell(search_answer(asks[0].0, Ok(hits.to_string())));
+    let mut shown = harness(app);
+    assert!(press_history(&mut shown, 2).contains(&visit("taken-0")));
+}
+
 /// Capture scripts の一覧の答え: 既定で走る autoscroll（v2）・サイト用の consent（v1）・既定では走らない off（v9）。
 fn scripts_json() -> String {
     serde_json::json!({ "scripts": [
@@ -7636,6 +7705,21 @@ fn 経緯は_答えを時間軸に並べ_節目の絵の位置を索引から引
     ] {
         shown.get_by_label(said);
     }
+    // 要求の並び: 状態の字（「終わらなかった」「失敗した」「残さなかった」）と、長さの字（「900 ms」「—」）の幅が
+    // 違っても、後ろの帯と URL の始まりは、行ごとに揃う。
+    let starts: Vec<f32> = ["slow", "x", "skip"]
+        .into_iter()
+        .map(|name| {
+            shown
+                .get_by_label(&format!("https://example.com/{name}"))
+                .rect()
+                .left()
+        })
+        .collect();
+    assert!(
+        starts.iter().all(|left| (left - starts[0]).abs() < 0.5),
+        "URL の始まりが揃っていない: {starts:?}"
+    );
     // 絵は、この画面に出さず、新しいタブで開く。節目の絵は、server の、絵の本文の道。失敗の時点の絵は、byte。
     taken(shown.state_mut());
     shown.get_by_label("絵を新しいタブで開く").click();

@@ -915,6 +915,10 @@ fn live_detail(
                             acts.go = Some(trace.clone());
                         }
                     }
+                    // 撮れたページは、同じ URL の、ほかの取り込みへ（URL の履歴の画面）。
+                    if row.archive.is_some() {
+                        super::changes::history_link(ui, lang, &row.url, acts);
+                    }
                     if let Some(reason) = &row.reason {
                         ui.label(RichText::new(reason).color(color).small());
                     }

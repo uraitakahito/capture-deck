@@ -181,6 +181,8 @@ pub fn list(
                             });
                         }
                     }
+                    // 同じ URL の、ほかの取り込みへ（URL の履歴の画面）。
+                    super::changes::history_link(ui, lang, &archive.url, acts);
                     ui.label(RichText::new(archive.url.as_str()).small());
                     if !archive.labels.is_empty() {
                         ui.label(mute(&archive.labels.join(" ")));
@@ -253,6 +255,8 @@ pub fn one(
                 profile: Profile::Spec,
             });
         }
+        // 同じ URL の、ほかの取り込みへ（URL の履歴の画面）。
+        super::changes::history_link(ui, lang, &archive.url, acts);
         if ui
             .button(t(lang, "WACZ の中身を見る", "Browse the WACZ"))
             .clicked()

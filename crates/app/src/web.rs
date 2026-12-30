@@ -411,6 +411,7 @@ async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
         .set("Accept-Language", lang.id())
         .map_err(unreachable)?;
     let init = web_sys::RequestInit::new();
+    let posts = !matches!(how, How::Get);
     match how {
         How::Get => init.set_method("GET"),
         How::PostEmpty => init.set_method("POST"),
@@ -431,8 +432,30 @@ async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
         }
     }
     init.set_headers(&headers);
+    // 待つ長さの上限（頼みごと。`capture_deck_core::patience`）: 過ぎたら、頼みを切る。切られた fetch は、届かなかった
+    // 時と同じく、誤りで終わる。上限は、答えの本文を読み終えるまでに掛ける（頭が届いた時に、止めない）: 相手は、同じ
+    // 機械の server で、本文は小さく、頭の後に長く待つ事は無い。止めると、本文の途中で固まった時に、いつまでも待つ。
+    let limit = capture_deck_core::patience::of(posts, url);
+    let abort = web_sys::AbortController::new().map_err(unreachable)?;
+    init.set_signal(Some(&abort.signal()));
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(unreachable)?;
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
+    let cut: Closure<dyn FnMut()> = Closure::once(move || abort.abort());
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            cut.as_ref().unchecked_ref(),
+            (limit * 1000.0) as i32,
+        )
+        .map_err(unreachable)?;
+    let result = exchange(&window, &request).await;
+    window.clear_timeout_with_handle(timer);
+    drop(cut);
+    result
+}
+
+/// 頼みを出して、答えの状態と本文を受け取る。
+async fn exchange(window: &web_sys::Window, request: &web_sys::Request) -> Result<String, Refusal> {
+    let unreachable = |_: JsValue| Refusal::Unreachable;
+    let response: web_sys::Response = JsFuture::from(window.fetch_with_request(request))
         .await
         .map_err(unreachable)?
         .dyn_into()

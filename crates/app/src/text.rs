@@ -274,9 +274,9 @@ pub fn start_busy(lang: Lang, id: Option<&str>) -> String {
 pub fn start_unsure(lang: Lang, status: Option<u16>) -> String {
     let what = match (lang, status) {
         (Lang::Ja, Some(status)) => format!("server が {status} で答えた"),
-        (Lang::Ja, None) => "server に届かない".to_owned(),
+        (Lang::Ja, None) => "server に届かない（か、答えが来ない）".to_owned(),
         (Lang::En, Some(status)) => format!("the server answered {status}"),
-        (Lang::En, None) => "cannot reach the server".to_owned(),
+        (Lang::En, None) => "cannot reach the server (or no answer came)".to_owned(),
     };
     match lang {
         Lang::Ja => format!(
@@ -1661,8 +1661,10 @@ pub fn trouble(lang: Lang, trouble: &Trouble) -> String {
         (Lang::En, Trouble::SignedOut) => "Signed out".to_owned(),
         (Lang::Ja, Trouble::Status(status)) => format!("server が {status} で答えた"),
         (Lang::En, Trouble::Status(status)) => format!("The server answered {status}"),
-        (Lang::Ja, Trouble::Unreachable) => "server に届かない".to_owned(),
-        (Lang::En, Trouble::Unreachable) => "Cannot reach the server".to_owned(),
+        (Lang::Ja, Trouble::Unreachable) => "server に届かない（か、答えが来ない）".to_owned(),
+        (Lang::En, Trouble::Unreachable) => {
+            "Cannot reach the server (or no answer came)".to_owned()
+        }
         (Lang::Ja, Trouble::Unreadable(what)) => format!("server の答えを読めない（{what}）"),
         (Lang::En, Trouble::Unreadable(what)) => {
             format!("Cannot read the server's answer ({what})")

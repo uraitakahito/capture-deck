@@ -28,6 +28,7 @@ pub mod history;
 pub mod ledger;
 pub mod links;
 pub mod number;
+pub mod patience;
 pub mod reading;
 pub mod ring;
 pub mod run;

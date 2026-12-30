@@ -11,7 +11,10 @@ use capture_deck_core::screen::Screen;
 use capture_deck_core::trace::{
     self, Answer, Axis, FailureShot, LogLine, Request, Shape, Shot, Sort, TraceLine,
 };
-use egui::{Align2, Color32, FontId, Grid, Label, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
+use egui::{
+    Align, Align2, Color32, FontId, Grid, Label, Layout, Rect, RichText, ScrollArea, Sense, Stroke,
+    Ui,
+};
 
 use super::TableActs;
 use crate::app::screens::Source;
@@ -705,6 +708,30 @@ fn request_list(
         )));
         return;
     }
+    // 状態の升と、長さの升は、行に依らない幅にする（字の幅で、後ろの帯と URL の始まりが、行ごとに動かないように）。
+    // 幅は、出うる字のうち、いちばん広い物（結末の名・3 桁の状態・長さの字の見本）から取る。
+    let small = egui::TextStyle::Small.resolve(ui.style()).size;
+    let wide = |ui: &Ui, text: String, family: egui::FontFamily| {
+        let font = FontId::new(small, family);
+        ui.painter().layout_no_wrap(text, font, palette.fg).size().x
+    };
+    let state_width = trace::REQUEST_KINDS
+        .iter()
+        .map(|kind| text::trace_outcome(lang, kind))
+        .chain(std::iter::once("599".to_owned()))
+        .map(|name| wide(ui, name, egui::FontFamily::Proportional))
+        .fold(0.0_f32, f32::max)
+        + ui.spacing().button_padding.x * 2.0;
+    let length_width = [999.0, 59_999.0, 3_599_999.0]
+        .into_iter()
+        .map(|ms| {
+            wide(
+                ui,
+                text::trace_length(lang, ms),
+                egui::FontFamily::Monospace,
+            )
+        })
+        .fold(0.0_f32, f32::max);
     ScrollArea::vertical()
         .id_salt("trace-requests")
         .max_height(LIST_HEIGHT)
@@ -726,14 +753,19 @@ fn request_list(
                     };
                     let on = *picked == Some(one.index);
                     let state = RichText::new(state).color(color).small();
-                    if ui.selectable_label(on, state).clicked() {
+                    let left = Layout::left_to_right(Align::Center);
+                    if cell(ui, state_width, left, |ui| ui.selectable_label(on, state)).clicked() {
                         *picked = (!on).then_some(one.index);
                     }
                     let length = match one.shape {
                         Shape::Bar => text::trace_length(lang, one.to_ms - one.from_ms),
                         _ => "—".to_owned(),
                     };
-                    ui.label(RichText::new(format!("{length:>9}")).monospace().small());
+                    // 長さは、右に寄せる（桁が揃う）。
+                    let right = Layout::right_to_left(Align::Center);
+                    cell(ui, length_width, right, |ui| {
+                        ui.label(RichText::new(length).monospace().small())
+                    });
                     let (track, _) = ui.allocate_exact_size(
                         egui::vec2(BAR_WIDTH, ROW_HEIGHT - 6.0),
                         Sense::hover(),
@@ -762,6 +794,16 @@ fn request_list(
                 });
             }
         });
+}
+
+/// 決めた幅の升に、部品を置く（中身の幅に依らず、後ろの部品の始まりを、行ごとに揃える）。
+fn cell<R>(ui: &mut Ui, width: f32, layout: Layout, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.set_width(width);
+        add(ui)
+    })
+    .inner
 }
 
 /// 選んだ要求の欄。
