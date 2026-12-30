@@ -585,12 +585,21 @@ impl App {
 
     /// 今の URL の `?…`（見せ方と、アーカイブの一覧なら絞りの条件・検索なら語と、残す対）。
     fn query(&self) -> String {
+        self.query_with(true)
+    }
+
+    /// 今の URL の `?…`。`conditions` が偽なら、画面に固有の条件（アーカイブの絞り・検索の語）を、書かない（見せ方・
+    /// 動きの設定・残す対は、書く）。
+    fn query_with(&self, conditions: bool) -> String {
         let mut query = self.view.search();
-        if self.screen == Some(Screen::Archives) && self.shelf.conds.any() {
+        if conditions && self.screen == Some(Screen::Archives) && self.shelf.conds.any() {
             query.push('&');
             query.push_str(&self.shelf.conds.query());
         }
-        if self.screen == Some(Screen::Search) && !self.screens.search.words.is_empty() {
+        if conditions
+            && self.screen == Some(Screen::Search)
+            && !self.screens.search.words.is_empty()
+        {
             query.push('&');
             query.push_str(&capture_deck_core::search::query(
                 &self.screens.search.words,
@@ -1565,9 +1574,9 @@ impl App {
         self.sent_to_sign_in = true;
         let here = format!("{}{}", self.path, self.query());
         // 戻り先は、決めた長さまで（server が、長い戻り先を捨てて、入口へ戻す）。越える時は、画面に固有の条件（検索の
-        // 長い語など）を落として、同じ画面へ戻す。
+        // 長い語など）を落として、同じ画面へ戻す（見せ方と、動きの設定は、残す）。
         let here = if here.len() > MAX_BACK {
-            format!("{}{}", self.path, self.view.search())
+            format!("{}{}", self.path, self.query_with(false))
         } else {
             here
         };

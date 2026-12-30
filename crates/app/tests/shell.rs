@@ -3502,6 +3502,26 @@ fn サインインの戻り先が長すぎる時は_語を落として_検索の
             "/login?back=%2Fsearch%3Fview%3Dtable".to_owned()
         )]
     );
+    // 落とすのは、画面に固有の条件だけ。人が決めた動きの設定は、残す。
+    let mut app = App::new(Lang::Ja, "/search", "?view=table&motion=off");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.search(&"語".repeat(230));
+    app.take_effects();
+    app.tick(1.0);
+    let asks = search_asks(&mut app);
+    app.tell(search_answer(
+        asks[0].0,
+        Err(Refusal::Status {
+            status: 401,
+            body: r#"{"error":"sign in","login":"/login"}"#.to_owned(),
+        }),
+    ));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Fsearch%3Fview%3Dtable%26motion%3Doff".to_owned()
+        )]
+    );
 }
 
 /// capture-ledger の、robots.txt の例外の 1 行（作り物）。
