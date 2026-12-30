@@ -341,7 +341,7 @@ pub enum LineHead {
 pub fn line_text(line: &RobotsLine) -> (LineHead, Option<(f64, String, String)>) {
     match line.line {
         None => (LineHead::Unrecorded, None),
-        Some(at) if at == -1.0 => (LineHead::None, None),
+        Some(-1.0) => (LineHead::None, None),
         Some(at) => (
             LineHead::Hit {
                 line: at,
