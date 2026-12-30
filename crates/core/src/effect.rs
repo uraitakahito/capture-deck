@@ -18,6 +18,8 @@ pub const LIT_SECONDS: f64 = 1.2;
 pub const PULSE_SECONDS: f64 = 2.4;
 /// 脈だけが動いている時に、描き直す間（秒）。
 pub const PULSE_PACE: f64 = 0.15;
+/// 移り（見せ方・画面を替えた時に、上から下へ 1 度走る線）の長さ（秒）。
+pub const SWEEP_SECONDS: f64 = 0.3;
 /// 1 度の比べで灯す数の上限（何百枚も、1 度に結末が決まった時に、画面中を光らせない）。
 pub const LIT_MAX: usize = 200;
 
@@ -30,6 +32,14 @@ pub fn lit(since: f64, now: f64) -> f32 {
     }
     let rest = (1.0 - age / LIT_SECONDS) as f32;
     rest * rest
+}
+
+/// `since` に始まった、長さ `seconds` の動きの、`now` の進み（0 から 1）。始まる前と、終わった後は `None`。
+pub fn through(since: f64, seconds: f64, now: f64) -> Option<f32> {
+    let age = now - since;
+    (0.0..seconds)
+        .contains(&age)
+        .then(|| (age / seconds) as f32)
 }
 
 /// 脈の、`now` の強さ（0 から 1 を、滑らかに行き来する。[`PULSE_SECONDS`] で 1 往復）。
@@ -143,6 +153,15 @@ mod tests {
         assert_eq!(lit(10.0, 9.9), 0.0);
         assert_eq!(lit(0.0, LIT_SECONDS), 0.0);
         assert_eq!(lit(10.0, 99.0), 0.0);
+    }
+
+    #[test]
+    fn 動きの進みは_始まりから終わりまでだけ在る() {
+        assert_eq!(through(5.0, 2.0, 5.0), Some(0.0));
+        assert_eq!(through(5.0, 2.0, 6.0), Some(0.5));
+        assert_eq!(through(5.0, 2.0, 4.9), None);
+        assert_eq!(through(5.0, 2.0, 7.0), None);
+        assert_eq!(through(0.0, SWEEP_SECONDS, SWEEP_SECONDS), None);
     }
 
     #[test]

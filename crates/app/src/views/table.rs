@@ -287,10 +287,15 @@ fn crawls(
                             palette.fg,
                         )),
                     );
-                    if ui
-                        .selectable_label(Some(index) == selected, crawl.id.as_str())
-                        .clicked()
-                    {
+                    let row = ui.selectable_label(Some(index) == selected, crawl.id.as_str());
+                    // 選んだ時は、枠が、外へ広がりながら消える。
+                    Fx::ripple(
+                        ui.painter(),
+                        row.rect,
+                        palette.accent,
+                        fx.chose_crawl(&crawl.key),
+                    );
+                    if row.clicked() {
                         acts.chosen = Some(index);
                     }
                     ui.label(who_text(crawl));

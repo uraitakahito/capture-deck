@@ -35,6 +35,10 @@ pub struct SpaceActs {
     pub table: bool,
     /// 選んだページの欄で、「リンクの構成で開く」を押した（ページの id）。
     pub links: Option<String>,
+    /// 人が、点を押して、いま選んだページ（鍵）。選びを解いた時と、二度押しで戻した時は、無い。
+    pub picked: Option<String>,
+    /// 二度押しで、1 度目の押しで替えた選びを、押す前の物に戻した。
+    pub restored: bool,
 }
 
 /// 空間の様子（人が動かしたカメラと、選んだページ）。
@@ -208,6 +212,7 @@ pub fn show(
     // 押して選ぶ（点の無い所を押すと、選びを解く）。Esc でも、解く。引いて回した時は、選びを替えない。
     // 二度押し（カメラを戻す）は、選びを替えない: 1 度目の押しで替えた選びを、押す前の物に戻す（2 度の押しが、同じ
     // 描きに届いた時は、何も替えていない）。
+    let (mut picked_now, mut restored) = (None, false);
     if response.double_clicked() {
         let within = ui
             .ctx()
@@ -216,10 +221,12 @@ pub fn show(
             && time - at <= within
         {
             state.picked = before;
+            restored = true;
         }
     } else if response.clicked() {
         state.undo = Some((state.picked.clone(), time));
         state.picked = hovered.map(|index| data.pages[index].key.clone());
+        picked_now.clone_from(&state.picked);
     }
     if state.picked.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {
         state.picked = None;
@@ -380,6 +387,15 @@ pub fn show(
         let radius = radius_of(index, depth);
         if Some(index) == picked {
             painter.circle_stroke(at, radius + 5.0, Stroke::new(2.0, palette.fg));
+            // 選んだ時は、輪が、外へ広がりながら消える。
+            let glint = fx.chose_page(&data.pages[index].key);
+            if glint > 0.0 {
+                painter.circle_stroke(
+                    at,
+                    radius + 5.0 + 24.0 * (1.0 - glint),
+                    Stroke::new(1.5, palette.fg.gamma_multiply(glint)),
+                );
+            }
         } else if Some(index) == hovered {
             painter.circle_stroke(at, radius + 3.0, Stroke::new(1.0, color));
         }
@@ -399,7 +415,11 @@ pub fn show(
     }
 
     // 四隅のカード。左上: 見ているクロール（前・次へ替えられる）。
-    let mut acts = SpaceActs::default();
+    let mut acts = SpaceActs {
+        picked: picked_now,
+        restored,
+        ..SpaceActs::default()
+    };
     if let (Some(crawl), Some(index)) = (data.watched(), data.watched_index()) {
         card(ui, "space-crawl", Align2::LEFT_TOP, rect, palette, |ui| {
             crawl_card(ui, lang, palette, crawl);
