@@ -34,12 +34,12 @@ impl Lang {
 /// 上の帯の左に出す名。
 pub const BRAND: &str = "CAPTURE//DECK";
 
-/// 見せ方の名（切り替えに出す）。
+/// 見せ方の名（切り替えに出す）。code の注と試験の名では、`Deck` を「卓」、`Space` を「空間」と呼ぶ。
 pub fn view_name(lang: Lang, view: View) -> &'static str {
     match (lang, view) {
         (Lang::Ja, View::Table) => "表",
-        (Lang::Ja, View::Deck) => "卓",
-        (Lang::Ja, View::Space) => "空間",
+        (Lang::Ja, View::Deck) => "ダッシュボード",
+        (Lang::Ja, View::Space) => "3D",
         (Lang::En, View::Table) => "Table",
         (Lang::En, View::Deck) => "Deck",
         (Lang::En, View::Space) => "Space",
@@ -50,8 +50,8 @@ pub fn view_name(lang: Lang, view: View) -> &'static str {
 pub fn view_about(lang: Lang, view: View) -> &'static str {
     match (lang, view) {
         (Lang::Ja, View::Table) => "タブと表で見る",
-        (Lang::Ja, View::Deck) => "1 枚の卓で見守る",
-        (Lang::Ja, View::Space) => "3D の空間で眺める",
+        (Lang::Ja, View::Deck) => "1 つのクロールを、計器で見守る",
+        (Lang::Ja, View::Space) => "リンクの構成を、3D で眺める",
         (Lang::En, View::Table) => "Tabs and tables",
         (Lang::En, View::Deck) => "One deck to watch over",
         (Lang::En, View::Space) => "A 3D space to look around",
@@ -1668,7 +1668,7 @@ pub fn sound_about(lang: Lang) -> &'static str {
 pub fn motion_about(lang: Lang) -> &'static str {
     t(
         lang,
-        "動く絵を出す: 空間の自動の回り・卓の掃く線・灯る効果・脈・移り・選びの効果（切ると、変わった時だけ描き直す）",
+        "動く絵を出す: 3D の自動回転・ダッシュボードの掃く線・灯る効果・脈・移り・選びの効果（切ると、変わった時だけ描き直す）",
         "Show moving pictures: the auto-rotation, the sweep line, flashes, pulses and transitions (when off, redraw only on changes)",
     )
 }

@@ -57,8 +57,8 @@ fn 入口は_卓で開き_名と切り替えを出す() {
     assert_eq!(harness.state().view(), View::Deck);
     harness.get_by_label("CAPTURE//DECK");
     harness.get_by_label("表");
-    harness.get_by_label("卓");
-    harness.get_by_label("空間");
+    harness.get_by_label("ダッシュボード");
+    harness.get_by_label("3D");
     harness.get_by_label(SAMPLE_NOTE);
 }
 
@@ -132,7 +132,7 @@ fn 切り替えを押すと_見せ方が替わり_url_を書き替える頼み�
         [Effect::Url("/crawls?view=table".to_owned())]
     );
 
-    harness.get_by_label("空間").click();
+    harness.get_by_label("3D").click();
     harness.run_steps(3);
     assert_eq!(harness.state().view(), View::Space);
     assert_eq!(
@@ -159,7 +159,7 @@ fn 見せ方の色の組を_初めの絵から当てる() {
 #[test]
 fn 切り替えると_色の組も替わる() {
     let mut harness = opened("/crawls", "?view=deck");
-    harness.get_by_label("空間").click();
+    harness.get_by_label("3D").click();
     harness.run_steps(3);
     let fill = harness.ctx.global_style().visuals.panel_fill;
     assert_eq!(fill, theme::of(View::Space).bg);
@@ -179,7 +179,7 @@ fn ライセンスの_link_は_許しの文の一覧を_新しいタブで開く
 #[test]
 fn 同じ見せ方を押しても_何も頼まない() {
     let mut harness = opened("/crawls", "?view=deck");
-    harness.get_by_label("卓").click();
+    harness.get_by_label("ダッシュボード").click();
     harness.run_steps(3);
     assert_eq!(harness.state().view(), View::Deck);
     assert_eq!(taken(harness.state_mut()), []);
@@ -851,7 +851,7 @@ fn 表の行で選んだクロールは_卓でも見ているクロールにな�
     harness.get_by_label("00000001").click();
     harness.run_steps(3);
     harness.get_by_label("DETAIL / 00000001");
-    harness.get_by_label("卓").click();
+    harness.get_by_label("ダッシュボード").click();
     harness.run_steps(3);
     harness.get_by_label("GAUGES / 00000001");
 }
@@ -956,7 +956,7 @@ fn 脈は_クロールを出す画面でだけ打ち_灯っている物は_ど�
     assert_eq!(fx(&app).0, "2");
     let mut shown = harness(app);
     shown.get_by_label("GAUGES / 00000000");
-    for view in ["空間", "表"] {
+    for view in ["3D", "表"] {
         shown.get_by_label(view).click();
         shown.run_steps(3);
     }
@@ -987,7 +987,7 @@ fn 場面を替えると_移りが_1_度走り_選ぶと_選びの効果が出�
     // 初めの描きでは、走らない。
     assert_eq!(moves(&shown), (off.clone(), none.clone()));
     // 見せ方を替えると、走る。0.3 秒で、終わる。
-    shown.get_by_label("空間").click();
+    shown.get_by_label("3D").click();
     shown.run_steps(3);
     assert_eq!(moves(&shown).0, on);
     shown.run_steps(30);
@@ -1017,7 +1017,7 @@ fn 場面を替えると_移りが_1_度走り_選ぶと_選びの効果が出�
     shown.run_steps(3);
     shown.get_by_label("00000000").click();
     shown.run_steps(3);
-    shown.get_by_label("卓").click();
+    shown.get_by_label("ダッシュボード").click();
     shown.run_steps(3);
     assert_eq!(moves(&shown), (off, none));
     assert_eq!(shown.state_mut().effect_wait(200.0), None);
@@ -1051,11 +1051,11 @@ fn 起動の演出は_始めた時だけ_1_度出て_押すと終わる() {
     app.start_boot();
     let mut shown = fine(app);
     assert_eq!(boot(&shown), "running");
-    shown.get_by_label("空間").click();
+    shown.get_by_label("3D").click();
     shown.run_steps(3);
     assert_eq!(boot(&shown), "done");
     assert_eq!(shown.state().view(), View::Deck);
-    shown.get_by_label("空間").click();
+    shown.get_by_label("3D").click();
     shown.run_steps(3);
     assert_eq!(shown.state().view(), View::Space);
 
@@ -1096,7 +1096,7 @@ fn 音は_初めは鳴らさず_入れると_出来事ごとに_1_度だけ鳴�
     assert_eq!(app.status()["sound"], "off");
     app.tell(Answer::Crawls(Ok(ended(&crawls_json(2), 0))));
     let mut shown = fine(app);
-    shown.get_by_label("空間").click();
+    shown.get_by_label("3D").click();
     shown.run_steps(3);
     assert_eq!(sounds(shown.state_mut()), []);
 
@@ -1129,7 +1129,7 @@ fn 音は_初めは鳴らさず_入れると_出来事ごとに_1_度だけ鳴�
     // 動きを切っても、音は、別に鳴る（切り替えは、別々）。
     shown.get_by_label("動き").click();
     shown.run_steps(3);
-    shown.get_by_label("卓").click();
+    shown.get_by_label("ダッシュボード").click();
     shown.run_steps(3);
     assert_eq!(sounds(shown.state_mut()), [Sound::Switch]);
 
@@ -1698,7 +1698,7 @@ fn 表のタブで_画面を移り_url_を進める() {
 
     // 表だけが持つ画面で、卓を選ぶと、クロールの一覧へ移る（卓が持つ画面）。
     let mut harness = opened("/start", "?view=table");
-    harness.get_by_label("卓").click();
+    harness.get_by_label("ダッシュボード").click();
     harness.run_steps(3);
     let status = harness.state().status();
     assert_eq!(
@@ -1770,12 +1770,12 @@ fn クロール_1_つの_url_を開いて_見せ方を切り替えても_同じ�
     taken(harness.state_mut());
 
     // 卓へ: 同じクロールの計器。URL は、同じ path のまま、見せ方だけが替わる。
-    harness.get_by_label("卓").click();
+    harness.get_by_label("ダッシュボード").click();
     harness.run_steps(3);
     harness.get_by_label("GAUGES / 00000001");
     assert!(taken(harness.state_mut()).contains(&Effect::Url(format!("/crawls/{key}?view=deck"))));
     // 空間へ。
-    harness.get_by_label("空間").click();
+    harness.get_by_label("3D").click();
     harness.run_steps(3);
     harness.get_by_label("CRAWL 00000001");
     // 表へ戻っても、同じクロール。
@@ -1855,7 +1855,7 @@ fn url_を書き直しても_作り物の数の引数は残す() {
     assert_eq!(harness.state().status()["pages"], "300");
     harness.get_by_label("7c1e09f1").click();
     harness.run_steps(3);
-    harness.get_by_label("卓").click();
+    harness.get_by_label("ダッシュボード").click();
     harness.run_steps(3);
     harness.get_by_label("表").click();
     harness.run_steps(3);
@@ -9888,5 +9888,8 @@ fn タブキーを押すと_focus_は_見せ方から_タブへ_左から順に�
             .and_then(|node| node.accesskit_node().label());
         seen.push(focused.unwrap_or_default());
     }
-    assert_eq!(seen, ["表", "卓", "空間", "クロール", "新しいクロール"]);
+    assert_eq!(
+        seen,
+        ["表", "ダッシュボード", "3D", "クロール", "新しいクロール"]
+    );
 }
