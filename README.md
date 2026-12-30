@@ -1,8 +1,8 @@
 # capture-deck
 
-Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。アーカイブと、その検証・検索・robots.txt の例外・定期実行と、回ごとの前回からの変化・同じ URL の取り込みの履歴と、2 本の差分・クロールごとのリンクの構成・登録済みの capture scripts の本文は、表で見る。作っている途中で、今できる事と、まだ無い物は、[CHANGELOG.md](CHANGELOG.md) に書く。
+Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。アーカイブと、その検証・検索・robots.txt の例外・定期実行と、回ごとの前回からの変化・同じ URL の取り込みの履歴と、2 本の差分・クロールごとのリンクの構成・登録済みの capture scripts の本文は、表で見る。使い方は、[説明書](https://uraitakahito.github.io/capture-deck/)（`docs/`）に、版ごとに変えた事は、[CHANGELOG.md](CHANGELOG.md) に書く。
 
-A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls in three views (table, deck, space); archives, their validation, search, robots.txt exemptions, schedules with each run's changes since the previous run, the history of a URL with the diff between two captures, each crawl's link structure, and the source of the registered capture scripts open in the table view. It is still being built; [CHANGELOG.md](CHANGELOG.md) lists what works so far and what is missing.
+A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls in three views (table, deck, space); archives, their validation, search, robots.txt exemptions, schedules with each run's changes since the previous run, the history of a URL with the diff between two captures, each crawl's link structure, and the source of the registered capture scripts open in the table view. The [manual](https://uraitakahito.github.io/capture-deck/en/) (`docs/`) explains how to use it, and [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
 
 ## 作り / Layout
 
@@ -55,6 +55,8 @@ cargo build --locked -p capture-deck     # その画面を埋め込んだ server
 cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium firefox webkit
 pnpm test                                # 1 つの engine だけなら pnpm test --project firefox
 ```
+
+説明書（`docs/`。mdBook。日本語は `docs/src/`、英語は `docs/en/`）は、`ci/docs-build.sh` で作る（`mdbook` が要る。章の揃い・link・絵の重さ・英語の本に残った日本語も見る）。版の tag（`v*`）を push すると、GitHub Pages に出る。**画面の写しは、作り物のデータの画面だけ**（サインインの設定の無い server で撮る。`docs/src/development.md` の「画面の写し」）。
 
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 

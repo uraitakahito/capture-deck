@@ -1,0 +1,51 @@
+# 動かす
+
+## 要る物
+
+- Rust（版は、repo の `rust-toolchain.toml` が決めます。`wasm32-unknown-unknown` の target も、そこで入ります）
+- `curl`・`tar`・`gzip`（画面を build する script が、`wasm-bindgen` の CLI を取るのに使います）
+
+## 起こす
+
+repo の根で打ちます。
+
+```sh
+ci/build-web.sh                         # 画面を WebAssembly にする
+cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受ける
+```
+
+ブラウザで `http://127.0.0.1:7090/` を開きます。サインインの設定をしていなければ、作り物のデータの画面が開きます。
+
+## 環境変数
+
+| 名 | 何を決めるか | 既定 |
+|---|---|---|
+| `DECK_LISTEN` | 待ち受ける所（`127.0.0.1:<port>`）。127.0.0.1 のほかでは、起きません | `127.0.0.1:7090` |
+| `DECK_OIDC_ISSUER` | サインインに使う IdP の、発行元の URL（この機械の中の http だけ） | 無し |
+| `DECK_OIDC_CLIENT_ID` | IdP に登録した client の ID（secret は、ありません） | 無し |
+| `DECK_SESSION_FILE` | セッションを写す file（絶対の path）。書くと、server を起こし直しても、サインインが切れません | 無し（メモリだけ） |
+| `DECK_LEDGER_URL` | capture-ledger の場所（この機械の中の http の origin だけ） | `http://127.0.0.1:7070` |
+| `DECK_VALIDATOR_URL` | WACZ を検証する daemon の場所 | `http://127.0.0.1:7180` |
+
+## サインイン
+
+`DECK_OIDC_ISSUER` と `DECK_OIDC_CLIENT_ID` を、両方書くと、サインインが有効になり、画面は、サインインした人にだけ配ります。片方だけでは、起きません。両方書かなければ、サインイン無しで動きます（作り物のデータ）。
+
+IdP に登録する戻り先は、次の 2 つです。
+
+| 何の戻り先か | URL |
+|---|---|
+| サインインの後 | `http://127.0.0.1:<port>/callback` |
+| サインアウトの後 | `http://127.0.0.1:<port>/login` |
+
+サインインが有効な時、画面が訊く `/api/*` は、server が、その人の token を付けて、capture-ledger へ中継します。**token は、ブラウザへ渡しません。**
+
+## セッションの file
+
+セッション（サインインした人の token）は、server のメモリに持ちます。`DECK_SESSION_FILE` を書くと、その file にも写します。
+
+> **この file には、cookie の値と token が載ります。** 権限は 0600 です。開かない・写さない・repo の中に置かない、を守ってください。
+
+## 作り物のデータで見る
+
+サインインの設定をせずに起こすと、capture-ledger が無くても、3 つの見せ方と、表の画面を開けます。ページが多い時の描きを見るには、`/crawls?view=deck&sample=1500` のように、`sample=<数>` を付けて開きます（5000 まで）。
