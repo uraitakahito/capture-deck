@@ -7,6 +7,7 @@ pub mod exemptions;
 pub mod history;
 pub mod links;
 pub mod schedules;
+pub mod scripts;
 pub mod search;
 pub mod space;
 pub mod start;

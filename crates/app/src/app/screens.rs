@@ -12,6 +12,7 @@ pub mod exemptions;
 pub mod history;
 pub mod links;
 pub mod schedules;
+pub mod scripts;
 pub mod search;
 
 /// どの画面の、何の読みか（答えを、その画面に渡すための名）。
@@ -47,6 +48,14 @@ pub enum Topic {
     HistoryPair,
     /// その差分を、Claude に要約させる（`POST /api/archives/<今>/changes/summary`）。
     HistorySummary,
+    /// 登録済みの capture scripts の一覧（`GET /api/capture-scripts`）。
+    Scripts,
+    /// 受け皿の型（`GET /api/host-types`）。
+    ScriptTypes,
+    /// capture script の版の一覧（`GET /api/capture-scripts/<id>/versions`）。
+    ScriptVersions,
+    /// capture script の 1 版の本文（`GET /api/capture-scripts/<id>/versions/<版>`）。
+    Script,
 }
 
 /// 画面が読む先。
@@ -177,6 +186,7 @@ pub struct Screens {
     pub links: links::Links,
     pub changes: changes::Changes,
     pub history: history::History,
+    pub scripts: scripts::Scripts,
 }
 
 #[cfg(test)]

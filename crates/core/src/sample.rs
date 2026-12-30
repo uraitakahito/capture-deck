@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成・変化・URL の履歴）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成・変化・URL の履歴・Capture scripts）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -273,10 +273,106 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/schedules" => Some(schedules_answer()),
         "/api/changes" => Some(changes_answer()),
         "/api/history" => Some(history_answer(&query_value(query, "url")?)),
+        "/api/capture-scripts" => Some(scripts_answer()),
+        "/api/host-types" => Some(script_doc(None, 7, HOST_TYPES)),
         _ => links_answer(path)
+            .or_else(|| script_answer(path))
             .or_else(|| change_answer(path))
             .or_else(|| pair_answer(path, &query_value(query, "since")?)),
     }
+}
+
+/// 作り物の capture scripts（id・既定で走る版・対象サイト・既定の顔ぶれに入るか・版の数）。
+const SCRIPTS: [(&str, u32, &[&str], bool); 3] = [
+    ("autoscroll", 2, &[], true),
+    ("consent-banner", 1, &["shop.example.com"], true),
+    ("lazy-media", 3, &[], false),
+];
+
+/// 作り物の、受け皿の型の本文。
+const HOST_TYPES: &str = "// 作り物の host.d.ts（受け皿 __bh の型）\ninterface Host {\n  report(message: string): void;\n  sleep(ms: number): Promise<void>;\n}\ndeclare const __bh: Host;\n";
+
+/// 作り物の、capture script の本文（`id` の `version` 版）。
+fn script_source(id: &str, version: u32) -> String {
+    format!(
+        "// 作り物の capture script: {id} v{version}\nexport const meta = {{ id: \"{id}\" }};\n\nexport default async function run(): Promise<void> {{\n  // ページの下まで、少しずつ進む。\n  for (let step = 0; step < 10; step += 1) {{\n    window.scrollBy(0, 400);\n    await __bh.sleep(200);\n  }}\n  __bh.report(\"{id}: done\");\n}}\n"
+    )
+}
+
+/// 作り物の、1 版の答え（`id` が無ければ、受け皿の型）。
+fn script_doc(id: Option<(&str, &[&str], bool)>, version: u32, source: &str) -> String {
+    let mut body = serde_json::json!({
+        "version": version,
+        "sha256": format!("{version:02x}c9956819ffea{:052x}", source.len()),
+        "bytes": source.len(),
+        "createdAt": "2026-10-14T03:00:00.000Z",
+        "source": source,
+    });
+    if let Some((id, sites, enabled)) = id {
+        body["id"] = serde_json::json!(id);
+        body["phase"] = serde_json::json!("behavior");
+        body["sites"] = serde_json::json!(sites);
+        body["params"] = serde_json::json!([]);
+        body["archive"] = serde_json::json!("source");
+        body["enabled"] = serde_json::json!(enabled);
+        body["options"] = serde_json::json!({});
+    }
+    body.to_string()
+}
+
+/// 作り物の、capture scripts の一覧（`/api/capture-scripts`）。
+fn scripts_answer() -> String {
+    let scripts: Vec<serde_json::Value> = SCRIPTS
+        .iter()
+        .map(|(id, version, sites, enabled)| {
+            let doc: serde_json::Value = serde_json::from_str(&script_doc(
+                Some((id, sites, *enabled)),
+                *version,
+                &script_source(id, *version),
+            ))
+            .unwrap_or_default();
+            serde_json::json!({
+                "id": id, "version": version, "phase": "behavior", "sha256": doc["sha256"],
+                "sites": sites, "params": [], "archive": "source", "enabled": enabled, "category": null,
+            })
+        })
+        .collect();
+    serde_json::json!({ "scripts": scripts }).to_string()
+}
+
+/// 作り物の、版の一覧（`/api/capture-scripts/<id>/versions`）と、1 版（`…/versions/<版>`）。版は、1 から、一覧の
+/// 版まで（既定の顔ぶれに入るのは、一覧の版だけ）。
+fn script_answer(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/api/capture-scripts/")?;
+    let (id, tail) = rest.split_once("/versions")?;
+    let (id, newest, sites, enabled) = SCRIPTS.iter().find(|(known, ..)| *known == id)?;
+    if tail.is_empty() {
+        let versions: Vec<serde_json::Value> = (1..=*newest)
+            .rev()
+            .map(|version| {
+                let doc: serde_json::Value = serde_json::from_str(&script_doc(
+                    Some((id, sites, *enabled && version == *newest)),
+                    version,
+                    &script_source(id, version),
+                ))
+                .unwrap_or_default();
+                serde_json::json!({
+                    "version": version, "phase": "behavior", "sha256": doc["sha256"], "sites": sites,
+                    "params": [], "archive": "source", "enabled": *enabled && version == *newest,
+                    "bytes": doc["bytes"], "createdAt": doc["createdAt"],
+                })
+            })
+            .collect();
+        return Some(serde_json::json!({ "id": id, "versions": versions }).to_string());
+    }
+    let version: u32 = tail.strip_prefix('/')?.parse().ok()?;
+    (1..=*newest).contains(&version).then(|| {
+        script_doc(
+            Some((id, sites, *enabled && version == *newest)),
+            version,
+            &script_source(id, version),
+        )
+    })
 }
 
 /// 作り物の、同じ URL の取り込み（新しい順に 4 本）の、文字の digest。3 本目で、文字が変わっている。4 本目は、

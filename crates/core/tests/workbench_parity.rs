@@ -27,6 +27,7 @@ use capture_deck_core::exemptions;
 use capture_deck_core::history;
 use capture_deck_core::ledger;
 use capture_deck_core::links;
+use capture_deck_core::reading;
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
@@ -2057,4 +2058,171 @@ fn url_の履歴の_行の印_2_本の選び_行き先_符号は_capture_workben
         ]),
         workbench["hrefs"]
     );
+}
+
+#[test]
+fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の数は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    // 画面の path（`/capture-scripts/` より後ろ）。読める形と、読めない形。
+    let tails = json!([
+        "types/host.d.ts",
+        "types/host.d.ts:12",
+        "autoscroll",
+        "autoscroll:7",
+        "autoscroll@2",
+        "autoscroll@2~c9956819ff",
+        "inline-x@10~abcdef:300",
+        "types",
+        "types/other.d.ts",
+        "types/host.d.ts:",
+        "types/host.d.ts:x",
+        "a/b",
+        "a@",
+        "a@x",
+        "a@1~",
+        "a@1~abc",
+        "a@1~ABCDEF",
+        "a@1~abcdeg",
+        "a:",
+        "a:1:2",
+        "a@1@2",
+        "a~abcdef",
+        "",
+    ]);
+    let latest = json!([
+        { "id": "site-only", "version": 4, "sha256": "s4", "sites": ["example.com"], "enabled": true },
+        { "id": "autoscroll", "version": 2, "sha256": "a2", "sites": [], "enabled": true },
+        { "id": "off", "version": 9, "sha256": "o9", "sites": [], "enabled": false },
+    ]);
+    let doc = |enabled: Value, version: u32, sites: Value| {
+        json!({
+            "id": "x", "version": version, "phase": "behavior", "source": "a\nb\n", "bytes": 4,
+            "sha256": "c9956819ffea0000", "createdAt": "2026-10-14T03:00:00.000Z", "archive": "source",
+            "options": {}, "sites": sites, "enabled": enabled,
+        })
+    };
+    // [版の中身, 既定の版]。
+    let standings = json!([
+        [doc(json!(false), 2, json!([])), 2],
+        [doc(json!(true), 2, json!([])), 2],
+        [
+            doc(json!(true), 2, json!(["example.com", "example.org"])),
+            2
+        ],
+        [doc(json!(true), 1, json!([])), 2],
+        [doc(json!(true), 1, json!([])), null],
+        [doc(json!(false), 1, json!([])), null],
+    ]);
+    let sources = json!(["a\nb\n", "a\nb", "a\n\n", "", "\n", "one"]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { tails, latest, standings, sources } = JSON.parse(input);
+        console.log(JSON.stringify({
+          parsed: tails.map((tail) => {
+            const p = m.parseReading(`/capture-scripts/${tail}`);
+            return p === undefined ? null : [p.id ?? null, p.version ?? null, p.sha ?? null, p.line ?? null];
+          }),
+          hrefs: tails.map((tail) => {
+            const p = m.parseReading(`/capture-scripts/${tail}`);
+            return p === undefined ? null : m.readingHref(p);
+          }),
+          noSha: m.readingHref({ id: "a", sha: "abcdef" }),
+          defaults: ["autoscroll", "site-only", "off", "gone"].map((id) => m.defaultVersionOf(latest, id) ?? null),
+          standings: standings.map(([doc, version]) => m.standingOf(doc, version ?? undefined).kind),
+          lines: sources.map((source) => m.linesOf(source)),
+          answers: [
+            m.scriptsAnswer(200, { scripts: latest })?.length ?? null,
+            m.scriptsAnswer(404, { error: "not found" })?.length ?? null,
+            m.scriptsAnswer(404, { message: "Route GET:/api/capture-scripts not found", error: "Not Found" })?.length ?? null,
+            m.scriptsAnswer(200, {})?.length ?? null,
+          ],
+        }));
+    "#;
+    let input =
+        json!({ "tails": tails, "latest": latest, "standings": standings, "sources": sources });
+    let workbench = node(&dir, "reading.js", script, &input);
+
+    let strings = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .expect("並び")
+            .iter()
+            .map(|each| each.as_str().expect("字").to_owned())
+            .collect()
+    };
+    let targets: Vec<Option<reading::Target>> = strings(&tails)
+        .iter()
+        .map(|tail| {
+            let parts: Vec<&str> = tail.split('/').collect();
+            reading::Target::parse(&parts)
+        })
+        .collect();
+    let parsed: Vec<Value> = targets
+        .iter()
+        .map(|target| match target {
+            None => Value::Null,
+            Some(reading::Target::Types { line }) => json!([null, null, null, line]),
+            Some(reading::Target::Script {
+                id,
+                version,
+                sha,
+                line,
+            }) => json!([id, version, sha, line]),
+        })
+        .collect();
+    assert_eq!(json!(parsed), workbench["parsed"]);
+    let hrefs: Vec<Option<String>> = targets
+        .iter()
+        .map(|target| {
+            target
+                .clone()
+                .map(|target| Screen::Scripts(Some(target)).path())
+        })
+        .collect();
+    assert_eq!(json!(hrefs), workbench["hrefs"]);
+    // 版が無ければ、sha は書かない。
+    let no_sha = reading::Target::Script {
+        id: "a".to_owned(),
+        version: None,
+        sha: Some("abcdef".to_owned()),
+        line: None,
+    };
+    assert_eq!(
+        json!(Screen::Scripts(Some(no_sha)).path()),
+        workbench["noSha"]
+    );
+    // 読める形と、読めない形の、両方が入っている。
+    assert!(parsed.iter().any(Value::is_null) && parsed.iter().any(|each| !each.is_null()));
+
+    let listed = reading::list(&json!({ "scripts": latest }).to_string()).expect("一覧を読める");
+    let defaults: Vec<Option<u32>> = ["autoscroll", "site-only", "off", "gone"]
+        .into_iter()
+        .map(|id| reading::default_version(&listed, id))
+        .collect();
+    assert_eq!(json!(defaults), workbench["defaults"]);
+    let kinds: Vec<&str> = standings
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|pair| {
+            let doc = reading::doc(&pair[0].to_string()).expect("版を読める");
+            let default = pair[1]
+                .as_u64()
+                .map(|version| u32::try_from(version).expect("数"));
+            reading::standing(&doc, default).kind()
+        })
+        .collect();
+    assert_eq!(json!(kinds), workbench["standings"]);
+    let lines: Vec<Vec<String>> = strings(&sources)
+        .iter()
+        .map(|source| {
+            reading::lines(source)
+                .iter()
+                .map(|line| (*line).to_owned())
+                .collect()
+        })
+        .collect();
+    assert_eq!(json!(lines), workbench["lines"]);
+    // 一覧の答え: 読めた一覧・古い capture-ledger の 404（空に読む）・道の無い 404 と、形の違う 200（読めない）。
+    assert_eq!(workbench["answers"], json!([3, 0, null, null]));
 }
