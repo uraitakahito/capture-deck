@@ -869,3 +869,95 @@ fn 例外の並べ方_数の字_権限の出し分けは_capture_workbench_と�
     );
     assert!(workbench["access"].to_string().contains("true"));
 }
+
+#[test]
+fn 例外の登録の本文と_取り消しの道は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let field = |host: &str,
+                 pattern: &str,
+                 reason: &str,
+                 expires: &str,
+                 daily: &str,
+                 links: &str| {
+        json!({
+            "orgId": "acme", "host": host, "pathPattern": pattern, "scope": "links", "appliesTo": "human",
+            "userAgent": " BrowserHive/1.0 (+https://example.com/bot) ", "reason": reason,
+            "expires": expires, "dailyLimit": daily, "linkLimit": links,
+        })
+    };
+    let forms = json!([
+        field(
+            "www.example.com",
+            "/",
+            "許しを得た",
+            "2026-12-31",
+            "100",
+            "20"
+        ),
+        field(
+            "  www.example.com:8080 ",
+            "  ",
+            " 前後の空白 ",
+            "2027-03-01",
+            "",
+            " "
+        ),
+        field("", "/a b", "", "", "12.5", "many"),
+        field("h", "/x", "r", "2026-1-01", " 7 ", "0"),
+        field("h", "/x", "r", "not a day", "10000", "1000"),
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { forms, now } = JSON.parse(input);
+        console.log(JSON.stringify({
+          bodies: forms.map((fields) => m.exemptionBody(fields)),
+          revoke: ["1", "42", "999999999999999999"].map((id) => m.revokePath(id)),
+          days: m.expiryDates(now),
+        }));
+    "#;
+    // 2026-12-30 12:00 UTC（比べる側の暦は、UTC）。
+    let now = ledger::epoch_ms("2026-12-30T12:00:00.000Z").expect("時刻");
+    let workbench = node(
+        &dir,
+        "exemptions.js",
+        script,
+        &json!({ "forms": forms, "now": now }),
+    );
+    let bodies: Vec<Value> = forms
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|form| {
+            let text = |name: &str| form[name].as_str().expect("字").to_owned();
+            let fields = exemptions::Fields {
+                org: text("orgId"),
+                host: text("host"),
+                path_pattern: text("pathPattern"),
+                scope: text("scope"),
+                applies_to: text("appliesTo"),
+                user_agent: text("userAgent"),
+                reason: text("reason"),
+                expires: text("expires"),
+                daily_limit: text("dailyLimit"),
+                link_limit: text("linkLimit"),
+            };
+            let sent = exemptions::body(&fields, |day| utc_midnight(day, 1));
+            serde_json::from_str(&sent).expect("JSON")
+        })
+        .collect();
+    assert_eq!(json!(bodies), workbench["bodies"]);
+    let revoke = ["1", "42", "999999999999999999"].map(exemptions::revoke_path);
+    assert_eq!(json!(revoke), workbench["revoke"]);
+    let (first, default, last) = exemptions::expiry_days(now, 0);
+    assert_eq!(
+        json!({ "min": first, "value": default, "max": last }),
+        workbench["days"]
+    );
+    // 期限と、数の欄の在る本文が在る（比べが、空どうしでない）。
+    assert_eq!(
+        workbench["bodies"][0]["expiresAt"],
+        "2026-12-31T23:59:59.000Z"
+    );
+    assert_eq!(workbench["bodies"][0]["dailyLimit"], 100);
+}

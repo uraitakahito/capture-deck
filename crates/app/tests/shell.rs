@@ -3642,9 +3642,11 @@ fn 例外を開くと_一覧と名乗りの答えを訊いて_状態の順に出
     harness.get_by_label("取り消し済み");
     harness.get_by_label("host-4.example.com");
     assert_eq!(harness.query_all_by_label("12,345 / 20").count(), 3);
-    assert_eq!(harness.query_all_by_label("人が始めた物だけ").count(), 3);
-    // 行の組織が 1 つなら、組織の列は出さない。24 時間の数の無い capture-ledger では、その列も出さない。
-    assert!(harness.query_by_label("組織").is_none());
+    // 3 行と、登録の欄の選びの 1 つ。
+    assert_eq!(harness.query_all_by_label("人が始めた物だけ").count(), 4);
+    // 行の組織が 1 つなら、組織の列は出さない（「組織」は、登録の欄の 1 つだけ）。24 時間の数の無い capture-ledger
+    // では、その列も出さない。
+    assert_eq!(harness.query_all_by_label("組織").count(), 1);
     assert!(
         harness
             .query_by_label("24 時間で外した数（撮れなかった物も）")
@@ -3702,8 +3704,8 @@ fn 例外の_名指した番号が_一覧に無ければ_そう言う() {
     ));
     let harness = harness(app);
     harness.get_by_label("例外 #99 は、一覧に無い（無い番号か、見られない組織の行）");
-    // 行の組織が 2 つ以上なら、組織の列を出す。
-    harness.get_by_label("組織");
+    // 行の組織が 2 つ以上なら、組織の列を出す（列の見出しと、登録の欄の 2 つ）。
+    assert_eq!(harness.query_all_by_label("組織").count(), 2);
     harness.get_by_label("beta");
 }
 
@@ -3946,4 +3948,326 @@ fn 名乗りの答えを読めない時は_書けるとも_見られないとも
         }),
     ));
     harness(app).get_by_label("権限を確かめられない（404 — Route GET:/api/me not found）");
+}
+
+/// 名乗りの答え: 組織 acme の例外を、見られるが、編集できない。
+const ME_VIEWER: &str = r#"{"subject":"alice","canSubmit":true,"robotsExemptions":{"state":"ok","organizations":{"acme":{"view":true,"edit":false}}}}"#;
+
+/// 例外の画面を開いて、一覧（#4 は acme の効いている行・#3 は beta の効いている行・#2 は acme の期限切れ）と、
+/// 名乗りの答え `me` を読み終えた形。
+fn exemptions_ready(me: &str) -> App {
+    let mut app = signed_in_at("/exemptions", me);
+    let (list, asked_me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[
+            exemption_item(4, "active", "acme"),
+            exemption_item(3, "active", "beta"),
+            exemption_item(2, "expired", "acme"),
+        ])),
+    ));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        asked_me,
+        Ok(me.to_owned()),
+    ));
+    app
+}
+
+/// 積んだ頼みのうち、書く頼み（何の頼みか・番号・行き先・本文）。
+fn writes(app: &mut App) -> Vec<(Topic, u32, String, String)> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Write {
+                topic,
+                turn,
+                target,
+                body,
+            } => Some((topic, turn, target, body)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `topic` の、`turn` 番の書く頼みへの答え。
+fn wrote(topic: Topic, turn: u32, result: Result<String, Refusal>) -> Answer {
+    Answer::Wrote {
+        topic,
+        turn,
+        result,
+    }
+}
+
+/// 登録の欄に書く字（組織 acme）。
+fn exemption_fields() -> capture_deck_core::exemptions::Fields {
+    capture_deck_core::exemptions::Fields {
+        org: "acme".to_owned(),
+        host: " www.example.com ".to_owned(),
+        reason: "相手の許しを得た".to_owned(),
+        expires: "2026-12-31".to_owned(),
+        ..Default::default()
+    }
+}
+
+fn refused_with(status: u16, body: &str) -> Result<String, Refusal> {
+    Err(Refusal::Status {
+        status,
+        body: body.to_owned(),
+    })
+}
+
+#[test]
+fn 例外の登録は_欄の本文を_鍵なしで送り_待つ間は_もう送らない() {
+    let mut app = exemptions_ready(ME_EDITOR);
+    app.register_exemption_with(exemption_fields());
+    let sent = writes(&mut app);
+    assert_eq!(sent.len(), 1);
+    let (topic, turn, target, body) = sent[0].clone();
+    assert_eq!(topic, Topic::ExemptionRegister);
+    assert_eq!(target, "/api/robots-exemptions");
+    // capture-workbench が送る物と同じ本文（期限は、選んだ日の終わり。試験の暦は UTC）。
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "orgId": "acme", "host": "www.example.com", "pathPattern": "/", "scope": "seeds",
+            "appliesTo": "all", "userAgent": "BrowserHive/1.0", "reason": "相手の許しを得た",
+            "expiresAt": "2026-12-31T23:59:59.000Z", "dailyLimit": 100, "linkLimit": 20,
+        })
+    );
+    // 答えを待つ間に、もう 1 度押しても、送らない。
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app), []);
+    // 画面を離れて戻っても、待っている事を、覚えている。
+    app.open("/search", "?view=table");
+    app.open("/exemptions", "?view=table");
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app), []);
+    // 古い番号の答えは、受けない。
+    app.tell(wrote(
+        Topic::ExemptionRegister,
+        turn - 1,
+        Ok(r#"{"id":"1"}"#.to_owned()),
+    ));
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app), []);
+
+    // 登録できた: 一覧を読み直し、行ごとに変わる欄（ホスト・理由）を空にする。
+    app.tell(wrote(
+        Topic::ExemptionRegister,
+        turn,
+        Ok(r#"{"id":"9"}"#.to_owned()),
+    ));
+    app.tick(5.0);
+    assert!(
+        reads(&mut app)
+            .iter()
+            .any(|(topic, _, _)| *topic == Topic::Exemptions)
+    );
+    let mut shown = harness(app);
+    shown.get_by_label("登録した（例外 #9）");
+    // 答えを受けた後は、また送れる。
+    shown.state_mut().take_effects();
+    shown.get_by_label("登録する").click();
+    shown.run_steps(3);
+    let again = writes(shown.state_mut());
+    assert_eq!(again.len(), 1);
+    let body: serde_json::Value = serde_json::from_str(&again[0].3).unwrap();
+    assert_eq!(body["host"], "");
+    assert_eq!(body["reason"], "");
+    assert_eq!(body["orgId"], "acme");
+}
+
+#[test]
+fn 例外の登録を断られたら_訳と_名指した物を出す() {
+    let refused = |result: Result<String, Refusal>| {
+        let mut app = exemptions_ready(ME_EDITOR);
+        app.register_exemption_with(exemption_fields());
+        let sent = writes(&mut app);
+        app.tell(wrote(Topic::ExemptionRegister, sent[0].1, result));
+        app
+    };
+    // 400: capture-ledger の言う文。欄は、空にしない。
+    let mut app = refused(refused_with(
+        400,
+        r#"{"error":"host must be a host name","field":"host"}"#,
+    ));
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app).len(), 1, "断られた後は、また送れる");
+    let app = refused(refused_with(
+        400,
+        r#"{"error":"host must be a host name","field":"host"}"#,
+    ));
+    harness(app).get_by_label("400 — host must be a host name");
+    // 409: 重なった行の番号か、そのホストの効いている行の User-Agent を、後ろに添える。
+    let app = refused(refused_with(
+        409,
+        r#"{"error":"an active robots exemption already covers this host and path pattern","id":"7"}"#,
+    ));
+    harness(app).get_by_label(
+        "409 — an active robots exemption already covers this host and path pattern: 例外 #7",
+    );
+    let app = refused(refused_with(
+        409,
+        r#"{"error":"active robots exemptions for this host use a different user agent","userAgent":"BrowserHive/2.0"}"#,
+    ));
+    harness(app).get_by_label(
+        "409 — active robots exemptions for this host use a different user agent: BrowserHive/2.0",
+    );
+    // 権限を決められなかった 503: capture-ledger が、何もせずに断った物（届いたかは、分かっている）。
+    let app = refused(refused_with(
+        503,
+        r#"{"error":"authorization service unavailable","code":"authzUnavailable"}"#,
+    ));
+    harness(app).get_by_label("権限のサービスに届かない（権限を確かめられない）");
+
+    // 届いたか分からない（届かない・ほかの 5xx）: そう言って、一覧を読み直す（鍵の無い頼みなので、送り直す前に確かめる）。
+    for result in [Err(Refusal::Unreachable), refused_with(502, "{}")] {
+        let mut app = refused(result);
+        app.tick(5.0);
+        assert!(
+            reads(&mut app)
+                .iter()
+                .any(|(topic, _, _)| *topic == Topic::Exemptions)
+        );
+        assert!(
+            harness(app)
+                .query_by_label_contains(
+                    "届いたか、分からない。一覧を読み直したので、確かめてから、送り直す"
+                )
+                .is_some()
+        );
+    }
+    // 断られただけなら、一覧は読み直さない。
+    let mut app = refused(refused_with(400, r#"{"error":"x","field":"reason"}"#));
+    app.tick(5.0);
+    assert_eq!(reads(&mut app), []);
+    // サインインが切れていたら、サインインへ移る。
+    let mut app = refused(refused_with(401, r#"{"error":"sign in","login":"/login"}"#));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Fexemptions%3Fview%3Dtable".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn 例外を書けない人と_作り物のデータでは_送らない() {
+    // 見られるが、編集できない: 欄もボタンも出さず、入口から押しても、送らない。
+    let mut app = exemptions_ready(ME_VIEWER);
+    app.register_exemption_with(exemption_fields());
+    app.ask_revoke_exemption("4");
+    app.answer_revoke_exemption(true);
+    assert_eq!(writes(&mut app), []);
+    let shown = harness(app);
+    shown.get_by_label("登録と取り消しは、編集の権限がある人だけができる");
+    assert!(shown.query_by_label("登録する").is_none());
+    assert!(shown.query_by_label("取り消す").is_none());
+
+    // 編集できる組織の行だけ、取り消せる（#3 は beta の行・#2 は期限切れ）。
+    let mut app = exemptions_ready(ME_EDITOR);
+    for number in ["3", "2", "99"] {
+        app.ask_revoke_exemption(number);
+        app.answer_revoke_exemption(true);
+    }
+    assert_eq!(writes(&mut app), []);
+    assert_eq!(harness(app).query_all_by_label("取り消す").count(), 1);
+
+    // 名乗りの答えを読む前（権限が、まだ分からない）は、送らない。
+    let mut app = App::new(Lang::Ja, "/exemptions", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app), []);
+
+    // 作り物のデータ: 欄は出るが、送らずに、そう言う。
+    let mut app = App::new(Lang::Ja, "/exemptions", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    app.register_exemption_with(capture_deck_core::exemptions::Fields {
+        org: "sample".to_owned(),
+        ..exemption_fields()
+    });
+    app.ask_revoke_exemption("4");
+    app.answer_revoke_exemption(true);
+    assert_eq!(app.take_effects(), []);
+    let shown = harness(app);
+    assert_eq!(
+        shown
+            .query_all_by_label("作り物のデータでは、送らない（サインインの設定が無い）")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn 例外の取り消しは_確かめの窓を挟み_窓は_開いた時の相手を持つ() {
+    let mut shown = harness(exemptions_ready(ME_EDITOR));
+    shown.state_mut().take_effects();
+    // 取り消せる行（#4）の「取り消す」を押すと、確かめの窓が開く。まだ、送らない。
+    shown.get_by_label("取り消す").click();
+    shown.run_steps(3);
+    assert_eq!(writes(shown.state_mut()), []);
+    shown.get_by_label_contains("例外 #4（組織 acme・host-4.example.com /）を取り消す。");
+    // やめる: 窓を閉じて、送らない。
+    shown.get_by_label("やめる").click();
+    shown.run_steps(3);
+    assert!(shown.query_by_label("取り消しを送る").is_none());
+    assert_eq!(writes(shown.state_mut()), []);
+
+    // もう 1 度開く。窓を開いている間に、後ろの一覧が読み直されて、行が替わっても、相手は #4 のまま。
+    shown.get_by_label("取り消す").click();
+    shown.run_steps(3);
+    shown.state_mut().open("/exemptions", "?view=table");
+    let (list, _) = exemptions_asked(shown.state_mut(), 50.0);
+    shown.state_mut().tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[
+            exemption_item(6, "active", "acme"),
+            exemption_item(5, "active", "acme"),
+        ])),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label_contains("例外 #4（組織 acme・host-4.example.com /）を取り消す。");
+    shown.get_by_label("取り消しを送る").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent.len(), 1);
+    let (topic, turn, target, body) = sent[0].clone();
+    assert_eq!(topic, Topic::ExemptionRevoke);
+    assert_eq!(target, "/api/robots-exemptions/4/revoke");
+    assert_eq!(body, "{}");
+    // 窓は閉じる。答えを待つ間は、ほかの行も、取り消しを送らない。
+    assert!(shown.query_by_label("取り消しを送る").is_none());
+    shown.state_mut().ask_revoke_exemption("6");
+    shown.state_mut().answer_revoke_exemption(true);
+    assert_eq!(writes(shown.state_mut()), []);
+
+    // 取り消せた: そう言って、一覧を読み直す。
+    shown
+        .state_mut()
+        .tell(wrote(Topic::ExemptionRevoke, turn, Ok("{}".to_owned())));
+    shown.run_steps(3);
+    shown.get_by_label("取り消した。次に送る段から効く");
+    assert!(
+        reads(shown.state_mut())
+            .iter()
+            .any(|(topic, _, _)| *topic == Topic::Exemptions)
+    );
+    // 断られた時は、訳を出す（もう取り消してある、など）。
+    shown.state_mut().ask_revoke_exemption("6");
+    shown.state_mut().answer_revoke_exemption(true);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent[0].2, "/api/robots-exemptions/6/revoke");
+    shown.state_mut().tell(wrote(
+        Topic::ExemptionRevoke,
+        sent[0].1,
+        refused_with(409, r#"{"error":"robots exemption is already revoked"}"#),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("409 — robots exemption is already revoked");
 }

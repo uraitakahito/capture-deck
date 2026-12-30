@@ -50,6 +50,14 @@ pub enum Effect {
     Start { body: String, key: String },
     /// アーカイブ 1 つを、検証器に検証させる（`POST /wacz/{id}/validate`）。答えは [`Answer::Validated`] で受ける。
     Validate { archive: String, profile: Profile },
+    /// 後から足した画面の、書く頼み（`POST <target>`。本文は JSON。**鍵（`Idempotency-Key`）は、付けない**）。
+    /// `topic` は、どの画面の何の頼みか。`turn` は、頼みの番号。答えは [`Answer::Wrote`] で受ける。
+    Write {
+        topic: Topic,
+        turn: u32,
+        target: String,
+        body: String,
+    },
 }
 
 /// クロールの一覧を訊き直す間（秒）。走っているクロールが在る時と、無い時。
@@ -219,6 +227,12 @@ pub enum Answer {
     },
     /// [`Ask::Read`] の答え。`topic` と `turn` は、頼みに載っていた物。
     Read {
+        topic: Topic,
+        turn: u32,
+        result: Result<String, Refusal>,
+    },
+    /// [`Effect::Write`] の答え。`topic` と `turn` は、頼みに載っていた物。
+    Wrote {
         topic: Topic,
         turn: u32,
         result: Result<String, Refusal>,
@@ -776,6 +790,23 @@ impl App {
         }
     }
 
+    /// 後から足した画面の、書く頼みを、送る。送ったかを返す。
+    ///
+    /// **送るのは、サインインしている時だけ**。サインインの設定が無い時（作り物のデータ）と、server の様子が、まだ
+    /// 分からない間は、送らない（`false`。呼んだ画面が、そう言う）。
+    fn write(&mut self, topic: Topic, turn: u32, target: String, body: String) -> bool {
+        let live = matches!(self.session, Session::In(_));
+        if live {
+            self.effects.push(Effect::Write {
+                topic,
+                turn,
+                target,
+                body,
+            });
+        }
+        live
+    }
+
     /// 後から足した画面のうち、今、開いている画面が、読み直しを待っていれば、訊く。
     fn ask_screens(&mut self) {
         self.ask_search();
@@ -784,7 +815,10 @@ impl App {
 
     /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
     fn act_screens(&mut self) -> bool {
-        self.act_search()
+        // どちらも行う（片方が何かしても、もう片方を飛ばさない）。
+        let searched = self.act_search();
+        let exempted = self.act_exemptions();
+        searched || exempted
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -980,6 +1014,18 @@ impl App {
                 Topic::Search => self.tell_search(turn, result),
                 Topic::Exemptions => self.tell_exemptions(turn, result),
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
+                // 書く頼みの名に、読みの答えは来ない。
+                Topic::ExemptionRegister | Topic::ExemptionRevoke => {}
+            },
+            Answer::Wrote {
+                topic,
+                turn,
+                result,
+            } => match topic {
+                Topic::ExemptionRegister => self.tell_exemption_registered(turn, result),
+                Topic::ExemptionRevoke => self.tell_exemption_revoked(turn, result),
+                // 読みの名に、書く頼みの答えは来ない。
+                Topic::Search | Topic::Exemptions | Topic::ExemptionsMe => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
