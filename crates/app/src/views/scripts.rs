@@ -73,7 +73,7 @@ pub fn show(
             line,
         }) => {
             let named = (id.as_str(), version, sha.as_deref(), line);
-            one(ui, lang, palette, screen, named, offset, acts);
+            one(ui, lang, palette, screen, named, (allowed, offset), acts);
         }
     }
 }
@@ -257,7 +257,7 @@ fn one(
     palette: &Palette,
     screen: &mut Scripts,
     (id, version, sha, line): (&str, Option<u32>, Option<&str>, Option<u32>),
-    offset: fn(i64) -> i32,
+    (allowed, offset): (Option<bool>, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
@@ -266,7 +266,24 @@ fn one(
     }
     if screen.not_registered {
         ui.label(RichText::new(id).strong());
-        ui.label(RichText::new(text::script_not_registered(lang, id)).color(palette.bad));
+        // capture-ledger は、見る権限が無い人（クロールを始められない人）にも、登録が無い時と同じ 404 を返す。権限が
+        // 無い人に、「登録が無い」とは言わない。権限が分かるまでも、言わない。
+        match allowed {
+            Some(true) => {
+                ui.label(RichText::new(text::script_not_registered(lang, id)).color(palette.bad));
+            }
+            Some(false) => {
+                ui.label(
+                    RichText::new(t(
+                        lang,
+                        "この capture script を見る権限がありません。クロールを始められる人だけが見られます。",
+                        "You may not view this capture script. Only people who can start crawls can.",
+                    ))
+                    .color(palette.warn),
+                );
+            }
+            None => {}
+        }
         return;
     }
     let shown = screen.shown_version();
@@ -304,7 +321,10 @@ fn one(
     // 名指した版が、版の一覧に無い。
     let listed = shown.filter(|version| entries.iter().any(|entry| entry.version == *version));
     if listed.is_none() {
-        if let Some(version) = shown.or(version) {
+        // 版の一覧を読み直している間は、言わない（一覧が、新しく登録された版を言い、版の一覧が、まだ古い時が在る）。
+        if screen.entries.busy() {
+            ui.label(mute(t(lang, "読んでいる…", "Loading…")));
+        } else if let Some(version) = shown.or(version) {
             ui.label(RichText::new(text::script_version_gone(lang, version)).color(palette.warn));
         }
         return;

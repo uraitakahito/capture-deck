@@ -38,18 +38,31 @@ pub struct Scripts {
 }
 
 impl Scripts {
-    /// 読む物 `target` で開く。一覧は、開くたびに読み直す。
+    /// 読む物 `target` で開く。一覧と、名指した capture script の版の一覧は、開くたびに読み直す（一覧だけを読み直すと、
+    /// 開いている間に登録された版で、2 つが食い違う。capture-workbench も、開くたびに、版の一覧を読む）。前に読めた
+    /// 物は、答えが届くまで、出したまま。読めなかった物（受け皿の型・本文）は、開き直すと、読み直す。
     pub fn open(&mut self, target: Option<Target>) {
         self.latest.refresh();
         if !self.types_asked {
             self.types_asked = true;
             self.types.refresh();
         }
-        // 受け皿の型を名指したのに、前に無かった時は、訊き直す。
-        if matches!(target, Some(Target::Types { .. })) && self.types_missing && !self.types.busy()
-        {
+        // 受け皿の型: 前に読めなかった時と、名指したのに、前に無かった時は、訊き直す。
+        let named_missing = matches!(target, Some(Target::Types { .. })) && self.types_missing;
+        if (named_missing || self.types.said.is_some()) && !self.types.busy() {
             self.types_missing = false;
             self.types.refresh();
+        }
+        // 版の一覧: 同じ id を開き直した時も、読み直す（id が替わった時は、訊く所が、前の物を捨ててから訊く）。
+        if let Some(Target::Script { id, .. }) = &target
+            && self.entries_of.as_deref() == Some(id.as_str())
+            && !self.entries.busy()
+        {
+            self.entries.refresh();
+        }
+        // 本文: 前に読めなかった時は、読み直す。
+        if self.doc.said.is_some() && !self.doc.busy() {
+            self.doc.refresh();
         }
         self.jump = target
             .as_ref()

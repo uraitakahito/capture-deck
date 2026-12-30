@@ -6550,6 +6550,166 @@ fn capture_scripts_は_名指した版と行を開き_無い版_無い_id_中身
 }
 
 #[test]
+fn capture_scripts_は_始められない人が名指した_script_に_登録が無いとは言わない() {
+    // capture-ledger は、見る権限が無い人（クロールを始められない人）にも、登録が無い時と同じ 404 を返す。
+    let named = |me: Option<&str>| {
+        let mut app = App::new(Lang::Ja, "/capture-scripts/autoscroll", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+        if let Some(me) = me {
+            app.tell(Answer::Me(Ok(me.to_owned())));
+        }
+        taken(&mut app);
+        app.tick(1.0);
+        let asked = script_reads(&mut app);
+        assert_eq!(
+            asked.iter().map(|(topic, _, _)| *topic).collect::<Vec<_>>(),
+            [Topic::Scripts, Topic::ScriptTypes, Topic::ScriptVersions]
+        );
+        for (topic, turn, _) in asked {
+            app.tell(read_answer(
+                topic,
+                turn,
+                refused_with(404, r#"{"error":"not found"}"#),
+            ));
+        }
+        harness(app)
+    };
+    let denied =
+        "この capture script を見る権限がありません。クロールを始められる人だけが見られます。";
+    let gone = "autoscroll は登録されていません。";
+    // 始められない人には、権限が無いと言う。
+    let shown = named(Some(r#"{"subject":"alice","canSubmit":false}"#));
+    shown.get_by_label(denied);
+    assert!(shown.query_by_label(gone).is_none());
+    // 権限が分かるまでは、どちらも言わない。
+    let shown = named(None);
+    assert!(shown.query_by_label(denied).is_none());
+    assert!(shown.query_by_label(gone).is_none());
+    // 始められる人には、登録が無いと言う。
+    let shown = named(Some(ME_EDITOR));
+    shown.get_by_label(gone);
+    assert!(shown.query_by_label(denied).is_none());
+}
+
+#[test]
+fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなかった物も読み直す() {
+    let path = "/capture-scripts/autoscroll";
+    let versions = "/api/capture-scripts/autoscroll/versions";
+    let only = |asked: &[(Topic, u32, String)], topic: Topic| -> Vec<(u32, String)> {
+        asked
+            .iter()
+            .filter(|(each, _, _)| *each == topic)
+            .map(|(_, turn, target)| (*turn, target.clone()))
+            .collect()
+    };
+    // 名指して開くと、一覧・受け皿の型・版の一覧を、同じ回に訊く。
+    let mut app = signed_in_at(path, ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    let (list, types) = (
+        only(&asked, Topic::Scripts),
+        only(&asked, Topic::ScriptTypes),
+    );
+    app.tell(read_answer(Topic::Scripts, list[0].0, Ok(scripts_json())));
+    app.tell(read_answer(
+        Topic::ScriptTypes,
+        types[0].0,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    let first = only(&asked, Topic::ScriptVersions);
+    assert_eq!(first.len(), 1);
+    app.tell(read_answer(
+        Topic::ScriptVersions,
+        first[0].0,
+        Ok(r#"{"id":"autoscroll","versions":[{"version":2,"enabled":true,"sha256":"c9956819ffea11"}]}"#.to_owned()),
+    ));
+    app.tick(3.0);
+    let doc = only(&script_reads(&mut app), Topic::Script);
+    assert_eq!(doc[0].1, format!("{versions}/2"));
+    app.tell(read_answer(Topic::Script, doc[0].0, Ok(script_json(2))));
+    // 開いている間に、新しい版（v4）が登録された。開き直すと、一覧と、版の一覧を読み直す（受け皿の型は、読み直さない）。
+    app.open(path, "?view=table");
+    app.tick(4.0);
+    let asked = script_reads(&mut app);
+    assert_eq!(
+        asked.iter().map(|(topic, _, _)| *topic).collect::<Vec<_>>(),
+        [Topic::Scripts, Topic::ScriptVersions]
+    );
+    let listed = serde_json::json!({ "scripts": [
+        { "id": "autoscroll", "version": 4, "sha256": "d4", "sites": [], "enabled": true },
+    ] });
+    app.tell(read_answer(
+        Topic::Scripts,
+        asked[0].1,
+        Ok(listed.to_string()),
+    ));
+    // 一覧は、新しい既定の版を言い、版の一覧は、まだ古い。答えが届くまでは、「その版は登録されていない」と言わない。
+    let mut shown = harness(app);
+    assert!(
+        shown
+            .query_by_label_contains("登録されていません")
+            .is_none()
+    );
+    shown.state_mut().tell(read_answer(
+        Topic::ScriptVersions,
+        asked[1].1,
+        Ok(r#"{"id":"autoscroll","versions":[{"version":4,"enabled":true,"sha256":"d4"},{"version":2,"enabled":false,"sha256":"c9956819ffea11"}]}"#.to_owned()),
+    ));
+    shown.run_steps(3);
+    let doc = only(&script_reads(shown.state_mut()), Topic::Script);
+    assert_eq!(doc.len(), 1);
+    assert_eq!(doc[0].1, format!("{versions}/4"));
+    // 本文を読めなかった。同じ物を開き直すと、版の一覧と、本文を、読み直す。
+    shown.state_mut().tell(read_answer(
+        Topic::Script,
+        doc[0].0,
+        Err(Refusal::Unreachable),
+    ));
+    assert_eq!(shown.state().status()["script"], "failed");
+    shown.run_steps(3);
+    assert_eq!(only(&script_reads(shown.state_mut()), Topic::Script), []);
+    shown.state_mut().open(path, "?view=table");
+    shown.run_steps(3);
+    let asked = script_reads(shown.state_mut());
+    assert_eq!(only(&asked, Topic::ScriptVersions).len(), 1);
+    let again = only(&asked, Topic::Script);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].1, format!("{versions}/4"));
+    // 版の一覧を読めなかった時も、開き直すと、読み直す。
+    let listing = only(&asked, Topic::ScriptVersions);
+    shown.state_mut().tell(read_answer(
+        Topic::ScriptVersions,
+        listing[0].0,
+        Err(Refusal::Unreachable),
+    ));
+    shown.run_steps(3);
+    assert_eq!(
+        only(&script_reads(shown.state_mut()), Topic::ScriptVersions),
+        []
+    );
+    shown.state_mut().open(path, "?view=table");
+    shown.run_steps(3);
+    let asked = script_reads(shown.state_mut());
+    assert_eq!(only(&asked, Topic::ScriptVersions).len(), 1);
+    // 受け皿の型を読めなかった時は、開き直すと、読み直す（一覧からも、消えたままにしない）。
+    let mut app = signed_in_at(path, ME_EDITOR);
+    app.tick(1.0);
+    let asked = script_reads(&mut app);
+    let types = only(&asked, Topic::ScriptTypes);
+    app.tell(read_answer(
+        Topic::ScriptTypes,
+        types[0].0,
+        Err(Refusal::Unreachable),
+    ));
+    app.tick(2.0);
+    assert_eq!(only(&script_reads(&mut app), Topic::ScriptTypes), []);
+    app.open(path, "?view=table");
+    app.tick(3.0);
+    assert_eq!(only(&script_reads(&mut app), Topic::ScriptTypes).len(), 1);
+}
+
+#[test]
 fn capture_scripts_は_受け皿の型を読み_見る権限が無い人に_登録が無いとは言わない() {
     // 受け皿の型。
     let mut app = signed_in_at("/capture-scripts/types/host.d.ts:2", ME_EDITOR);
