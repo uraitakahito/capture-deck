@@ -4999,3 +4999,408 @@ fn 確かめの窓を開いたまま_ほかの操作を送っても_窓の操作
         format!("/api/schedules/{}/delete", schedule_id("a"))
     );
 }
+
+/// リンクの構成の画面で開くクロール（[`crawls_json`] の頭のクロール）。
+const LINKS_CRAWL: &str = "00000000-6a1e-4000-8000-000000000003";
+
+/// リンクの構成の答え: 起点（1）・その子（2 と 3）・2 の子（4）。束は 2 に 1 つ。規則で落としたホストは 2 つ。
+fn structure_json() -> String {
+    let page = |id: &str, parent: Option<&str>, depth: u32, path: &str, state: &str| {
+        serde_json::json!({
+            "id": id, "parent": parent, "depth": depth,
+            "url": format!("https://example.com{path}"), "title": null,
+            "state": state, "reason": if state == "failed" { Some("timeout") } else { None },
+        })
+    };
+    serde_json::json!({
+        "crawlId": LINKS_CRAWL, "recorded": true,
+        "summary": {
+            "captured": 3, "failed": 1, "skipped": 2, "pending": 0, "maxPages": 5,
+            "maxDepth": 9, "closed": 0, "skip": 7, "hosts": 2, "nofollow": 4,
+        },
+        "pages": [
+            page("1", None, 0, "/", "captured"),
+            page("2", Some("1"), 1, "/a", "captured"),
+            page("3", Some("1"), 1, "/b", "failed"),
+            page("4", Some("2"), 2, "/a/deep", "captured"),
+        ],
+        "bundles": [{ "from": "2", "outcome": "max_depth", "urls": 9 }],
+        "hosts": [{ "hostname": "ads.example.net", "urls": 6 }, { "hostname": "cdn.example.org", "urls": 1 }],
+        "cross": [["3", "2"]], "crossTruncated": false,
+    })
+    .to_string()
+}
+
+/// ページ 2 の、出入りのリンクの答え。
+fn page_links_json() -> String {
+    serde_json::json!({
+        "in": [{ "from": "1", "text": "A へ" }, { "from": "3", "text": "" }],
+        "out": [
+            { "seq": 0, "url": "https://example.com/a/deep", "text": "深い所", "rule": 1, "outcome": "followed", "to": "4" },
+            { "seq": 1, "url": "https://example.com/a/too-deep", "text": "", "rule": 1, "outcome": "max_depth", "to": null },
+            { "seq": 2, "url": "https://ads.example.net/x", "text": "広告", "rule": 2, "outcome": "skip", "to": null },
+        ],
+    })
+    .to_string()
+}
+
+/// リンクの構成の画面の、読みの頼み（何の読みか・番号・行き先）。
+fn link_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| matches!(topic, Topic::Links | Topic::LinksPage))
+        .collect()
+}
+
+/// リンクの構成の画面を、`tail`（空か、`/<ページ>`）で開き、構成を読み終えた形。選んだページの頼みの番号も返す。
+fn links_ready(tail: &str) -> (App, Option<u32>) {
+    let mut app = signed_in_at(&format!("/links/{LINKS_CRAWL}{tail}"), ME_EDITOR);
+    app.tick(1.0);
+    let asked = link_reads(&mut app);
+    assert_eq!(asked[0].0, Topic::Links);
+    assert_eq!(asked[0].2, format!("/api/crawls/{LINKS_CRAWL}/links"));
+    app.tell(read_answer(Topic::Links, asked[0].1, Ok(structure_json())));
+    (app, asked.get(1).map(|(_, turn, _)| *turn))
+}
+
+#[test]
+fn リンクの構成は_内訳と木を出し_ページを選ぶと_出入りのリンクを読む() {
+    let (app, page_turn) = links_ready("");
+    assert_eq!(page_turn, None);
+    assert_eq!(app.status()["screen"], "links");
+    assert_eq!(app.status()["links"], "4");
+    let mut shown = harness(app);
+    // 内訳の帯: 0 の区切りは出さず、取れなかったと見送ったは 1 つ。nofollow は、脇で言う。
+    shown.get_by_label("見つけた別々の URL 27 本（起点を除く）は、どうなったか");
+    for part in [
+        "■ 撮った 3",
+        "■ 取れず・見送り 3",
+        "■ 枚数で切った 5",
+        "■ 深さで切った 9",
+        "■ 規則で落とした（2 個のホスト） 7",
+        "ほかに nofollow で外した 4 本",
+    ] {
+        shown.get_by_label(part);
+    }
+    assert!(shown.query_by_label_contains("これから").is_none());
+    // 木: 起点と同じ origin のページは、path で出す。撮れていないページは、結末と訳。束は、理由と数。
+    for row in [
+        "/",
+        "/a",
+        "/a/deep",
+        "/b",
+        "failed — timeout",
+        "＋9 本 深さで切った",
+    ] {
+        shown.get_by_label(row);
+    }
+    shown.get_by_label("規則で落とした URL のホスト 2 個");
+    // ページを選ぶ: URL を、そのページの形に書き替え（履歴は増やさない）、出入りのリンクを訊く。
+    shown.state_mut().take_effects();
+    shown.get_by_label("/a").click();
+    shown.run_steps(3);
+    let app = shown.state_mut();
+    let effects = taken(app);
+    assert_eq!(
+        effects[0],
+        Effect::Url(format!("/links/{LINKS_CRAWL}/2?view=table"))
+    );
+    let asked: Vec<(Topic, u32, String)> = effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }) => Some((topic, turn, target)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, Topic::LinksPage);
+    assert_eq!(asked[0].2, format!("/api/crawls/{LINKS_CRAWL}/links/2"));
+    app.tell(read_answer(
+        Topic::LinksPage,
+        asked[0].1,
+        Ok(page_links_json()),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("入ってくるリンク 2 本");
+    // 出るリンクは、どうなったかごと。上限で入らなかった物は、開いて出す。
+    for group in ["次の段に入れた 1", "深さで切った 1", "規則で落とした 1"] {
+        shown.get_by_label(group);
+    }
+    shown.get_by_label("/a/too-deep");
+    // 入るリンクの出どころを選ぶと、そのページへ移る（同じページを選び直しても、何もしない）。
+    let app = shown.state_mut();
+    app.pick_link_page("2");
+    assert_eq!(taken(app), []);
+    app.pick_link_page("3");
+    assert_eq!(
+        taken(app),
+        [Effect::Url(format!("/links/{LINKS_CRAWL}/3?view=table"))]
+    );
+    // 構成に無いページ・形の違う字は、選ばない。
+    app.pick_link_page("99");
+    app.pick_link_page("../x");
+    assert_eq!(taken(app), []);
+    // 前のページ（2）の頼みの答えが、後から届いても、出さない。
+    app.tick(3.0);
+    let again = link_reads(app);
+    assert_eq!(again[0].2, format!("/api/crawls/{LINKS_CRAWL}/links/3"));
+    app.tell(read_answer(
+        Topic::LinksPage,
+        asked[0].1,
+        Ok(page_links_json()),
+    ));
+    shown.run_steps(3);
+    assert!(shown.query_by_label("入ってくるリンク 2 本").is_none());
+}
+
+#[test]
+fn リンクの構成は_url_のページを選んで開き_構成に無いページは_そう言う() {
+    let (mut app, page_turn) = links_ready("/4");
+    let page_turn = page_turn.expect("ページの頼み");
+    app.tell(read_answer(
+        Topic::LinksPage,
+        page_turn,
+        Ok(r#"{"in":[],"out":[]}"#.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("入ってくるリンク: なし");
+    shown.get_by_label("出ていくリンク: なし");
+    // 起点は、入るリンクが無くても、起点だと言う。
+    let (mut app, page_turn) = links_ready("/1");
+    app.tell(read_answer(
+        Topic::LinksPage,
+        page_turn.expect("ページの頼み"),
+        Ok(r#"{"in":[],"out":[]}"#.to_owned()),
+    ));
+    harness(app).get_by_label("入ってくるリンク: なし（起点）");
+    // 構成に無いページ。
+    let (app, _) = links_ready("/99");
+    harness(app).get_by_label("ページ 99 は、このクロールの構成に無い");
+    // 形の違う path は、画面にしない。
+    for path in ["/links", "/links/a.b", "/links/abc/x1", "/links/abc/1/2"] {
+        assert_eq!(App::new(Lang::Ja, path, "").status()["screen"], "lost");
+    }
+}
+
+#[test]
+fn リンクの構成は_走っているクロールの間だけ_間を置いて読み直す() {
+    // 一覧の頭のクロールが、走っている。
+    let mut app = App::new(Lang::Ja, &format!("/links/{LINKS_CRAWL}/2"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.take_effects();
+    app.tick(1.0);
+    let asked = link_reads(&mut app);
+    assert_eq!(asked.len(), 2);
+    app.tell(read_answer(Topic::Links, asked[0].1, Ok(structure_json())));
+    app.tell(read_answer(
+        Topic::LinksPage,
+        asked[1].1,
+        Ok(page_links_json()),
+    ));
+    // 5 秒までは、訊かない。
+    app.tick(5.5);
+    assert_eq!(link_reads(&mut app), []);
+    app.tick(6.5);
+    let again = link_reads(&mut app);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].0, Topic::Links);
+    // 読み直したら、選んだページの出入りも、読み直す（前の答えは、出したまま）。読めなかった時は、訳を出し、
+    // 前に読めた構成は、残す。
+    app.tell(read_answer(Topic::Links, again[0].1, Ok(structure_json())));
+    app.tick(7.0);
+    let page = link_reads(&mut app);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].0, Topic::LinksPage);
+    app.tick(12.0);
+    let third = link_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Links,
+        third[0].1,
+        Err(Refusal::Unreachable),
+    ));
+    assert_eq!(app.status()["links"], "failed");
+    let shown = harness(app);
+    assert!(
+        shown
+            .query_by_label_contains("リンクの構成を読めません")
+            .is_some()
+    );
+    shown.get_by_label("/a/deep");
+    shown.get_by_label("入ってくるリンク 2 本");
+
+    // 終わったクロールは、開いた時に読むだけ。
+    let (mut app, _) = links_ready("");
+    app.tick(100.0);
+    assert_eq!(link_reads(&mut app), []);
+}
+
+#[test]
+fn リンクの構成の木は_畳める() {
+    let (app, _) = links_ready("");
+    let mut shown = harness(app);
+    // 畳める行（子か束を持つ）は、起点と /a の 2 つ。
+    assert_eq!(shown.query_all_by_label("▾").count(), 2);
+    shown.get_by_label("深さ 1 より下を畳む").click();
+    shown.run_steps(3);
+    assert!(shown.query_by_label("/a/deep").is_none());
+    assert!(shown.query_by_label("＋9 本 深さで切った").is_none());
+    shown.get_by_label("＋1 枚");
+    shown.get_by_label("▸").click();
+    shown.run_steps(3);
+    shown.get_by_label("/a/deep");
+    shown.get_by_label("深さ 1 より下を畳む").click();
+    shown.run_steps(3);
+    shown.get_by_label("全部開く").click();
+    shown.run_steps(3);
+    shown.get_by_label("/a/deep");
+    assert!(shown.query_by_label("▸").is_none());
+}
+
+#[test]
+fn リンクの構成は_クロールを替えた後に届いた_前の答えを出さず_無いクロールは_そう言う() {
+    let other = "5b0c0003-6a1e-4000-8000-000000000003";
+    let mut app = signed_in_at(&format!("/links/{LINKS_CRAWL}"), ME_EDITOR);
+    app.tick(1.0);
+    let first = link_reads(&mut app);
+    app.open(&format!("/links/{other}"), "?view=table");
+    app.tick(2.0);
+    let second = link_reads(&mut app);
+    assert_eq!(second[0].2, format!("/api/crawls/{other}/links"));
+    app.tell(read_answer(Topic::Links, first[0].1, Ok(structure_json())));
+    assert_eq!(app.status()["links"], "asking");
+    // そのクロールが無い。
+    app.tell(read_answer(
+        Topic::Links,
+        second[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    assert_eq!(app.status()["links"], "failed");
+    harness(app).get_by_label("リンクの構成を読めません: 見つからない（404）");
+}
+
+#[test]
+fn 作り物のデータでは_作り物のリンクの構成を出す() {
+    let head = capture_deck_core::sample::crawls()[0].key.clone();
+    let open = |path: &str| {
+        let mut app = App::new(Lang::Ja, path, "?view=table");
+        app.tell(Answer::Health(Ok(
+            r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+        )));
+        app.tick(1.0);
+        assert_eq!(app.take_effects(), []);
+        app
+    };
+    let app = open(&format!("/links/{head}/1"));
+    let pages = capture_deck_core::sample::pages().len();
+    assert_eq!(app.status()["links"], pages.to_string());
+    let shown = harness(app);
+    shown.get_by_label("作り物のデータ（作り物の構成を出す）");
+    // 選んだページ（起点）の、出入りのリンクも、作り物を読む。
+    assert!(shown.query_by_label_contains("入ってくるリンク").is_some());
+    shown.get_by_label("規則で落とした 3");
+    shown.get_by_label("ほかに nofollow で外した 9 本");
+    // ほかの作り物のクロールには、構成の作り物が無い。
+    let other = capture_deck_core::sample::crawls()[1].key.clone();
+    assert_eq!(open(&format!("/links/{other}")).status()["links"], "failed");
+}
+
+#[test]
+fn 表のクロールの画面と_空間の選んだページから_リンクの構成へ移れる() {
+    // 表: 選んだクロールのまとめの下の link。
+    let mut shown = harness(signed_in_at("/crawls", ME_EDITOR));
+    shown.state_mut().take_effects();
+    shown.get_by_label("リンクの構成を開く").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(
+        effects.contains(&Effect::Visit(format!("/links/{LINKS_CRAWL}?view=table"))),
+        "{effects:?}"
+    );
+    assert_eq!(shown.state().status()["screen"], "links");
+    // リンクの構成から、表のクロールの画面へ戻れる。
+    shown.get_by_label("← クロールの画面").click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["screen"], "crawl");
+
+    // 空間: 選んだページ（本物のクロールのページ）の欄の「リンクの構成で開く」。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    let pages = serde_json::json!({
+        "pages": [
+            { "id": "11", "parent": null, "depth": 0, "url": "https://example.com/", "state": "captured", "reason": null },
+            { "id": "12", "parent": "11", "depth": 1, "url": "https://example.com/a", "state": "captured", "reason": null },
+        ],
+        "cross": [], "summary": null,
+    });
+    // 見ているクロールのページを訊かせてから、答える。
+    app.tick(1.0);
+    app.tell(Answer::Links {
+        crawl: crawl_key(0),
+        result: Ok(pages.to_string()),
+    });
+    assert_eq!(app.status()["pages"], "2");
+    app.pick_page(1);
+    let mut shown = harness(app);
+    shown.state_mut().take_effects();
+    shown.get_by_label("リンクの構成で開く").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(
+        effects.contains(&Effect::Visit(format!(
+            "/links/{LINKS_CRAWL}/12?view=table&motion=off"
+        ))),
+        "{effects:?}"
+    );
+    // 作り物のデータのページ（鍵が、ページの id でない）には、出さない。
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=space&motion=off");
+    app.pick_page(1);
+    assert!(harness(app).query_by_label("リンクの構成で開く").is_none());
+}
+
+#[test]
+fn リンクの構成は_クロールが走り終えたら_終わりの形を_もう_1_度だけ読む() {
+    let mut app = App::new(Lang::Ja, &format!("/links/{LINKS_CRAWL}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.take_effects();
+    app.tick(1.0);
+    let first = link_reads(&mut app);
+    app.tell(read_answer(Topic::Links, first[0].1, Ok(structure_json())));
+    // 構成を読んだ後、次の読み直し（5 秒の後）の前に、クロールが終わった（一覧が、そう言う）。
+    app.tick(3.0);
+    assert_eq!(link_reads(&mut app), []);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(4.0);
+    let last = link_reads(&mut app);
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].0, Topic::Links);
+    app.tell(read_answer(Topic::Links, last[0].1, Ok(structure_json())));
+    // その後は、読み直さない。
+    app.tick(60.0);
+    assert_eq!(link_reads(&mut app), []);
+
+    // 答えを待つ間に終わった時も、待っていた答えは、途中の物かもしれないので、読み直す（前の番号の答えは、受けない）。
+    let mut app = App::new(Lang::Ja, &format!("/links/{LINKS_CRAWL}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.tell(Answer::Me(Ok(ME_EDITOR.to_owned())));
+    app.take_effects();
+    app.tick(1.0);
+    let first = link_reads(&mut app);
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(2.0);
+    let again = link_reads(&mut app);
+    assert_eq!(again.len(), 1);
+    app.tell(read_answer(Topic::Links, first[0].1, Ok(structure_json())));
+    assert_eq!(app.status()["links"], "asking");
+    app.tell(read_answer(Topic::Links, again[0].1, Ok(structure_json())));
+    assert_eq!(app.status()["links"], "4");
+}

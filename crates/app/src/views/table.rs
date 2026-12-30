@@ -8,8 +8,8 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, page_color, schedules, search,
-    start, state_color,
+    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, links, page_color, schedules,
+    search, start, state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -126,6 +126,19 @@ pub fn show(
             let (screens, env) = (panes.screens, (panes.source, panes.offset));
             exemptions::show(ui, lang, palette, &mut screens.exemptions, env, &mut acts);
         }
+        Screen::Links { crawl, .. } => {
+            let listed = data.crawls.iter().find(|each| each.key == *crawl);
+            let (screens, source) = (panes.screens, panes.source);
+            links::show(
+                ui,
+                lang,
+                palette,
+                listed,
+                &mut screens.links,
+                source,
+                &mut acts,
+            );
+        }
         Screen::Schedules => {
             let env = schedules::Env {
                 source: panes.source,
@@ -161,7 +174,7 @@ fn crawls(
                 Panel::left("table-detail-summary")
                     .resizable(false)
                     .exact_size(SUMMARY_WIDTH)
-                    .show(ui, |ui| summary(ui, lang, palette, crawl));
+                    .show(ui, |ui| summary(ui, lang, palette, crawl, acts));
                 detail(ui, lang, palette, data, pane, acts);
             }
         });
@@ -255,7 +268,7 @@ const DETAIL_HEIGHT: f32 = 300.0;
 const SUMMARY_WIDTH: f32 = 300.0;
 
 /// 選んだクロールの様子（名・状態・数・進み）。
-fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
+fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut TableActs) {
     ui.label(
         RichText::new(format!("DETAIL / {}", crawl.id))
             .color(palette.accent)
@@ -308,6 +321,17 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl) {
                 crawl.total()
             )),
     );
+    // リンクの構成の画面へ（id が、URL に書ける形の時だけ）。
+    if capture_deck_core::screen::is_id(&crawl.key)
+        && ui
+            .link(t(lang, "リンクの構成を開く", "Open the link structure"))
+            .clicked()
+    {
+        acts.go = Some(Screen::Links {
+            crawl: crawl.key.clone(),
+            page: None,
+        });
+    }
 }
 
 /// 選んだクロールの詳細。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の

@@ -1237,6 +1237,160 @@ pub fn lost(lang: Lang) -> &'static str {
     }
 }
 
+/// リンクの構成: リンク 1 本がどうなったかの字（capture-workbench と同じ字）。
+pub fn link_outcome(lang: Lang, outcome: capture_deck_core::links::Outcome) -> &'static str {
+    use capture_deck_core::links::Outcome;
+    match outcome {
+        Outcome::Followed => t(lang, "次の段に入れた", "Entered the next level"),
+        Outcome::Known => t(lang, "もう行がある", "Already had a row"),
+        Outcome::MaxPages => t(lang, "枚数で切った", "Cut by the page limit"),
+        Outcome::MaxDepth => t(lang, "深さで切った", "Cut by the depth limit"),
+        Outcome::Closed => t(lang, "締まっていた", "Crawl already closed"),
+        Outcome::Skip => t(lang, "規則で落とした", "Dropped by a rule"),
+        Outcome::Nofollow => t(lang, "nofollow で外した", "Left out by nofollow"),
+    }
+}
+
+/// リンクの構成: どうなったかの語（capture-ledger の語）の字。知らない語は、そのまま。
+pub fn link_outcome_word(lang: Lang, word: &str) -> String {
+    capture_deck_core::links::Outcome::parse(word).map_or_else(
+        || word.to_owned(),
+        |outcome| link_outcome(lang, outcome).to_owned(),
+    )
+}
+
+/// リンクの構成: 内訳の帯の、区切りの字。`hosts` は、規則で落とした URL の、ホスト名の数。
+pub fn link_part(lang: Lang, key: capture_deck_core::links::PartKey, hosts: u64) -> String {
+    use capture_deck_core::links::{Outcome, PartKey};
+    match key {
+        PartKey::Captured => t(lang, "撮った", "Captured").to_owned(),
+        PartKey::Unfinished => {
+            t(lang, "取れず・見送り", "Not captured (failed or skipped)").to_owned()
+        }
+        PartKey::Pending => t(lang, "これから", "Pending").to_owned(),
+        PartKey::MaxPages => link_outcome(lang, Outcome::MaxPages).to_owned(),
+        PartKey::MaxDepth => link_outcome(lang, Outcome::MaxDepth).to_owned(),
+        PartKey::Closed => link_outcome(lang, Outcome::Closed).to_owned(),
+        PartKey::Skip => match lang {
+            Lang::Ja => format!("規則で落とした（{hosts} 個のホスト）"),
+            Lang::En if hosts == 1 => "Dropped by a rule (1 host)".to_owned(),
+            Lang::En => format!("Dropped by a rule ({hosts} hosts)"),
+        },
+    }
+}
+
+/// リンクの構成: 内訳の帯の題。`total` は、見つけた別々の URL の数。
+pub fn link_split_title(lang: Lang, total: u64) -> String {
+    match lang {
+        Lang::Ja => format!("見つけた別々の URL {total} 本（起点を除く）は、どうなったか"),
+        Lang::En if total == 1 => {
+            "What became of the 1 distinct URL found (seeds not counted)".to_owned()
+        }
+        Lang::En => {
+            format!("What became of the {total} distinct URLs found (seeds not counted)")
+        }
+    }
+}
+
+/// リンクの構成: nofollow で外した数（帯に入れない）。
+pub fn link_nofollow(lang: Lang, n: u64) -> String {
+    match lang {
+        Lang::Ja => format!("ほかに nofollow で外した {n} 本"),
+        Lang::En if n == 1 => "plus 1 URL left out by nofollow".to_owned(),
+        Lang::En => format!("plus {n} URLs left out by nofollow"),
+    }
+}
+
+/// リンクの構成: リンクの記録が無いクロール。
+pub fn links_not_recorded(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "このクロールにはリンクの記録がありません（記録を残す前のクロール）。出すのは、見つけた道（木）だけです。",
+        "This crawl has no link records (it ran before links were recorded). Only the paths found (the tree) are shown.",
+    )
+}
+
+/// リンクの構成: そのクロール・ページが、capture-ledger に無い。
+pub fn links_not_found(lang: Lang) -> &'static str {
+    t(lang, "見つからない（404）", "Not found (404)")
+}
+
+/// リンクの構成を読めない。
+pub fn links_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("リンクの構成を読めません: {said}"),
+        Lang::En => format!("Cannot read the link structure: {said}"),
+    }
+}
+
+/// リンクの構成: 選んだページのリンクを読めない。
+pub fn link_page_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("リンクを読めません: {said}"),
+        Lang::En => format!("Cannot read the links: {said}"),
+    }
+}
+
+/// リンクの構成: 束の行（撮らなかった URL を、最初に見つけたページと理由でまとめた物）。
+pub fn link_bundle(lang: Lang, urls: u64, outcome: &str) -> String {
+    let said = link_outcome_word(lang, outcome);
+    match lang {
+        Lang::Ja => format!("＋{urls} 本 {said}"),
+        Lang::En => format!("+{urls} {said}"),
+    }
+}
+
+/// リンクの構成: 畳んだ行の、隠れているページの数。
+pub fn link_hidden(lang: Lang, hidden: usize) -> String {
+    match lang {
+        Lang::Ja => format!("＋{hidden} 枚"),
+        Lang::En => format!("+{hidden} pg"),
+    }
+}
+
+/// リンクの構成: 規則で落とした URL の、ホストの一覧の題。
+pub fn link_hosts_title(lang: Lang, hosts: usize) -> String {
+    match lang {
+        Lang::Ja => format!("規則で落とした URL のホスト {hosts} 個"),
+        Lang::En if hosts == 1 => "The 1 host of the URLs dropped by a rule".to_owned(),
+        Lang::En => format!("The {hosts} hosts of the URLs dropped by a rule"),
+    }
+}
+
+/// リンクの構成: 入ってくるリンクの題。`n` は本数、`more` は、出していないページの数。`seed` は、起点か。
+pub fn link_ins(lang: Lang, n: usize, more: usize, seed: bool) -> String {
+    match (lang, n, more) {
+        (_, 0, _) if seed => t(
+            lang,
+            "入ってくるリンク: なし（起点）",
+            "Incoming links: none (seed)",
+        )
+        .to_owned(),
+        (_, 0, _) => t(lang, "入ってくるリンク: なし", "Incoming links: none").to_owned(),
+        (Lang::Ja, _, 0) => format!("入ってくるリンク {n} 本"),
+        (Lang::Ja, _, _) => format!("入ってくるリンク {n} 本（ほか {more} ページ）"),
+        (Lang::En, 1, _) => "1 incoming link".to_owned(),
+        (Lang::En, _, 0) => format!("{n} incoming links"),
+        (Lang::En, _, _) => format!("{n} incoming links ({more} more not listed)"),
+    }
+}
+
+/// リンクの構成: 選んだページが、読めた構成に無い。
+pub fn link_page_missing(lang: Lang, page: &str) -> String {
+    match lang {
+        Lang::Ja => format!("ページ {page} は、このクロールの構成に無い"),
+        Lang::En => format!("Page {page} is not in this crawl's structure"),
+    }
+}
+
+/// リンクの構成: どの組にも入らないリンク（知らない結末の語）の数。
+pub fn link_unknown(lang: Lang, n: usize) -> String {
+    match lang {
+        Lang::Ja => format!("ほかに、知らない結末のリンク {n} 本"),
+        Lang::En => format!("plus {n} links with an unknown outcome"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

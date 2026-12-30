@@ -3,6 +3,7 @@ pub mod archives;
 pub mod check;
 pub mod deck;
 pub mod exemptions;
+pub mod links;
 pub mod schedules;
 pub mod search;
 pub mod space;

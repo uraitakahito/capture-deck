@@ -576,6 +576,7 @@ impl App {
             }
             Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
             Some(Screen::Schedules) => self.open_schedules(),
+            Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
             _ => {}
         }
         if screen.as_ref().is_some_and(Screen::table_only) {
@@ -813,7 +814,12 @@ impl App {
     fn ask_screens(&mut self) -> Option<f64> {
         self.ask_search();
         self.ask_exemptions();
-        self.ask_schedules()
+        // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
+        let links = self.ask_links_screen();
+        match (self.ask_schedules(), links) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
@@ -822,7 +828,8 @@ impl App {
         let searched = self.act_search();
         let exempted = self.act_exemptions();
         let scheduled = self.act_schedules();
-        searched || exempted || scheduled
+        let linked = self.act_links();
+        searched || exempted || scheduled || linked
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1019,6 +1026,8 @@ impl App {
                 Topic::Exemptions => self.tell_exemptions(turn, result),
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
                 Topic::Schedules => self.tell_schedules(turn, result),
+                Topic::Links => self.tell_links_screen(turn, result),
+                Topic::LinksPage => self.tell_links_page(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1035,7 +1044,12 @@ impl App {
                 Topic::ScheduleAct => self.tell_schedule_acted(turn, result),
                 Topic::ScheduleCreate => self.tell_schedule_created(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
-                Topic::Search | Topic::Exemptions | Topic::ExemptionsMe | Topic::Schedules => {}
+                Topic::Search
+                | Topic::Exemptions
+                | Topic::ExemptionsMe
+                | Topic::Schedules
+                | Topic::Links
+                | Topic::LinksPage => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1661,6 +1675,7 @@ impl App {
             Some(Screen::Search) => "search",
             Some(Screen::Exemptions(_)) => "exemptions",
             Some(Screen::Schedules) => "schedules",
+            Some(Screen::Links { .. }) => "links",
             None => "lost",
         };
         let session = match self.session {
@@ -1749,6 +1764,17 @@ impl App {
                         .got
                         .as_ref()
                         .map_or_else(|| "none".to_owned(), |rows| rows.len().to_string()),
+                },
+            ),
+            (
+                "links",
+                match &self.screens.links.list {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |structure| structure.pages.len().to_string(),
+                    ),
                 },
             ),
             (
@@ -1958,6 +1984,15 @@ impl App {
                     // 「表で開く」: 同じクロールのまま、見せ方を表に替える（上の帯で、表を選んだのと同じ）。
                     if acts.table {
                         chosen = View::Table;
+                    }
+                    // 「リンクの構成で開く」: 選んだページを、リンクの構成の画面で開く。
+                    if let Some(page) = acts.links
+                        && let Some(crawl) = self.data.watched().filter(|crawl| is_id(&crawl.key))
+                    {
+                        wanted = Some(Screen::Links {
+                            crawl: crawl.key.clone(),
+                            page: Some(page),
+                        });
                     }
                 }
             },

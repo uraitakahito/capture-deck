@@ -195,6 +195,10 @@ async fn サインインしていなければ_画面は_login_へ回し_戻り�
             "/login?back=%2Fsearch%3Fq%3D%25E5%25A4%25A9%25E6%25B0%2597%2Ba",
         ),
         ("/exemptions/42", "/login?back=%2Fexemptions%2F42"),
+        (
+            "/links/5b0c0003-6a1e-4000-8000-000000000003/42",
+            "/login?back=%2Flinks%2F5b0c0003-6a1e-4000-8000-000000000003%2F42",
+        ),
     ] {
         let response = open(&deck, path, None).await;
         assert_eq!(response.status(), StatusCode::FOUND, "{path}");
