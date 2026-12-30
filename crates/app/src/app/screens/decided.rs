@@ -27,10 +27,12 @@ pub enum Pick {
     Tab(Tab),
     /// 「読み直す」。
     Reload,
-    /// robots.txt の本文を開く（本文の sha256 と、当たった行。全文を開く時は、行は無い）。
+    /// robots.txt の本文を開く（本文の sha256 と、当たった行。全文を開く時は、行は無い）。`read` は、「全文」を押した、
+    /// 読んだ結果の行の番号（頭の 1 行を、その読みから作る。同じ本文を、別のホスト・別の段が読んでいる事が在る）。
     Robots {
         sha256: String,
         hit: Option<RobotsLine>,
+        read: Option<usize>,
     },
     /// robots.txt の本文を閉じる。
     CloseRobots,
@@ -43,10 +45,22 @@ pub struct Decided {
     /// 判断を読んでいる（読んだ）クロール。
     crawl: String,
     pub decided: Reading<decisions::Decided>,
-    /// 開いている robots.txt の本文（sha256 と、当たった行）と、その読み。
-    pub robots: Option<(String, Option<RobotsLine>)>,
+    /// 開いている robots.txt の本文（sha256・当たった行・「全文」を押した、読んだ結果の行の番号）と、その読み。
+    pub robots: Option<(String, Option<RobotsLine>, Option<usize>)>,
     pub robots_text: Reading<String>,
+    /// 当たった行まで、本文を巻くか（開いた直後の 1 度だけ。view が、巻いてから、下ろす）。
+    pub robots_jump: bool,
     pub pick: Option<Pick>,
+}
+
+impl Decided {
+    /// クロールの画面を開く。「規則と robots.txt」の欄を開いたままなら、判断を読み直す（走っているクロールでは、数が
+    /// 進む。前に読めた物は、答えが届くまで、出したまま）。
+    pub fn open(&mut self) {
+        if self.tab == Tab::Decided {
+            self.decided.refresh();
+        }
+    }
 }
 
 impl App {
@@ -90,7 +104,7 @@ impl App {
             let target = screen
                 .robots
                 .as_ref()
-                .and_then(|(sha256, _)| decisions::robots_txt_path(&crawl, sha256));
+                .and_then(|(sha256, _, _)| decisions::robots_txt_path(&crawl, sha256));
             match target {
                 Some(target) => {
                     let turn = self.next_turn();
@@ -169,12 +183,13 @@ impl App {
                 }
             }
             Pick::Reload => screen.decided.refresh(),
-            Pick::Robots { sha256, hit } => {
-                let wanted = Some((sha256, hit));
+            Pick::Robots { sha256, hit, read } => {
+                let wanted = Some((sha256, hit, read));
                 if screen.robots != wanted {
-                    // 同じ本文を、別の行から開いた時は、読み直さない。
-                    let same = screen.robots.as_ref().map(|(sha256, _)| sha256)
-                        == wanted.as_ref().map(|(sha256, _)| sha256);
+                    // 同じ本文を、別の行から開いた時は、読み直さない（頭の 1 行と、印だけが替わる）。
+                    let same = screen.robots.as_ref().map(|(sha256, _, _)| sha256)
+                        == wanted.as_ref().map(|(sha256, _, _)| sha256);
+                    screen.robots_jump = true;
                     screen.robots = wanted;
                     if !same || screen.robots_text.got.is_none() {
                         screen.robots_text.clear();

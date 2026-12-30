@@ -2550,6 +2550,15 @@ pub fn robots_read(
     }
 }
 
+/// クロールの詳細: robots.txt を読んだ結果の行の、「全文」のボタンの名（どの段の・どのホストの読みか）。
+pub fn robots_full(lang: Lang, read: &capture_deck_core::decisions::Fetch) -> String {
+    let (depth, host) = (read.depth, &read.hostname);
+    match lang {
+        Lang::Ja => format!("段 {depth} {host} の全文"),
+        Lang::En => format!("Full text for level {depth} {host}"),
+    }
+}
+
 /// クロールの詳細: robots.txt の全文の、頭の 1 行（どの robots.txt を、いつ・何で照らしたか）。`depth` が偽なら、段を
 /// 出さない（当たった行の束は、段を跨ぐ）。`at` は、取った時刻の字（端末の暦）。
 pub fn robots_head(

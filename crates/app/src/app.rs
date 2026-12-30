@@ -543,8 +543,14 @@ impl App {
     /// - アーカイブの一覧・アーカイブ 1 つなら、開くたびに、読み直す。
     fn show(&mut self, screen: Option<Screen>) {
         match &screen {
-            Some(Screen::Crawl(id)) => self.data.follow(id.clone()),
-            Some(Screen::Crawls) => self.data.unfollow(),
+            Some(Screen::Crawl(id)) => {
+                self.data.follow(id.clone());
+                self.screens.decided.open();
+            }
+            Some(Screen::Crawls) => {
+                self.data.unfollow();
+                self.screens.decided.open();
+            }
             Some(Screen::Archives) => self.shelf.stale = true,
             Some(Screen::Archive(id)) => {
                 if self.viewing.id != *id {

@@ -157,7 +157,7 @@ fn body(
                     row.exemption_id
                 ));
                 // 例外の番号は、例外の画面へ（番号が、URL に書ける形の時）。
-                if capture_deck_core::links::is_page(&row.exemption_id) {
+                if capture_deck_core::exemptions::is_number(&row.exemption_id) {
                     if ui.link(name.small()).clicked() {
                         acts.go = Some(Screen::Exemptions(Some(row.exemption_id.clone())));
                     }
@@ -188,7 +188,7 @@ fn body(
             "What reading robots.txt gave (per level and host)",
         ));
         let any_body = answer.fetches.iter().any(|read| read.body_sha256.is_some());
-        for read in &answer.fetches {
+        for (at, read) in answer.fetches.iter().enumerate() {
             let (said, treatment) = text::robots_read(lang, read);
             let color = match decisions::fetch_tone(&read.outcome) {
                 Some("bad") => palette.bad,
@@ -206,11 +206,17 @@ fn body(
                 // 撮った時の全文。取れたのに、本文の無い読み（残せなかった・古い capture-ledger）は、そう言う。
                 match &read.body_sha256 {
                     Some(sha256) if decisions::is_sha256(sha256) => {
-                        let full = t(lang, "全文", "Full text");
-                        if ui.small_button(full).clicked() {
+                        // 同じ字のボタンが並ぶので、どの読みの物かを、名で引ける（読み上げも、段とホストを言う）。
+                        let full = ui.small_button(t(lang, "全文", "Full text"));
+                        full.widget_info(|| {
+                            let name = text::robots_full(lang, read);
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+                        });
+                        if full.clicked() {
                             *pick = Some(Pick::Robots {
                                 sha256: sha256.clone(),
                                 hit: None,
+                                read: Some(at),
                             });
                         }
                     }
@@ -222,18 +228,22 @@ fn body(
             });
         }
     }
-    if let Some((sha256, hit)) = &screen.robots {
+    let mut jumped = false;
+    if let Some((sha256, hit, at)) = &screen.robots {
         ui.add_space(6.0);
         ui.separator();
-        let read = decisions::fetch_of(answer, sha256);
-        robots_text(
-            ui,
-            lang,
-            palette,
-            (screen, read, hit.as_ref()),
-            offset,
-            pick,
-        );
+        // 頭の 1 行は、「全文」を押した読みから作る（同じ本文を、別のホスト・別の段が読んでいる事が在る）。当たった
+        // 行から開いた時と、読み直しで並びが替わった時は、その本文を読んだ、初めの読み。
+        let read = at
+            .and_then(|at| answer.fetches.get(at))
+            .filter(|read| read.body_sha256.as_deref() == Some(sha256.as_str()))
+            .or_else(|| decisions::fetch_of(answer, sha256));
+        let jump = screen.robots_jump;
+        let shown = (screen, read, hit.as_ref());
+        jumped = robots_text(ui, lang, palette, shown, (offset, jump), pick);
+    }
+    if jumped {
+        screen.robots_jump = false;
     }
 }
 
@@ -268,6 +278,7 @@ fn lines(
                     *pick = Some(Pick::Robots {
                         sha256: sha256.clone(),
                         hit: Some(line.clone()),
+                        read: None,
                     });
                 }
             }
@@ -275,15 +286,21 @@ fn lines(
     }
 }
 
+/// robots.txt の本文の枠の高さ（これより長い本文は、枠の中で巻く）。
+const ROBOTS_HEIGHT: f32 = 360.0;
+
 /// 撮った時の robots.txt の本文。頭に、どの robots.txt を、いつ・何で照らしたか。当たった行と、組の行に、印。
+///
+/// 本文は、相手の site の物で、長さは、相手が決める。**見えている行だけを、組む**（枠の中で巻く）。`jump` なら、
+/// 当たった行まで巻く。本文を出して、巻いたかを返す（巻くのは、開いた直後の 1 度だけ）。
 fn robots_text(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     (screen, read, hit): (&Decided, Option<&Fetch>, Option<&RobotsLine>),
-    offset: fn(i64) -> i32,
+    (offset, jump): (fn(i64) -> i32, bool),
     pick: &mut Option<Pick>,
-) {
+) -> bool {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("robots.txt").strong());
@@ -319,36 +336,63 @@ fn robots_text(
                 "Reading the robots.txt…",
             )));
         }
-        return;
+        return false;
     };
-    for (n, line, mark) in decisions::robots_txt_lines(body, hit) {
-        let (color, note): (Color32, &str) = match mark {
-            Mark::Hit => (
-                palette.bad,
-                t(
-                    lang,
-                    "この URL はこの行で断られた",
-                    "this line refused the URL",
-                ),
-            ),
-            Mark::Group => (palette.accent, ""),
-            Mark::Plain => (palette.fg, ""),
-        };
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{n:>4}"))
-                    .monospace()
-                    .color(palette.mute)
-                    .small(),
-            );
-            let mut said = RichText::new(line).monospace().small().color(color);
-            if mark == Mark::Hit {
-                said = said.strong();
-            }
-            ui.add(Label::new(said).extend());
-            if !note.is_empty() {
-                ui.label(RichText::new(note).color(palette.bad).small());
-            }
-        });
+    let lines = decisions::robots_txt_lines(body, hit);
+    let row = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Small));
+    let mut area = ScrollArea::vertical()
+        .id_salt("robots-text")
+        .max_height(ROBOTS_HEIGHT)
+        .auto_shrink([false, true]);
+    // 当たった行を、枠の頭から 3 行目あたりに置く。
+    if jump {
+        let at = lines
+            .iter()
+            .position(|(_, _, mark)| *mark == Mark::Hit)
+            .unwrap_or(0);
+        let above = at.saturating_sub(3) as f32;
+        area = area.vertical_scroll_offset(above * (row + ui.spacing().item_spacing.y));
     }
+    area.show_rows(ui, row, lines.len(), |ui, shown| {
+        for (n, line, mark) in &lines[shown] {
+            robots_line(ui, lang, palette, (*n, line, *mark));
+        }
+    });
+    true
+}
+
+/// robots.txt の本文の 1 行（行の番号・字・印）。
+fn robots_line(ui: &mut Ui, lang: Lang, palette: &Palette, (n, line, mark): (usize, &str, Mark)) {
+    let (color, note): (Color32, &str) = match mark {
+        Mark::Hit => (
+            palette.bad,
+            t(
+                lang,
+                "この URL はこの行で断られた",
+                "this line refused the URL",
+            ),
+        ),
+        Mark::Group => (palette.accent, ""),
+        Mark::Plain => (palette.fg, ""),
+    };
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("{n:>4}"))
+                .monospace()
+                .color(palette.mute)
+                .small(),
+        );
+        let mut said = RichText::new(line).monospace().small().color(color);
+        if mark == Mark::Hit {
+            said = said.strong();
+        }
+        ui.add(Label::new(said).extend());
+        if !note.is_empty() {
+            ui.label(RichText::new(note).color(palette.bad).small());
+        }
+    });
 }

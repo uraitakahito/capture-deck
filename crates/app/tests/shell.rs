@@ -7945,6 +7945,83 @@ fn decided_json() -> String {
     .to_string()
 }
 
+#[test]
+fn 同じ本文の_robots_txt_は_押した読みの物として開き_戻ると判断を読み直す() {
+    let crawl = crawl_key(0);
+    let sha = "a".repeat(64);
+    // 同じ本文（sha256）を、別の段の、別のホストも読んでいる。本文は、数百行。
+    let mut decided: serde_json::Value = serde_json::from_str(&decided_json()).expect("JSON");
+    decided["robotsFetches"][1] = serde_json::json!({
+        "depth": 1, "hostname": "other.example", "origin": "https://other.example", "outcome": "fetched", "httpStatus": 200,
+        "fetchedAt": "2026-12-02T03:04:00.000Z", "userAgent": "ua", "token": "bot", "bodySha256": sha, "bodyBytes": 60, "truncated": false,
+    });
+    decided["robots"][0]["lines"][0]["line"] = 300.into();
+    decided["robots"][0]["lines"][0]["groupLine"] = 1.into();
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
+    let mut shown = harness(app);
+    shown.get_by_label("規則と robots.txt").click();
+    shown.run_steps(3);
+    let asked = decided_reads(shown.state_mut());
+    shown.state_mut().tell(read_answer(
+        Topic::Decided,
+        asked[0].1,
+        Ok(decided.to_string()),
+    ));
+    shown.run_steps(3);
+    // 2 つ目の読みの「全文」: 頭の 1 行は、押した読み（段 1 の other.example）の物。
+    press(&mut shown, "段 1 other.example の全文");
+    let asked = decided_reads(shown.state_mut());
+    assert_eq!(asked.len(), 1);
+    let mut body = String::from("User-agent: *\n");
+    for n in 2..300 {
+        body.push_str(&format!("Disallow: /p{n}/\n"));
+    }
+    body.push_str("Disallow: /admin/\nSitemap: https://example.com/sitemap.xml\n");
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::RobotsTxt, asked[0].1, Ok(body)));
+    shown.run_steps(3);
+    shown.get_by_label(
+        "https://other.example/robots.txt — 段 1・12-02 03:04Z に取った・HTTP 200・照らした名 bot",
+    );
+    // 本文は、見えている行だけを組む（頭の行は在り、終わりの行は、まだ無い）。
+    shown.get_by_label("Disallow: /p2/");
+    assert!(shown.query_by_label("Disallow: /p299/").is_none());
+    // 1 つ目の読みの「全文」: 同じ本文なので、読み直さない。頭の 1 行だけが、替わる。
+    press(&mut shown, "段 0 example.com の全文");
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label(
+        "https://example.com/robots.txt — 段 0・12-01 00:00Z に取った・HTTP 200・照らした名 *",
+    );
+    // 当たった行から開く: 当たった行（300 行目）まで、巻く。
+    press(&mut shown, "robots.txt を開く");
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label("この URL はこの行で断られた");
+    assert!(shown.query_by_label("Disallow: /p2/").is_none());
+    // 欄を開いたまま、ほかの画面へ移って、クロールの画面へ戻る: 判断を、読み直す（前に読めた物は、出したまま）。
+    shown.state_mut().open("/archives", "?view=table");
+    shown.run_steps(3);
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.run_steps(3);
+    let again = decided_reads(shown.state_mut());
+    assert_eq!(
+        again
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::Decided,
+            format!("/api/crawls/{crawl}/decisions").as_str()
+        )]
+    );
+    shown.get_by_label("規則 2");
+}
+
 /// 部品まで巻いてから、押す（巻く枠の外に在る部品は、押しても届かない）。
 fn press(shown: &mut Harness<'static, App>, label: &str) {
     shown.get_by_label(label).scroll_to_me();
@@ -8041,7 +8118,7 @@ fn クロールの詳細は_規則と_robots_の判断を出し_撮った時の_
     shown.get_by_label("この URL はこの行で断られた");
     shown.get_by_label("Crawl-delay: 1");
     // 全文: 同じ本文なので、読み直さない。印は付けず、段を出す。
-    press(&mut shown, "全文");
+    press(&mut shown, "段 0 example.com の全文");
     assert_eq!(decided_reads(shown.state_mut()), []);
     shown.get_by_label(
         "https://example.com/robots.txt — 段 0・12-01 00:00Z に取った・HTTP 200・照らした名 *",
