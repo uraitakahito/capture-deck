@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use capture_deck_core::archives::{self, Archive, Conditions, Next, utc_midnight};
+use capture_deck_core::changes;
 use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{self, Form, Preset, Rule};
 use capture_deck_core::crawl::StateKind;
@@ -1571,6 +1572,264 @@ fn リンクの構成の_内訳_木_畳み方_字_組は_capture_workbench_と�
         Screen::Links {
             crawl: id.to_owned(),
             page: Some("42".to_owned()),
+        }
+        .path(),
+    ];
+    assert_eq!(json!(hrefs), workbench["hrefs"]);
+}
+
+#[test]
+fn 変化の_目次_名指し_前後_差分の行_色は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let archive =
+        |id: &str, version: Option<&str>| json!({ "archiveId": id, "browserhiveVersion": version });
+    let page = |url: &str,
+                state: &str,
+                significance: Option<&str>,
+                size: (u64, u64),
+                after: Option<&str>,
+                versions: (Option<&str>, Option<&str>)| {
+        json!({
+            "url": url, "state": state, "added": size.0, "removed": size.1,
+            "hunks": [[" same line", "-old line", "+new line 日本語"], ["+tail", "xodd"]],
+            "significance": significance, "headline": null, "quotes": [],
+            "before": archive(&format!("b-{url}"), versions.0),
+            "after": after.map(|id| archive(id, versions.1)),
+        })
+    };
+    let run = json!({
+        "crawlId": "5b0c0003-6a1e-4000-8000-000000000003", "scheduleId": "5b0c0003", "scheduleName": "n",
+        "startedAt": "2026-12-30T19:05:00.000Z", "scheduledFor": "2026-12-30T19:00:00.000Z",
+        "state": "summarized", "pagesCompared": 9, "pagesChanged": 7, "significance": "content",
+        "headline": "h", "error": null, "restricted": false,
+    });
+    let mut detail = run.clone();
+    detail["pages"] = json!([
+        page(
+            "https://example.com/z",
+            "diffed",
+            Some("minor"),
+            (1, 1),
+            Some("a-z"),
+            (Some("1"), Some("2"))
+        ),
+        page(
+            "https://example.com/big",
+            "diffed",
+            None,
+            (9, 9),
+            Some("a-big"),
+            (Some("1"), Some("1"))
+        ),
+        page(
+            "https://example.com/new",
+            "prev_missing",
+            None,
+            (0, 0),
+            Some("a-new"),
+            (None, Some("1"))
+        ),
+        page(
+            "https://example.com/a",
+            "diffed",
+            Some("content"),
+            (2, 0),
+            Some("a-a"),
+            (Some("1"), None)
+        ),
+        page(
+            "https://example.com/small",
+            "diffed",
+            None,
+            (1, 0),
+            None,
+            (Some("1"), None)
+        ),
+        page(
+            "https://example.com/none",
+            "diffed",
+            Some("none"),
+            (1, 1),
+            Some("a-none"),
+            (Some("2"), Some("3"))
+        ),
+        page(
+            "https://example.com/odd",
+            "diffed",
+            Some("huge"),
+            (5, 5),
+            Some("a-odd"),
+            (None, None)
+        ),
+        page(
+            "https://example.com/日本",
+            "diffed",
+            Some("minor"),
+            (1, 1),
+            Some("a-ja"),
+            (None, None)
+        ),
+    ]);
+    detail["unchanged"] = json!([
+        { "url": "https://example.com/same-b", "before": archive("b-s2", None), "after": archive("a-s2", None) },
+        { "url": "https://example.com/same-a", "before": archive("b-s1", None), "after": null },
+    ]);
+    // 回の変化の様子（一覧の 1 行と同じ形）。
+    let states = json!([
+        null,
+        { "state": "comparing" }, { "state": "no_previous" },
+        { "state": "unchanged", "pagesCompared": 4, "pagesChanged": 0 },
+        { "state": "diffed", "pagesCompared": 4, "pagesChanged": 1 },
+        { "state": "summarizing", "pagesCompared": 4, "pagesChanged": 1 },
+        { "state": "budget_wait", "pagesCompared": 4, "pagesChanged": 1 },
+        { "state": "failed", "pagesCompared": 4, "pagesChanged": 1 },
+        { "state": "summarized", "pagesCompared": 4, "pagesChanged": 1, "significance": "none" },
+        { "state": "summarized", "pagesCompared": 4, "pagesChanged": 1, "significance": "minor" },
+        { "state": "summarized", "pagesCompared": 4, "pagesChanged": 1, "significance": "content" },
+        { "state": "summarized", "pagesCompared": 4, "pagesChanged": 1, "significance": "huge" },
+        { "state": "summarized", "pagesCompared": 4, "pagesChanged": 1, "significance": null, "headline": "h" },
+        { "state": "summarized" }, { "state": "later" },
+    ]);
+    let named = json!([
+        null,
+        "a-z",
+        "a-s2",
+        "b-s1",
+        "gone",
+        "b-https://example.com/small"
+    ]);
+    let quotes = json!(["new", "tail", "same", "odd", "日本語", "gone"]);
+    let refusals = json!([
+        [404, { "message": "Route GET:/api/changes not found", "error": "Not Found" }],
+        [404, { "error": "not found" }], [404, {}], [403, { "error": "forbidden" }], [500, {}],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { detail, states, named, quotes, refusals } = JSON.parse(input);
+        const toc = m.tocOf(detail);
+        const at = (row) => (row === undefined ? null : toc.indexOf(row));
+        const noRoute = m.changesError(404, { message: "Route x", error: "Not Found" });
+        console.log(JSON.stringify({
+          toc: toc.map((row) => [row.id, row.url, row.same, row.kind]),
+          picks: named.map((id) => {
+            const picked = m.pickPage(toc, id ?? undefined);
+            const around = m.neighborsOf(toc, picked.row);
+            return [at(picked.row), picked.missing, at(around.prev), at(around.next), around.index ?? null, around.total];
+          }),
+          kinds: states.map((state) => m.changeOf(state).kind),
+          lines: detail.pages[0].hunks.map((hunk) => m.hunkLines(hunk).map((line) => [line.sign, line.text])),
+          quotes: quotes.map((quote) => {
+            const found = m.quoteLineOf(detail.pages[0].hunks, quote);
+            return found === undefined ? null : [found.hunk, found.line];
+          }),
+          versions: detail.pages.map((page) => m.versionNote(page)),
+          noRoute: refusals.map(([status, body]) => m.changesError(status, body) === noRoute),
+          paths: [m.CHANGES_PATH, m.changeDetailPath("c-1")],
+          hrefs: [m.changesHref("c-1"), m.changesHref("c-1", "p-1")],
+        }));
+    "#;
+    let input = json!({ "detail": detail, "states": states, "named": named, "quotes": quotes, "refusals": refusals });
+    let workbench = node(&dir, "changes.js", script, &input);
+
+    let read = changes::detail(&detail.to_string()).expect("回を読める");
+    let toc = changes::toc(&read);
+    let rows: Vec<Value> = toc
+        .iter()
+        .map(|row| json!([row.id, row.url, row.same(), row.mark.kind().word()]))
+        .collect();
+    assert_eq!(json!(rows), workbench["toc"]);
+    let picks: Vec<Value> = named
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|id| {
+            let (at, missing) = changes::pick(&toc, id.as_str());
+            let around = changes::neighbors(&toc, at);
+            json!([
+                at,
+                missing,
+                around.prev,
+                around.next,
+                around.index,
+                around.total
+            ])
+        })
+        .collect();
+    assert_eq!(json!(picks), workbench["picks"]);
+    // 名指しの在る時・無い時・「同じ」を開いた時が、入っている。
+    assert!(picks.iter().any(|pick| pick[1] == true));
+    assert!(
+        picks
+            .iter()
+            .any(|pick| pick[4].is_null() && !pick[0].is_null())
+    );
+
+    let kinds: Vec<&str> = states
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|state| changes::Change::read(Some(state)).map_or("", |change| change.kind().word()))
+        .collect();
+    assert_eq!(json!(kinds), workbench["kinds"]);
+    let lines: Vec<Vec<Value>> = read.pages[0]
+        .hunks
+        .iter()
+        .map(|hunk| {
+            hunk.iter()
+                .map(|line| {
+                    let (sign, text) = changes::hunk_line(line);
+                    json!([sign.to_string(), text])
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(json!(lines), workbench["lines"]);
+    let found: Vec<Value> = quotes
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(
+            |quote| match changes::quote_line(&read.pages[0].hunks, quote.as_str().expect("字")) {
+                Some((hunk, line)) => json!([hunk, line]),
+                None => Value::Null,
+            },
+        )
+        .collect();
+    assert_eq!(json!(found), workbench["quotes"]);
+    let versions: Vec<String> = read
+        .pages
+        .iter()
+        .map(|page| {
+            page.versions().map_or_else(String::new, |(before, after)| {
+                format!("BrowserHive {before} → {after}")
+            })
+        })
+        .collect();
+    assert_eq!(json!(versions), workbench["versions"]);
+    let no_route: Vec<bool> = refusals
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|pair| {
+            let status = u16::try_from(pair[0].as_u64().expect("数")).expect("数");
+            changes::no_route(status, &pair[1].to_string())
+        })
+        .collect();
+    assert_eq!(json!(no_route), workbench["noRoute"]);
+    assert_eq!(
+        json!([changes::LIST_PATH, changes::detail_path("c-1")]),
+        workbench["paths"]
+    );
+    let hrefs = [
+        Screen::Changes {
+            crawl: Some("c-1".to_owned()),
+            page: None,
+        }
+        .path(),
+        Screen::Changes {
+            crawl: Some("c-1".to_owned()),
+            page: Some("p-1".to_owned()),
         }
         .path(),
     ];

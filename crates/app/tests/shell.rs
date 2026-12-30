@@ -5549,3 +5549,252 @@ fn 規則の表の_当てる物の欄は_字が読める幅を持つ() {
     assert_eq!(widths.len(), 1, "{widths:?}");
     assert!(widths[0] >= 290.0, "{widths:?}");
 }
+
+/// 変化の一覧の答え（新しい順に 2 回: 要約つき・要約が失敗）。
+fn change_runs_json() -> String {
+    serde_json::json!({ "runs": [
+        { "crawlId": LINKS_CRAWL, "scheduleId": "5b0c0003-6a1e", "scheduleName": "毎朝", "startedAt": "2026-12-30T19:05:00.000Z",
+          "scheduledFor": "2026-12-30T19:00:00.000Z", "state": "summarized", "pagesCompared": 9, "pagesChanged": 3,
+          "significance": "content", "headline": "回の 1 行", "error": null, "restricted": false },
+        { "crawlId": "5b0c0003-6a1e-4000-8000-000000000009", "scheduleId": "5b0c0003-6a1e", "scheduleName": null,
+          "startedAt": "2026-12-29T19:00:20.000Z", "scheduledFor": "2026-12-29T19:00:00.000Z", "state": "failed",
+          "pagesCompared": 9, "pagesChanged": 1, "significance": null, "headline": null, "error": "claude failed", "restricted": true },
+    ] })
+    .to_string()
+}
+
+/// 回 1 本の変化の答え: 違ったページ 3 つ（中身の変化・要約の無い差分・前の回に無い）と、同じページ 1 つ。
+fn change_detail_json() -> String {
+    let archive = |id: &str, version: &str| serde_json::json!({ "archiveId": id, "browserhiveVersion": version });
+    serde_json::json!({
+        "crawlId": LINKS_CRAWL, "scheduleId": "5b0c0003-6a1e", "scheduleName": "毎朝",
+        "startedAt": "2026-12-30T19:05:00.000Z", "scheduledFor": "2026-12-30T19:00:00.000Z",
+        "prev": { "crawlId": "c-0", "startedAt": "2026-12-29T19:00:10.000Z", "scheduledFor": null },
+        "state": "summarized", "pagesCompared": 9, "pagesChanged": 3,
+        "significance": "content", "headline": "回の 1 行", "error": null, "restricted": true,
+        "summary": { "model": "claude-x", "promptVersion": 3, "usd": 0.0123 },
+        "pages": [
+            { "url": "https://example.com/plain", "state": "diffed", "added": 1, "removed": 0,
+              "hunks": [[" keep", "+only diff"]], "significance": null, "headline": null, "quotes": [],
+              "before": archive("a0000000-0000-4000-8000-000000000001", "35.1.2"),
+              "after": archive("a0000000-0000-4000-8000-000000000002", "35.1.2") },
+            { "url": "https://example.com/top", "state": "diffed", "added": 2, "removed": 1,
+              "hunks": [[" same", "-old headline", "+new headline"], ["+tail line"]],
+              "significance": "content", "headline": "見出しが替わった",
+              "quotes": [{ "text": "new headline", "verified": true }, { "text": "not there", "verified": false }],
+              "before": archive("a0000000-0000-4000-8000-000000000003", "35.1.1"),
+              "after": archive("a0000000-0000-4000-8000-000000000004", "35.1.2") },
+            { "url": "https://example.com/new", "state": "prev_missing", "added": 0, "removed": 0, "hunks": [],
+              "significance": null, "headline": null, "quotes": [], "before": null,
+              "after": archive("a0000000-0000-4000-8000-000000000005", "35.1.2") },
+        ],
+        "unchanged": [
+            { "url": "https://example.com/about", "before": archive("a0000000-0000-4000-8000-000000000006", "35.1.2"),
+              "after": archive("a0000000-0000-4000-8000-000000000007", "35.1.2") },
+        ],
+    })
+    .to_string()
+}
+
+/// 変化の画面の、読みの頼み（何の読みか・番号・行き先）。
+fn change_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| matches!(topic, Topic::Changes | Topic::Change))
+        .collect()
+}
+
+/// 回 1 本の変化を、`tail`（空か、`/<今回の WACZ の id>`）で開き、読み終えた形。
+fn change_ready(tail: &str) -> App {
+    let mut app = signed_in_at(&format!("/changes/{LINKS_CRAWL}{tail}"), ME_EDITOR);
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, Topic::Change);
+    assert_eq!(asked[0].2, format!("/api/crawls/{LINKS_CRAWL}/changes"));
+    app.tell(read_answer(
+        Topic::Change,
+        asked[0].1,
+        Ok(change_detail_json()),
+    ));
+    app
+}
+
+#[test]
+fn 変化の一覧は_回ごとに_時刻と変化と_claude_の_1_行を出し_回を開ける() {
+    let mut app = signed_in_at("/changes", ME_EDITOR);
+    assert_eq!(app.status()["screen"], "changes");
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].0, asked[0].2.as_str()),
+        (Topic::Changes, "/api/changes")
+    );
+    app.tell(read_answer(
+        Topic::Changes,
+        asked[0].1,
+        Ok(change_runs_json()),
+    ));
+    assert_eq!(app.status()["changes"], "2");
+    let mut shown = harness(app);
+    // Claude の字の列は、証拠ではない、と言う。
+    shown.get_by_label("Claude の 1 行（証拠ではない）");
+    shown.get_by_label("毎朝");
+    // 名の無い予定は、id の頭 8 字。1 分以上遅れた回は、本来の時刻と遅れを添える（試験の暦は UTC）。
+    shown.get_by_label("5b0c0003");
+    shown.get_by_label("12-30 19:05Z（本来 12-30 19:00Z・5 分遅れ）");
+    shown.get_by_label("12-29 19:00Z");
+    shown.get_by_label("中身の変化（3 / 9 ページ）");
+    shown.get_by_label("回の 1 行");
+    shown.get_by_label("（閲覧権限のない WACZ を含む回）");
+    // 時刻から、その回の変化へ移る。
+    shown.state_mut().take_effects();
+    shown
+        .get_by_label("12-30 19:05Z（本来 12-30 19:00Z・5 分遅れ）")
+        .click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert!(
+        effects.contains(&Effect::Visit(format!("/changes/{LINKS_CRAWL}?view=table"))),
+        "{effects:?}"
+    );
+    assert_eq!(shown.state().status()["screen"], "change");
+
+    // 比べた回が無い。
+    let mut app = signed_in_at("/changes", ME_EDITOR);
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Changes,
+        asked[0].1,
+        Ok(r#"{"runs":[]}"#.to_owned()),
+    ));
+    assert!(
+        harness(app)
+            .query_by_label_contains("まだ比べた回がありません")
+            .is_some()
+    );
+}
+
+#[test]
+fn 回の変化は_目次と_1_ページの差分を出し_引用の行を示す() {
+    let app = change_ready("");
+    assert_eq!(app.status()["change"], "3");
+    let mut shown = harness(app);
+    // 頭: 予定・今回と前の回・回の変化・Claude の 1 行と要約の出どころ（証拠ではない、と言う）。
+    shown.get_by_label("今回 12-30 19:05Z（本来 12-30 19:00Z・5 分遅れ） ・ 前の回 12-29 19:00Z");
+    shown.get_by_label("Claude の 1 行（証拠ではない）: 回の 1 行");
+    shown.get_by_label("Claude の要約（証拠ではない）・claude-x・3・$0.0123");
+    shown.get_by_label("閲覧権限のない WACZ を含むページは出していません。");
+    shown.get_by_label("目次（比べた 9 ページ）");
+    // 名指しが無ければ、目次の先頭（中身の変化）を出す。
+    shown.get_by_label("1 / 3");
+    shown.get_by_label("足した行 2 ・ 消した行 1 ・ BrowserHive 35.1.1 → 35.1.2");
+    shown.get_by_label("Claude の 1 行（証拠ではない）: 見出しが替わった");
+    for line in ["  same", "- old headline", "+ new headline", "+ tail line"] {
+        shown.get_by_label(line);
+    }
+    // 差分に在る引用だけ、押せる。押すと、その行を示す。
+    shown.get_by_label("「not there」（差分に無い）");
+    shown.get_by_label("「new headline」").click();
+    shown.run_steps(3);
+    shown.get_by_label("+ new headline");
+    // 次のページへ（URL に、今回の WACZ の id を書く。回は、読み直さない）。
+    shown.state_mut().take_effects();
+    shown.get_by_label("次のページ →").click();
+    shown.run_steps(3);
+    let effects = taken(shown.state_mut());
+    assert_eq!(
+        effects,
+        [Effect::Visit(format!(
+            "/changes/{LINKS_CRAWL}/a0000000-0000-4000-8000-000000000002?view=table"
+        ))]
+    );
+    shown.get_by_label("2 / 3");
+    shown.get_by_label("+ only diff");
+    shown.get_by_label("足した行 1 ・ 消した行 0");
+    // 前の取り込みから、アーカイブの画面へ移れる。
+    shown.get_by_label("前の取り込み").click();
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["screen"], "archive");
+}
+
+#[test]
+fn 回の変化は_url_のページを開き_無いページ_同じページ_前の回に無いページを_そう言う() {
+    // 前の回に無いページ。
+    let shown = harness(change_ready("/a0000000-0000-4000-8000-000000000005"));
+    shown.get_by_label("3 / 3");
+    shown.get_by_label("前の回の WACZ が保管庫に無く、差分を作れませんでした。");
+    // 同じだったページは、番号が無い。
+    let shown = harness(change_ready("/a0000000-0000-4000-8000-000000000007"));
+    assert!(
+        shown
+            .query_by_label_contains("前の回と同じ文字でした")
+            .is_some()
+    );
+    assert!(shown.query_by_label("1 / 3").is_none());
+    // 名指したページが、この回に無い: 先頭を出して、そう言う。
+    let shown = harness(change_ready("/a0000000-0000-4000-8000-0000000000ff"));
+    shown.get_by_label("名指したページはこの回にありません。先頭のページを出しています。");
+    shown.get_by_label("1 / 3");
+}
+
+#[test]
+fn 変化を読めない時は_訳を言い_定期実行の回から_その回の変化へ移れる() {
+    // 変化の道が無い capture-ledger。
+    let mut app = signed_in_at("/changes", ME_EDITOR);
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Changes,
+        asked[0].1,
+        refused_with(
+            404,
+            r#"{"message":"Route GET:/api/changes not found","error":"Not Found"}"#,
+        ),
+    ));
+    assert_eq!(app.status()["changes"], "failed");
+    harness(app).get_by_label(
+        "変化を読めません: この capture-ledger は前回からの変化を返しません（v0.93.0 より前）",
+    );
+    // その回が無い・見られない。
+    let mut app = signed_in_at(&format!("/changes/{LINKS_CRAWL}"), ME_EDITOR);
+    app.tick(1.0);
+    let asked = change_reads(&mut app);
+    app.tell(read_answer(
+        Topic::Change,
+        asked[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    harness(app).get_by_label("変化を読めません: 404 — not found");
+    // 回を替えた後に届いた、前の回の答えは、出さない。
+    let other = "5b0c0003-6a1e-4000-8000-000000000009";
+    let mut app = signed_in_at(&format!("/changes/{LINKS_CRAWL}"), ME_EDITOR);
+    app.tick(1.0);
+    let first = change_reads(&mut app);
+    app.open(&format!("/changes/{other}"), "?view=table");
+    app.tick(2.0);
+    let second = change_reads(&mut app);
+    assert_eq!(second[0].2, format!("/api/crawls/{other}/changes"));
+    app.tell(read_answer(
+        Topic::Change,
+        first[0].1,
+        Ok(change_detail_json()),
+    ));
+    assert_eq!(app.status()["change"], "asking");
+
+    // 作り物のデータ: 一覧と、頭の回を読める。
+    let open = |path: &str| {
+        let mut app = App::new(Lang::Ja, path, "?view=table");
+        app.tell(Answer::Health(Ok(
+            r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+        )));
+        app.tick(1.0);
+        app
+    };
+    assert_eq!(open("/changes").status()["changes"], "3");
+    let sample = open("/changes/00000000-0000-4000-8000-000000000103");
+    assert_eq!(sample.status()["change"], "3");
+    harness(sample).get_by_label("作り物のデータ（作り物の変化を出す）");
+}

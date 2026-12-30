@@ -288,7 +288,20 @@ fn line(ui: &mut Ui, lang: Lang, palette: &Palette, run: &Run, env: Env, acts: &
     }
     match &run.change {
         Some(change) => {
-            let said = ui.label(small(&text::change(lang, change)));
+            // 変化の字から、その回の変化の画面へ移る（URL に書ける形の時だけ）。
+            let name = small(&text::change(lang, change));
+            let said = if is_id(&run.crawl) {
+                let said = ui.link(name);
+                if said.clicked() {
+                    acts.go = Some(Screen::Changes {
+                        crawl: Some(run.crawl.clone()),
+                        page: None,
+                    });
+                }
+                said
+            } else {
+                ui.label(name)
+            };
             if let Some(headline) = &change.headline {
                 said.on_hover_text(headline);
             }

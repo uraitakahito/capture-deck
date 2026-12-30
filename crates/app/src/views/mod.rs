@@ -1,5 +1,6 @@
 //! 3 つの見せ方。どれも、同じデータ（[`Data`]）を描く。
 pub mod archives;
+pub mod changes;
 pub mod check;
 pub mod deck;
 pub mod exemptions;

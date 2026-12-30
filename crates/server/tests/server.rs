@@ -170,6 +170,9 @@ async fn 画面の_path_には_html_を_csp_付きで返す() {
         "/schedules",
         "/links/5b0c0003-6a1e-4000-8000-000000000003",
         "/links/5b0c0003-6a1e-4000-8000-000000000003/42",
+        "/changes",
+        "/changes/5b0c0003-6a1e-4000-8000-000000000003",
+        "/changes/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004",
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -268,6 +271,9 @@ async fn 知らない_path_は_404() {
         "/links/",
         "/links/5b0c0003-6a1e-4000-8000-000000000003/x",
         "/links/5b0c0003-6a1e-4000-8000-000000000003/42/more",
+        "/changes/",
+        "/changes/a.b",
+        "/changes/5b0c0003-6a1e-4000-8000-000000000003/a/b",
         "/static/",
         "/static/no.js",
         "/static/../Cargo.toml",

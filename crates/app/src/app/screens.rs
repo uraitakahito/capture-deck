@@ -7,6 +7,7 @@
 //!
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
+pub mod changes;
 pub mod exemptions;
 pub mod links;
 pub mod schedules;
@@ -35,6 +36,10 @@ pub enum Topic {
     Links,
     /// 1 ページの、出入りのリンク（`GET /api/crawls/<id>/links/<ページ>`）。
     LinksPage,
+    /// 前回からの変化の、回の一覧（`GET /api/changes`）。
+    Changes,
+    /// 前回からの変化の、回 1 本（`GET /api/crawls/<id>/changes`）。
+    Change,
 }
 
 /// 画面が読む先。
@@ -163,6 +168,7 @@ pub struct Screens {
     pub exemptions: exemptions::Exemptions,
     pub schedules: schedules::Schedules,
     pub links: links::Links,
+    pub changes: changes::Changes,
 }
 
 #[cfg(test)]

@@ -8,8 +8,8 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, links, page_color, schedules,
-    search, start, state_color,
+    CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, links, page_color,
+    schedules, search, start, state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -27,6 +27,9 @@ pub fn show(
     let now_ms = panes.crawl.now_ms;
     let trouble = capture_deck_core::schedules::trouble_count(panes.screens.schedules.rows());
     let schedules_tab = text::tab_schedules(lang, trouble);
+    // 変化のタブには、直近の回の要約が止まった予定の数を付ける。
+    let stalled = capture_deck_core::schedules::stalled_count(panes.screens.schedules.rows());
+    let changes_tab = text::tab_changes(lang, stalled);
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
     Panel::top("table-tabs").show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -54,6 +57,14 @@ pub fn show(
                     schedules_tab.as_str(),
                     Screen::Schedules,
                     matches!(screen, Screen::Schedules),
+                ),
+                (
+                    changes_tab.as_str(),
+                    Screen::Changes {
+                        crawl: None,
+                        page: None,
+                    },
+                    matches!(screen, Screen::Changes { .. }),
                 ),
                 (
                     text::tab_search(lang),
@@ -125,6 +136,19 @@ pub fn show(
         Screen::Exemptions(_) => {
             let (screens, env) = (panes.screens, (panes.source, panes.offset));
             exemptions::show(ui, lang, palette, &mut screens.exemptions, env, &mut acts);
+        }
+        Screen::Changes { crawl, .. } => {
+            let (screens, env) = (panes.screens, (panes.source, panes.offset));
+            let crawl = crawl.as_deref();
+            changes::show(
+                ui,
+                lang,
+                palette,
+                crawl,
+                &mut screens.changes,
+                env,
+                &mut acts,
+            );
         }
         Screen::Links { crawl, .. } => {
             let listed = data.crawls.iter().find(|each| each.key == *crawl);

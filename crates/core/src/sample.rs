@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成・変化）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -271,8 +271,111 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/robots-exemptions" => Some(exemptions_answer()),
         "/api/me" => Some(me_answer()),
         "/api/schedules" => Some(schedules_answer()),
-        _ => links_answer(path),
+        "/api/changes" => Some(changes_answer()),
+        _ => links_answer(path).or_else(|| change_answer(path)),
     }
+}
+
+/// 作り物の、変化の一覧の 1 行（回 `n`。`day` は、12 月の日）。
+fn change_run(
+    n: usize,
+    day: u32,
+    state: &str,
+    changed: u32,
+    significance: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "crawlId": id(100 + n),
+        "scheduleId": id(201),
+        "scheduleName": "news.example.jp（毎日）",
+        "startedAt": format!("2026-12-{day:02}T19:0{n}:10.000Z"),
+        "scheduledFor": format!("2026-12-{day:02}T19:00:00.000Z"),
+        "prev": { "crawlId": id(99 + n), "startedAt": format!("2026-12-{:02}T19:00:10.000Z", day - 1), "scheduledFor": null },
+        "state": state,
+        "pagesCompared": 40,
+        "pagesChanged": changed,
+        "significance": significance,
+        "headline": significance.map(|_| "作り物の要約の 1 行（Claude の読みで、証拠ではない）"),
+        "error": null,
+        "restricted": false,
+    })
+}
+
+/// 作り物の、変化の一覧（新しい順に 3 回: 要約つき・変化なし・要約なしの差分）。
+fn changes_answer() -> String {
+    serde_json::json!({ "runs": [
+        change_run(3, 29, "summarized", 3, Some("content")),
+        change_run(2, 28, "unchanged", 0, None),
+        change_run(1, 27, "diffed", 2, None),
+    ] })
+    .to_string()
+}
+
+/// 作り物の、回 1 本の変化（`/api/crawls/<id>/changes`）。在るのは、[`changes_answer`] の頭の回だけ。
+fn change_answer(path: &str) -> Option<String> {
+    let crawl = id(103);
+    if path != format!("/api/crawls/{crawl}/changes") {
+        return None;
+    }
+    let archive = |n: usize, version: &str| {
+        serde_json::json!({
+            "archiveId": id(300 + n), "objectKey": format!("sample/{n}.wacz"),
+            "sourceUrl": "https://news.example.jp/", "capturedAt": "2026-12-29T19:03:20.000Z",
+            "browserhiveVersion": version,
+        })
+    };
+    let page = |n: usize,
+                path: &str,
+                significance: Option<&str>,
+                hunks: serde_json::Value,
+                quotes: serde_json::Value| {
+        serde_json::json!({
+            "url": format!("https://news.example.jp{path}"), "stage": null, "state": "diffed",
+            "added": 2, "removed": 1, "hunks": hunks,
+            "significance": significance,
+            "headline": significance.map(|_| "見出しが差し替わった（作り物の 1 行）"),
+            "quotes": quotes,
+            "before": archive(n, "35.1.1"), "after": archive(n + 10, "35.1.2"),
+        })
+    };
+    let mut body = change_run(3, 29, "summarized", 3, Some("content"));
+    body["summary"] =
+        serde_json::json!({ "model": "claude-sample", "promptVersion": 3, "usd": 0.0123 });
+    body["pages"] = serde_json::json!([
+        page(
+            1,
+            "/",
+            Some("content"),
+            serde_json::json!([
+                [
+                    " 作り物のニュース",
+                    "-きのうの見出し",
+                    "+きょうの見出し",
+                    "+速報: 作り物の出来事"
+                ],
+                [" フッター", "-© 2026", "+© 2026 news.example.jp"]
+            ]),
+            serde_json::json!([{ "text": "きょうの見出し", "verified": true }, { "text": "差分に無い字", "verified": false }])
+        ),
+        page(
+            2,
+            "/world/",
+            Some("minor"),
+            serde_json::json!([[" 世界", "-12 件", "+13 件", "+新しい記事の題"]]),
+            serde_json::json!([{ "text": "13 件", "verified": true }])
+        ),
+        page(
+            3,
+            "/tech/",
+            None,
+            serde_json::json!([[" 技術", "-古い行", "+新しい行", "+もう 1 行"]]),
+            serde_json::json!([])
+        ),
+    ]);
+    body["unchanged"] = serde_json::json!([
+        { "url": "https://news.example.jp/about", "stage": null, "before": archive(4, "35.1.2"), "after": archive(14, "35.1.2") },
+    ]);
+    Some(body.to_string())
 }
 
 /// 作り物の、リンクの構成の答え（`/api/crawls/<id>/links` と、`…/links/<ページ>`）。在るのは、走っているクロール

@@ -943,6 +943,128 @@ pub fn significance_text(
     }
 }
 
+/// タブ: 変化。`stalled` は、直近の回の要約が止まった予定の数（0 なら、付けない）。
+pub fn tab_changes(lang: Lang, stalled: usize) -> String {
+    let name = t(lang, "変化", "Changes");
+    if stalled == 0 {
+        name.to_owned()
+    } else {
+        format!("{name} ({stalled})")
+    }
+}
+
+/// 変化: capture-ledger に、変化の道が無い（古い capture-ledger）。
+pub fn changes_no_route(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "この capture-ledger は前回からの変化を返しません（v0.93.0 より前）",
+        "This capture-ledger does not return the changes since the previous run (before v0.93.0)",
+    )
+}
+
+/// 変化: 読めなかった。
+pub fn changes_unreadable(lang: Lang, said: &str) -> String {
+    match lang {
+        Lang::Ja => format!("変化を読めません: {said}"),
+        Lang::En => format!("Cannot read the changes: {said}"),
+    }
+}
+
+/// 変化: 回の時刻の字。始まった時刻で言い、本来の時刻から 1 分以上遅れた回にだけ、本来の時刻と遅れを添える。
+pub fn change_run_time(lang: Lang, started: &str, late: Option<(&str, &str)>) -> String {
+    match (lang, late) {
+        (_, None) => started.to_owned(),
+        (Lang::Ja, Some((due, delay))) => format!("{started}（本来 {due}・{delay}）"),
+        (Lang::En, Some((due, delay))) => format!("{started} (due {due} · {delay})"),
+    }
+}
+
+/// 変化: 目次の行の印の字。
+pub fn change_mark(lang: Lang, mark: &capture_deck_core::changes::Mark) -> String {
+    use capture_deck_core::changes::Mark;
+    match mark {
+        Mark::PrevMissing => t(lang, "差分を作れなかった", "Diff could not be built").to_owned(),
+        Mark::DiffOnly => t(lang, "差分あり（要約なし）", "Diff, no summary").to_owned(),
+        Mark::Significance(significance) => significance_text(lang, significance),
+        Mark::Same => t(lang, "同じ", "The same").to_owned(),
+    }
+}
+
+/// 変化: 要約の出どころの 1 行。**必ず**「証拠ではない」と言う。
+pub fn change_summary(lang: Lang, summary: Option<&capture_deck_core::changes::Summary>) -> String {
+    match (lang, summary) {
+        (_, None) => t(
+            lang,
+            "要約はありません（差分だけ）",
+            "No summary (diff only)",
+        )
+        .to_owned(),
+        (Lang::Ja, Some(summary)) => format!(
+            "Claude の要約（証拠ではない）・{}・{}・${:.4}",
+            summary.model, summary.prompt_version, summary.usd
+        ),
+        (Lang::En, Some(summary)) => format!(
+            "Claude's summary (not evidence) · {} · {} · ${:.4}",
+            summary.model, summary.prompt_version, summary.usd
+        ),
+    }
+}
+
+/// 変化: ページの Claude の 1 行。**必ず**「証拠ではない」と言う。
+pub fn change_claude_line(lang: Lang, headline: &str) -> String {
+    match lang {
+        Lang::Ja => format!("Claude の 1 行（証拠ではない）: {headline}"),
+        Lang::En => format!("Claude's line (not evidence): {headline}"),
+    }
+}
+
+/// 変化: 足した行と、消した行の数。`note` は、BrowserHive の版の違い（在れば）。
+pub fn change_lines(lang: Lang, added: u64, removed: u64, note: Option<(&str, &str)>) -> String {
+    let lines = match lang {
+        Lang::Ja => format!("足した行 {added} ・ 消した行 {removed}"),
+        Lang::En => {
+            let s = |n: u64| if n == 1 { "" } else { "s" };
+            format!(
+                "{added} line{} added · {removed} line{} removed",
+                s(added),
+                s(removed)
+            )
+        }
+    };
+    match note {
+        Some((before, after)) => format!("{lines} ・ BrowserHive {before} → {after}"),
+        None => lines,
+    }
+}
+
+/// 変化: 回の頭の、今回と前の回の時刻。
+pub fn change_runs(lang: Lang, now: &str, prev: Option<&str>) -> String {
+    match (lang, prev) {
+        (Lang::Ja, Some(prev)) => format!("今回 {now} ・ 前の回 {prev}"),
+        (Lang::Ja, None) => format!("今回 {now}"),
+        (Lang::En, Some(prev)) => format!("This run {now} · Previous run {prev}"),
+        (Lang::En, None) => format!("This run {now}"),
+    }
+}
+
+/// 変化: 引用のボタンの字。`found` は、差分の行に、その字が在るか。
+pub fn change_quote(lang: Lang, text: &str, found: bool) -> String {
+    match (lang, found) {
+        (Lang::Ja, true) => format!("「{text}」"),
+        (Lang::Ja, false) => format!("「{text}」（差分に無い）"),
+        (Lang::En, true) => format!("\"{text}\""),
+        (Lang::En, false) => format!("\"{text}\" (not in the diff)"),
+    }
+}
+
+/// 変化: 目次の題。`compared` は、比べたページの数。
+pub fn change_toc(lang: Lang, compared: u64) -> String {
+    match lang {
+        Lang::Ja => format!("目次（比べた {compared} ページ）"),
+        Lang::En => format!("Pages ({compared} compared)"),
+    }
+}
+
 /// 新しいクロール: 規則の行の、欄とボタンの説明（「2 行目を上へ移す」）。
 pub fn rule_row(lang: Lang, n: usize, what: &str) -> String {
     match lang {
