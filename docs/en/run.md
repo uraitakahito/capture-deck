@@ -11,11 +11,11 @@ The screen draws on a single canvas with WebGPU or WebGL2. **In a browser that h
 
 | Browser | What the tests saw |
 |---|---|
-| Chrome (Chromium) | Starts and draws (without a GPU it still draws WebGL2 in software) |
-| Firefox | Starts and draws on a machine with a GPU. **Where there is no GPU and Firefox has WebGL turned off, it does not start** |
+| Chrome (Chromium) | In the tests it starts and draws when launched with flags that make it draw WebGL2 without a GPU. Whether Chrome without those flags draws on a machine with no GPU has not been tested |
+| Firefox | Starts and draws wherever WebGL2 works (on a machine with a GPU, and without one when WebGL is drawn in software). **Where Firefox has WebGL turned off (headless on a machine with no GPU, for example), it does not start** |
 | Safari | The test build of the same engine (WebKit) starts and draws. Safari itself has not been tested |
 
-Sound ([Settings](settings.md)) plays only after you have pressed the screen once, because browsers block sound before that.
+Browsers block sound until you have pressed something on the page, so right after opening a URL with sound on ([Settings](settings.md)), nothing plays until you press the screen once or hit a key.
 
 ## Start
 
