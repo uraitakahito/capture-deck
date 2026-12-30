@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::check::{Entry, Severity};
 use crate::command::form_encode;
 use crate::ledger::Unreadable;
+use crate::number::to_fixed;
 use crate::screen::is_id;
 
 /// 行・レコードの窓の大きさ（1 度に読む数）。
@@ -220,11 +221,11 @@ pub fn format_bytes(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
     } else if size < KIB * KIB {
-        format!("{:.1} KiB", size / KIB)
+        format!("{} KiB", to_fixed(size / KIB, 1))
     } else if size < KIB * KIB * KIB {
-        format!("{:.1} MiB", size / KIB / KIB)
+        format!("{} MiB", to_fixed(size / KIB / KIB, 1))
     } else {
-        format!("{:.1} GiB", size / KIB / KIB / KIB)
+        format!("{} GiB", to_fixed(size / KIB / KIB / KIB, 1))
     }
 }
 
@@ -649,6 +650,8 @@ mod tests {
             (0, "0 B"),
             (1023, "1023 B"),
             (1024, "1.0 KiB"),
+            // ちょうど半分（1.25）は、大きい方へ（capture-workbench の `toFixed` と同じ）。
+            (1280, "1.3 KiB"),
             (1536, "1.5 KiB"),
             (1_048_576, "1.0 MiB"),
             (5_000_000, "4.8 MiB"),

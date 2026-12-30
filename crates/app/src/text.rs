@@ -1,4 +1,5 @@
 //! 画面の字（日本語と英語）。字が少ないので、表に直に持つ。
+use capture_deck_core::number::to_fixed;
 use capture_deck_core::view::View;
 
 use crate::app::Trouble;
@@ -1000,12 +1001,16 @@ pub fn change_summary(lang: Lang, summary: Option<&capture_deck_core::changes::S
         )
         .to_owned(),
         (Lang::Ja, Some(summary)) => format!(
-            "Claude の要約（証拠ではない）・{}・{}・${:.4}",
-            summary.model, summary.prompt_version, summary.usd
+            "Claude の要約（証拠ではない）・{}・{}・${}",
+            summary.model,
+            summary.prompt_version,
+            to_fixed(summary.usd, 4)
         ),
         (Lang::En, Some(summary)) => format!(
-            "Claude's summary (not evidence) · {} · {} · ${:.4}",
-            summary.model, summary.prompt_version, summary.usd
+            "Claude's summary (not evidence) · {} · {} · ${}",
+            summary.model,
+            summary.prompt_version,
+            to_fixed(summary.usd, 4)
         ),
     }
 }
@@ -1209,12 +1214,13 @@ pub fn history_summary_refused(
     budget: Option<(f64, f64)>,
 ) -> String {
     let said = said.unwrap_or(t(lang, "訳の文なし", "no reason given"));
+    let budget = budget.map(|(spent, limit)| (to_fixed(spent, 4), limit));
     match (lang, budget) {
-        (Lang::Ja, Some((spent, limit))) => format!(
-            "{status} — {said}（この月 ${spent:.4}・上限 ${limit}。Claude は呼んでいません）"
-        ),
+        (Lang::Ja, Some((spent, limit))) => {
+            format!("{status} — {said}（この月 ${spent}・上限 ${limit}。Claude は呼んでいません）")
+        }
         (Lang::En, Some((spent, limit))) => format!(
-            "{status} — {said} (this month ${spent:.4}, limit ${limit}; Claude was not called)"
+            "{status} — {said} (this month ${spent}, limit ${limit}; Claude was not called)"
         ),
         (_, None) => format!("{status} — {said}"),
     }

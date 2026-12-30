@@ -25,6 +25,7 @@ pub mod exemptions;
 pub mod history;
 pub mod ledger;
 pub mod links;
+pub mod number;
 pub mod reading;
 pub mod ring;
 pub mod sample;
