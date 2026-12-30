@@ -5534,3 +5534,18 @@ fn コマンドの行で_規則と_user_agent_を書ける() {
     assert_eq!(starts(&mut app), []);
     harness(app).get_by_label("--follow の後ろに、字が無い");
 }
+
+#[test]
+fn 規則の表の_当てる物の欄は_字が読める幅を持つ() {
+    // 表（Grid）の中の欄は、幅の下限を決めないと、数字ぶんの幅のまま、広がらなかった（v0.6.0）。
+    let mut app = ready_to_start();
+    app.fill(form_of("https://example.com/", true));
+    let shown = harness(app);
+    let widths: Vec<f32> = shown
+        .query_all_by_role(egui::accesskit::Role::TextInput)
+        .filter(|node| node.value().as_deref() == Some("same-host"))
+        .map(|node| node.rect().width())
+        .collect();
+    assert_eq!(widths.len(), 1, "{widths:?}");
+    assert!(widths[0] >= 290.0, "{widths:?}");
+}
