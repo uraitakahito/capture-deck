@@ -3007,6 +3007,13 @@ fn url_の_pick_は_画面を開いた後の_見るクロールのページで�
     let named_other = App::new(Lang::Ja, &format!("/crawls/{other}"), search);
     assert_eq!(named_other.status()["watched"], other_id);
     assert_eq!(named_other.status()["picked"], "");
+    // 一覧に無い id を名指したら、選ばない（見ているのは一覧の頭だが、URL の言うクロールのページではない）。
+    let unknown = App::new(Lang::Ja, "/crawls/unknown", search);
+    assert_eq!(
+        unknown.status()["watched"],
+        capture_deck_core::sample::crawls()[0].id
+    );
+    assert_eq!(unknown.status()["picked"], "");
     // ページを描かない画面（表だけが持つ画面）では、選ばない。
     for path in ["/archives", "/start"] {
         assert_eq!(App::new(Lang::Ja, path, search).status()["picked"], "");
