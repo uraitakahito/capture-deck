@@ -61,6 +61,8 @@ struct Shell {
     moved: Rc<Cell<bool>>,
     /// 描きにかかった時間（秒）の、溜めている合計と回数。
     spent: (f32, u32),
+    /// 音を鳴らす所（初めて押した時か、初めて鳴らす時に作る）。
+    audio: Rc<RefCell<Option<web_sys::AudioContext>>>,
 }
 
 /// 描きにかかった時間の平均を、何回ごとに書くか。
@@ -103,7 +105,10 @@ impl Shell {
             lang,
             moved: Rc::default(),
             spent: (0.0, 0),
+            audio: Rc::default(),
         };
+        // 押した時に、音を鳴らせるようにする。画面が在る間、聞き続ける。
+        hear_unlock(&shell.audio).forget();
         // ブラウザの「戻る」「進む」で URL が替わったら、その画面を開く（受け皿に印を置き、次に描く時に読む）。
         let (moved, ctx) = (shell.moved.clone(), shell.ctx.clone());
         let on_move = Closure::<dyn FnMut()>::new(move || {
@@ -193,6 +198,12 @@ impl Shell {
                 });
                 if let Err(error) = opened {
                     log::error!("絵を開けない: {error:?}");
+                }
+            }
+            // 鳴らせない時（ブラウザが、人の操作の前の音を止めている）は、黙る。
+            Effect::Sound(sound) => {
+                if let Err(error) = play(&self.audio, sound) {
+                    log::warn!("音を鳴らせない: {error:?}");
                 }
             }
             Effect::Go(url) => {
@@ -324,6 +335,19 @@ impl Shell {
         }
     }
 
+    /// 音を入れていない間は、音を鳴らす所を、止めておく（押した時に動かした分。音の出口を、開けたままにしない）。
+    fn rest_audio(&self) {
+        if self.app.sound() {
+            return;
+        }
+        if let Some(audio) = self.audio.borrow().as_ref()
+            && audio.state() == web_sys::AudioContextState::Running
+            && let Err(error) = audio.suspend().map(settle)
+        {
+            log::warn!("音を鳴らす所を止められない: {error:?}");
+        }
+    }
+
     /// 画面の様子を、`<body>` の `data-` に書く（替わった物だけ）。
     fn report(&self) {
         let Some(body) = document().and_then(|document| document.body()) else {
@@ -359,6 +383,7 @@ impl eframe::App for Shell {
         for effect in self.app.take_effects() {
             self.perform(effect);
         }
+        self.rest_audio();
         self.report();
     }
 }
@@ -397,6 +422,114 @@ enum How<'a> {
     PostEmpty,
     /// 本文（JSON）を付けて、書く（POST）。鍵は、付けない。
     PostJson { body: &'a str },
+}
+
+/// 音を鳴らす所を、在れば返し、無ければ作る。
+fn audio_of(
+    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
+) -> Result<web_sys::AudioContext, JsValue> {
+    let mut held = audio.borrow_mut();
+    match held.as_ref() {
+        Some(audio) => Ok(audio.clone()),
+        None => Ok(held.insert(web_sys::AudioContext::new()?).clone()),
+    }
+}
+
+/// `sound` を鳴らす。鳴らす所が、まだ動いていない時（ブラウザが、人の操作を待っている）は、動かすよう頼み、**動いて
+/// から鳴らす**（音を入れた押しの、確かめの音など）。[`SOUND_PATIENCE`] の内に動かなければ、この音は鳴らさない
+/// （後の操作で動いた時に、古い音を鳴らさない）。
+fn play(
+    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
+    sound: capture_deck_core::sound::Sound,
+) -> Result<(), JsValue> {
+    let audio = audio_of(audio)?;
+    if audio.state() == web_sys::AudioContextState::Running {
+        return schedule(&audio, sound);
+    }
+    let asked = js_sys::Date::now();
+    let resumed = JsFuture::from(audio.resume()?);
+    wasm_bindgen_futures::spawn_local(async move {
+        let running = resumed.await.is_ok()
+            && audio.state() == web_sys::AudioContextState::Running
+            && js_sys::Date::now() - asked <= SOUND_PATIENCE;
+        if running && let Err(error) = schedule(&audio, sound) {
+            log::warn!("音を鳴らせない: {error:?}");
+        }
+    });
+    Ok(())
+}
+
+/// 頼んだ事（Promise）の結末を受けて、断りは、黙らせる。受けずに捨てると、断られた時（ページを移る時に、音を鳴らす
+/// 所が閉じた、など）に、ブラウザが「扱われなかった断り」として、誤りに数える。
+fn settle(promise: js_sys::Promise) {
+    // 結末の受け手は、ここで、すぐ付ける（後の回に付けると、その前に断られた時に、間に合わない）。
+    let settled = JsFuture::from(promise);
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = settled.await {
+            log::debug!("音を鳴らす所への頼みが、断られた: {error:?}");
+        }
+    });
+}
+
+/// 鳴らす所が動くのを、待つ長さ（ミリ秒）。これより後に動いても、その音は、もう鳴らさない。
+const SOUND_PATIENCE: f64 = 1000.0;
+
+/// `sound` の音符（[`capture_deck_core::sound::Sound::notes`]）を、sine の音として、今から鳴らす。
+fn schedule(
+    audio: &web_sys::AudioContext,
+    sound: capture_deck_core::sound::Sound,
+) -> Result<(), JsValue> {
+    let now = audio.current_time();
+    for note in sound.notes() {
+        let start = now + note.at;
+        let sine = audio.create_oscillator()?;
+        sine.set_type(web_sys::OscillatorType::Sine);
+        sine.frequency().set_value(note.hz);
+        // 頭と終わりを、滑らかにする（急に鳴らし、急に切ると、ぷつっと言う）。
+        let gain = audio.create_gain()?;
+        let loud = gain.gain();
+        loud.set_value_at_time(0.0001, start)?;
+        loud.exponential_ramp_to_value_at_time(note.peak, start + 0.01)?;
+        loud.exponential_ramp_to_value_at_time(0.0001, start + note.length)?;
+        sine.connect_with_audio_node(&gain)?;
+        gain.connect_with_audio_node(&audio.destination())?;
+        sine.start_with_when(start)?;
+        sine.stop_with_when(start + note.length + 0.02)?;
+    }
+    Ok(())
+}
+
+/// 押した時（`pointerdown`・`keydown`）に、音を鳴らす所を作り、動かすよう頼む。ブラウザ（とくに Safari）は、押した
+/// 時の扱いの中で頼まないと、鳴らさせない事が在るので、次の描きを待たずに、ここで頼む。
+///
+/// **音を入れているかに依らず、頼む**: 「音」を入れる押しの時、殻は、まだ「入れていない」と言う（入れるのは、その
+/// 押しを描く回）。入れていない間に動いた分は、描いた後に、止める（[`Shell::rest_audio`]）。1 度、押した時に動かした
+/// 所は、後からは、押した時でなくても、動かせる。
+fn hear_unlock(audio: &Rc<RefCell<Option<web_sys::AudioContext>>>) -> Closure<dyn FnMut()> {
+    let audio = audio.clone();
+    let listener = Closure::<dyn FnMut()>::new(move || {
+        let resumed = audio_of(&audio).and_then(|audio| {
+            if audio.state() == web_sys::AudioContextState::Running {
+                Ok(())
+            } else {
+                audio.resume().map(settle)
+            }
+        });
+        if let Err(error) = resumed {
+            log::warn!("音を鳴らせるようにできない: {error:?}");
+        }
+    });
+    if let Some(window) = web_sys::window() {
+        let function = listener.as_ref().unchecked_ref();
+        // eframe は、canvas の上の押した事を、先へ伝えないので、伝わる前（capture の段）に聞く。
+        for kind in ["pointerdown", "keydown"] {
+            let heard = window.add_event_listener_with_callback_and_bool(kind, function, true);
+            if let Err(error) = heard {
+                log::error!("押した事（{kind}）を聞けない: {error:?}");
+            }
+        }
+    }
+    listener
 }
 
 /// 同じ origin の `url` を訊き、本文の字を返す。`how` が [`How::Get`] なら GET。[`How::Post`] なら、本文（JSON）の型と

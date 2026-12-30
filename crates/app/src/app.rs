@@ -18,6 +18,7 @@ use capture_deck_core::effect::{self, Lights};
 use capture_deck_core::events;
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
+use capture_deck_core::sound::{self, Sound};
 use capture_deck_core::view::{View, boot_off_from_search, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
@@ -59,6 +60,8 @@ pub enum Effect {
     OpenBytes { mime: &'static str, bytes: Vec<u8> },
     /// この URL へ、今のタブで移る（サインイン・サインアウト）。
     Go(String),
+    /// この音を鳴らす（人が、音を入れている時だけ出す。鳴らせない時は、外の層が、黙る）。
+    Sound(Sound),
     /// server に訊く。答えは [`App::tell`] で受ける。
     Ask(Ask),
     /// クロールを始める（`POST /api/crawls`）。`body` は本文（JSON）、`key` は鍵（`Idempotency-Key`）。答えは
@@ -380,6 +383,10 @@ pub struct App {
     reduced: bool,
     /// 動きを出すかを、人が決めた値（URL の `motion=`・上の帯の切り替え）。決めていなければ、端末の好みに従う。
     motion_set: Option<bool>,
+    /// 音を鳴らすかを、人が決めた値（URL の `sound=`・上の帯の切り替え）。決めていなければ、鳴らさない。
+    sound_set: Option<bool>,
+    /// 次に描く時の、場面の替えの音を、鳴らさない（答えが、画面を移した時。その答えの音と、重ねない）。
+    hush_switch: bool,
     /// 空間のカメラの様子。
     space: views::space::SpaceState,
     view: View,
@@ -469,6 +476,8 @@ impl App {
             keep: sample_size(search).map_or_else(String::new, |pages| format!("sample={pages}")),
             reduced: false,
             motion_set: motion_from_search(search),
+            sound_set: sound::from_search(search),
+            hush_switch: false,
             space: views::space::SpaceState::default(),
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
@@ -571,6 +580,9 @@ impl App {
             self.view = view;
         }
         // 動きの設定も、URL に在れば、それに合わせる（無ければ、今のまま）。
+        if let Some(sound) = sound::from_search(search) {
+            self.sound_set = Some(sound);
+        }
         if let Some(motion) = motion_from_search(search) {
             self.motion_set = Some(motion);
         }
@@ -703,6 +715,10 @@ impl App {
         if let Some(motion) = self.motion_set {
             query.push_str(if motion { "&motion=on" } else { "&motion=off" });
         }
+        // 音の設定も、人が決めた時だけ書く（決めていなければ、鳴らさない）。
+        if let Some(sound) = self.sound_set {
+            query.push_str(if sound { "&sound=on" } else { "&sound=off" });
+        }
         if !self.keep.is_empty() {
             query.push('&');
             query.push_str(&self.keep);
@@ -801,6 +817,27 @@ impl App {
             Some(0.0)
         } else {
             self.pulsing().then_some(effect::PULSE_PACE)
+        }
+    }
+
+    /// 音を鳴らすか。人が決めていれば、その値。決めていなければ、鳴らさない。
+    pub fn sound(&self) -> bool {
+        self.sound_set.unwrap_or(false)
+    }
+
+    /// 音を鳴らすかを、切り替える。鳴らさない形に戻った時は、決めていない形に戻す（URL に書かない）。入れた時は、
+    /// 確かめの音を 1 つ鳴らす。
+    fn toggle_sound(&mut self) {
+        self.sound_set = (!self.sound()).then_some(true);
+        self.effects
+            .push(Effect::Url(format!("{}{}", self.path, self.query())));
+        self.chime(Sound::Choose);
+    }
+
+    /// 音を入れていれば、この音を鳴らす頼みを積む。
+    fn chime(&mut self, sound: Sound) {
+        if self.sound() {
+            self.effects.push(Effect::Sound(sound));
         }
     }
 
@@ -1073,6 +1110,10 @@ impl App {
                             if self.motion() {
                                 self.lit_crawls
                                     .light(effect::moved(&self.data.crawls, &crawls));
+                            }
+                            // 走っていたクロールが終わった: 音（初めて読んだ一覧では、鳴らさない）。
+                            if let Some(ended) = sound::finished(&self.data.crawls, &crawls) {
+                                self.chime(ended);
                             }
                         }
                         self.data.set_crawls(crawls);
@@ -1704,6 +1745,13 @@ impl App {
             id.as_deref()
                 .map(|id| id.chars().take(8).collect::<String>())
         };
+        // 始まった・断られた（届いたか分からない時も）を、音でも言う。始まった時は、始めたクロールの画面へ移る事が
+        // 在る: その時の、場面の替えの音は、鳴らさない（出来事ごとに 1 度）。
+        self.chime(match status {
+            Some(200..=299) => Sound::Started,
+            _ => Sound::Refused,
+        });
+        self.hush_switch = true;
         match status {
             Some(200..=299) => {
                 let id = ledger::crawl_id(&body);
@@ -2013,6 +2061,7 @@ impl App {
                 "motion",
                 if self.motion() { "on" } else { "off" }.to_owned(),
             ),
+            ("sound", if self.sound() { "on" } else { "off" }.to_owned()),
             // 効果: 灯っている物の数（ページとクロール）と、脈を打つ物が在るか。
             (
                 "lit",
@@ -2301,9 +2350,16 @@ impl App {
         let booting = self.boot_through(now);
         // 見せ方か、画面が替わった: 移りを始める（初めの描きと、動きを切っている時は、始めない）。
         let scene = self.scene();
+        // 答えが画面を移した回は、替えの音を鳴らさない（印は、この回だけ効く）。
+        let hushed = std::mem::take(&mut self.hush_switch);
         if self.scene != Some(scene) {
-            if self.scene.is_some() && self.motion() {
-                self.swept = Some(now);
+            if self.scene.is_some() {
+                if self.motion() {
+                    self.swept = Some(now);
+                }
+                if !hushed {
+                    self.chime(Sound::Switch);
+                }
             }
             self.scene = Some(scene);
         }
@@ -2325,6 +2381,7 @@ impl App {
         let palette = theme::of(view);
         let mut chosen = view;
         let mut toggled = false;
+        let mut sounded = false;
         let motion = self.motion();
         Panel::top("bar").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2346,6 +2403,11 @@ impl App {
                     .clicked()
                 {
                     toggled = true;
+                }
+                // 音を鳴らすかの切り替え（灯っていれば、鳴らす）。
+                let switch = ui.selectable_label(self.sound(), text::sound(self.lang));
+                if switch.on_hover_text(text::sound_about(self.lang)).clicked() {
+                    sounded = true;
                 }
                 // 右の端に、画面に入っている第三者のソフトウェアの許しの文の一覧への link。
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2377,6 +2439,10 @@ impl App {
         });
         if toggled {
             self.toggle_motion();
+            ui.ctx().request_repaint();
+        }
+        if sounded {
+            self.toggle_sound();
             ui.ctx().request_repaint();
         }
         let motion = self.motion();
@@ -2571,9 +2637,12 @@ impl App {
         if restored && matches!(self.chosen, Some((Chosen::Page(_), _))) {
             self.chosen = None;
         }
-        if let Some(page) = picked_page.filter(|_| motion) {
-            self.chosen = Some((Chosen::Page(page), now));
-            ui.ctx().request_repaint();
+        if let Some(page) = picked_page {
+            self.chime(Sound::Choose);
+            if motion {
+                self.chosen = Some((Chosen::Page(page), now));
+                ui.ctx().request_repaint();
+            }
         }
         if entered {
             self.submit();
@@ -2590,6 +2659,7 @@ impl App {
             if let Some(crawl) = self.data.watched().filter(|_| motion) {
                 self.chosen = Some((Chosen::Crawl(crawl.key.clone()), now));
             }
+            self.chime(Sound::Choose);
             // id が URL に書ける形でない時は、クロールの一覧の URL に戻す（前に選んだクロールの URL を残さない）。
             let screen = match self.data.watched() {
                 Some(crawl) if is_id(&crawl.key) => Screen::Crawl(crawl.key.clone()),
