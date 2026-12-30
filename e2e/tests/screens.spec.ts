@@ -110,9 +110,9 @@ test('起動の演出は、開いた時に 1 度出て、終わる（boot=off �
   // 押すと、すぐ終わる。
   await page.reload();
   await started(page);
-  // 上の帯を押す: 演出は終わる。見せ方が替わらない事も見る（押した所に、切り替えが在るかは、ここでは決めて
-  // いない。押しを下へ渡さない事は、crates/app の試験が、切り替えを名で引いて見る）。
-  await page.locator('#screen').click({ position: { x: 300, y: 14 } });
+  // 上の帯の、切り替えの無い真ん中を押す: 演出は終わる。見せ方が替わらない事も見る（切り替えの上を押すと、演出が先に
+  // 終わっていた時に、見せ方が替わってしまう。押しを下へ渡さない事は、crates/app の試験が、切り替えを名で引いて見る）。
+  await page.locator('#screen').click({ position: { x: 640, y: 14 } });
   await expectState(page, 'boot', 'done');
   await painted(page);
   expect(await state(page, 'view')).toBe('deck');

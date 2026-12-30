@@ -3,7 +3,7 @@
 # 直し方は src/development.md の「この本を直す」。
 [book]
 title = "capture-deck"
-description = "Web Capture のクロールを、表・卓・空間の 3 つの見せ方で見る、手元の画面"
+description = "Web Capture のクロールを、表・ダッシュボード・3D の 3 つの見せ方で見る、手元の画面"
 language = "ja"
 src = "src"
 

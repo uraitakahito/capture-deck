@@ -1,6 +1,6 @@
 # capture-deck
 
-Web Capture を開発するときに手元で開く画面。capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。Rust と WebAssembly で動き、egui で描く。
+Web Capture を開発するときに手元で開く画面。capture-ledger のクロールを、3 つの見せ方（表・ダッシュボード・3D）で見る。Rust と WebAssembly で動き、egui で描く。
 
 A screen you open locally while developing Web Capture. It shows capture-ledger's crawls in three views (table, deck, space). It runs on Rust and WebAssembly and is drawn with egui.
 
