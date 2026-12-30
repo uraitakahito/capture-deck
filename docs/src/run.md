@@ -11,7 +11,7 @@
 
 | ブラウザ | 試験で見た事 |
 |---|---|
-| Chrome（Chromium） | 試験では、GPU を使わずに WebGL2 を描かせる起こし方（旗）で、起きる・描ける。旗を付けない Chrome が、GPU の無い機械で描けるかは、試験していない |
+| Chrome（Chromium） | 試験では、GPU を使わずに WebGL2 を描かせる起動オプションを付けて、起きる・描ける。起動オプションを付けない Chrome が、GPU の無い機械で描けるかは、試験していない |
 | Firefox | WebGL2 が使えれば、起きる・描ける（GPU の在る機械。GPU が無くても、GPU を使わずに WebGL を描く形なら）。**Firefox が WebGL を止めている所（GPU の無い機械の、画面の無い起こし方など）では、起きない** |
 | Safari | 同じ engine（WebKit）の試験用の build で、起きる・描ける。Safari そのものでは、試験していない |
 
