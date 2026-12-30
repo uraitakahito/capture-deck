@@ -144,23 +144,9 @@ impl App {
                 None => self.screens.run.back.clear(),
             }
         }
-        // 書きかけの確かめは、サインインしている時だけ（作り物のデータでは、訊く先が無い）。
-        let live = matches!(self.session, Session::In(_));
+        self.sync_run_check();
         let now = self.now;
         let pane = &mut self.screens.run;
-        let current = pane.run.inline.check_body().filter(|_| live);
-        if current != pane.check_for {
-            match &current {
-                // 欄を消した: 消した TypeScript の答えを、残さない。
-                None => {
-                    pane.check_due = None;
-                    pane.checked = Checked::default();
-                    pane.check_said = None;
-                }
-                Some(_) => pane.check_due = Some(now + run::SETTLE),
-            }
-            pane.check_for = current;
-        }
         // 答えを待っている間は、次を送らない（答えが届いた回の時計が、送る）。
         if pane.check_sent.is_some() {
             return None;
@@ -177,6 +163,34 @@ impl App {
             }
             (due, _) => due,
         }
+    }
+
+    /// このクロール専用の script の欄と、書きかけの確かめの様子を合わせる: 欄が替わっていたら、確かめを頼む時を、
+    /// 決め直す（欄を消したら、前の答えも消す）。頼む時が替わったかを返す。
+    ///
+    /// 時計（[`App::ask_run`]）のほかに、**欄を描いた直後にも呼ぶ**: 描く回は、時計を先に進めてから、欄を描くので、
+    /// その回に書いた字は、次の回まで、時計に見えない。描いた直後に時を決めて、描き直しを頼まないと、書き終えて
+    /// 手を止めた人には、確かめが、いつまでも始まらない。
+    pub(in crate::app) fn sync_run_check(&mut self) -> bool {
+        // 書きかけの確かめは、サインインしている時だけ（作り物のデータでは、訊く先が無い）。
+        let live = matches!(self.session, Session::In(_));
+        let now = self.now;
+        let pane = &mut self.screens.run;
+        let current = pane.run.inline.check_body().filter(|_| live);
+        if current == pane.check_for {
+            return false;
+        }
+        match &current {
+            // 欄を消した: 消した TypeScript の答えを、残さない。
+            None => {
+                pane.check_due = None;
+                pane.checked = Checked::default();
+                pane.check_said = None;
+            }
+            Some(_) => pane.check_due = Some(now + run::SETTLE),
+        }
+        pane.check_for = current;
+        true
     }
 
     /// 断りの答えを、字にする（状態の数と、capture-ledger の言った訳）。

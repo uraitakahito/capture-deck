@@ -8524,6 +8524,39 @@ fn 書きかけの確かめを訊けない時は_訳を言い_欄を空にする
 }
 
 #[test]
+fn 欄を描いた回のうちに_書きかけの確かめを頼む時を決める() {
+    // 描く回は、時計を先に進めてから、欄を描く。その回に打った字は、次の回まで、時計に見えない。描いた直後に、
+    // 確かめを頼む時を決める（決めないと、書き終えて手を止めた人には、確かめが始まらない）。
+    let mut shown = harness(run_ready());
+    press(
+        &mut shown,
+        "Capture scripts と TypeScript — 既定のまま・1 本が走る",
+    );
+    assert_eq!(shown.state().status()["run"], "3/idle");
+    // 字の欄は、起点・User-Agent・TypeScript の順。
+    let field = egui::accesskit::Role::MultilineTextInput;
+    let typescript = |shown: &Harness<'static, App>| {
+        shown
+            .get_all_by_role(field)
+            .nth(2)
+            .expect("TypeScript の欄")
+            .id()
+    };
+    let id = typescript(&shown);
+    shown.get_by(|node| node.id() == id).scroll_to_me();
+    shown.run_steps(3);
+    shown.get_by(|node| node.id() == id).focus();
+    shown.run_steps(2);
+    shown
+        .get_by(|node| node.id() == id)
+        .type_text("const a = 1;");
+    // 字を受けた、その 1 回のうちに。
+    shown.run_steps(1);
+    assert_eq!(shown.state().run_form().inline.source, "const a = 1;");
+    assert_eq!(shown.state().status()["run"], "3/checking");
+}
+
+#[test]
 fn 上限を越えた本文は_始められない() {
     let mut app = run_ready();
     app.fill(form_of("https://example.com/", false));

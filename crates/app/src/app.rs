@@ -2389,6 +2389,10 @@ impl App {
             if self.check_due != before {
                 ui.ctx().request_repaint();
             }
+            // このクロール専用の script の欄も、同じ（書きかけの確かめを頼む時を決めて、次の回の時計に、待たせる）。
+            if self.sync_run_check() {
+                ui.ctx().request_repaint();
+            }
         }
         // 後から足した画面で、人がした事（次の回の時計が、訊く）。
         if self.act_screens() {
