@@ -764,6 +764,13 @@ fn live_detail(
         if let Some(error) = &detail.error {
             ui.label(RichText::new(error).color(palette.bad));
         }
+        if detail.record_random {
+            ui.label(
+                RichText::new(t(lang, "乱数を記録した", "Recorded random values"))
+                    .color(palette.mute)
+                    .small(),
+            );
+        }
         // 型の検査で落ちたクロール: 取り直した、型の誤り（開いているクロールの物の時だけ）。
         if crawl == Some(fixing.crawl.as_str()) {
             type_errors(ui, lang, palette, fixing);

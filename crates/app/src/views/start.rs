@@ -86,6 +86,8 @@ pub fn show(
     ui.add_space(6.0);
     user_agent(ui, lang, palette, form);
     ui.add_space(6.0);
+    record_random(ui, lang, palette, form);
+    ui.add_space(6.0);
     let sized = (pane.size, pane.limit, source);
     run_section(ui, lang, palette, &form.seeds, running, sized, acts);
     ui.add_space(8.0);
@@ -689,6 +691,24 @@ fn rules_table(ui: &mut Ui, lang: Lang, palette: &Palette, form: &mut Form, chec
             command::add_row(&mut form.rows);
         }
     });
+}
+
+/// 「乱数を記録する」の印（入れた時だけ、送る）。
+fn record_random(ui: &mut Ui, lang: Lang, palette: &Palette, form: &mut Form) {
+    ui.label(RichText::new(t(lang, "乱数", "Random values")).color(palette.mute));
+    ui.checkbox(
+        &mut form.record_random,
+        t(lang, "乱数を記録する", "Record random values"),
+    );
+    ui.label(
+        RichText::new(t(
+            lang,
+            "入れると、ページの JS より先に、乱数を記録するスクリプトが入ります。再生は Web Capture で、撮った時の値を返します。",
+            "When checked, a script that records random values goes into the page before the page's JS. Replay in Web Capture returns the values from the capture.",
+        ))
+        .color(palette.mute)
+        .small(),
+    );
 }
 
 /// 名乗る User-Agent の欄（空なら、送らない）。

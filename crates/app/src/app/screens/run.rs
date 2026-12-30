@@ -130,6 +130,7 @@ impl App {
                 user_agent: None,
                 scripts,
                 variables,
+                record_random: self.form.record_random,
             }
         });
         run::size_of(

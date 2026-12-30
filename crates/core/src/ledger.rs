@@ -297,6 +297,8 @@ pub struct Detail {
     pub dispatch: Option<Dispatch>,
     /// 走らせた capture scripts（並びが、走る順）。
     pub scripts: Vec<Ran>,
+    /// ページの JS が受け取った乱数を、記録するクロールか（答えの `recordRandom` が、真の時だけ）。
+    pub record_random: bool,
 }
 
 /// クロールが走らせた capture script 1 本。登録済みの物は、身元（id と版）だけ。このクロール専用の物は、名前と大きさ
@@ -441,6 +443,7 @@ pub fn detail(json: &str) -> Result<Detail, Unreadable> {
             .map(|number| number as u32),
         rules,
         seeds: strings("seeds"),
+        record_random: body.get("recordRandom").and_then(Value::as_bool) == Some(true),
         dispatch: body
             .get("dispatch")
             .filter(|dispatch| dispatch.is_object())
@@ -1445,8 +1448,19 @@ mod tests {
                 ],
                 dispatch: None,
                 scripts: Vec::new(),
+                record_random: false,
             }
         );
+        // 乱数を記録するクロールかは、真の時だけ（ほかの形は、記録しない方に読む）。
+        for (said, want) in [
+            ("true", true),
+            ("false", false),
+            ("\"true\"", false),
+            ("1", false),
+        ] {
+            let answer = format!(r#"{{"crawlId":"c","recordRandom":{said}}}"#);
+            assert_eq!(detail(&answer).unwrap().record_random, want, "{said}");
+        }
         // 走らせた capture scripts: 登録済みの物は、身元だけ。このクロール専用の物は、名前と大きさ。
         let ran = serde_json::json!({ "crawlId": "c", "scripts": [
             { "id": "autoscroll", "version": 2, "phase": "behavior", "sha256": "ab12", "sites": ["shop.example.com"], "archive": "source", "alias": null },
