@@ -1,6 +1,6 @@
 //! 表: 上のタブで画面を選び、その下に、その画面を出す。
 //!
-//! - クロール: 一覧を表で、選んだクロールの様子を右の枠で見る。
+//! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
 //! - 新しいクロール・アーカイブ・検証: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};

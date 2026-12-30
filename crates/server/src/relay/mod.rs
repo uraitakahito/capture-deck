@@ -17,7 +17,12 @@
 //! - 読む道の行き先の形を絞る（[`routes::is_read_target`]。`..` と `%` を持つ行き先を、上流へ送らずに断る。
 //!   capture-workbench も、v0.80.1 から同じ形で断る）。
 //!
-//! 違える所は 1 つ: 答えを、どの道でも byte のまま流す事（字として読み直さない。見出しの絞りは、道の種類で分ける）。
+//! 違える所:
+//!
+//! - 答えを、どの道でも byte のまま流す（字として読み直さない。見出しの絞りは、道の種類で分ける）。
+//! - 受けない method を断る時の `Allow` に、その行き先が受ける method を並べる（capture-workbench は、いつも `GET`）。
+//! - 字の道の答えに、いつも `Cache-Control: no-store` を付ける（[`pass_text`]。capture-workbench は付けない）。
+//! - byte の道（絵）に、決めた形でない query が付いていたら断る（capture-workbench は、字の道として流す）。
 pub mod routes;
 
 use axum::body::{Body, Bytes};

@@ -310,7 +310,7 @@ struct Troubles {
 }
 
 impl Troubles {
-    /// 上の帯に出す訳（1 つ。サインインの事・一覧・リンクの構成の順）。
+    /// 上の帯に出す訳（1 つ。サインインの事・一覧・リンクの構成・表で開いたクロールの順）。
     fn first(&self) -> Option<&Trouble> {
         self.session
             .as_ref()
@@ -645,7 +645,8 @@ impl App {
         }
     }
 
-    /// アーカイブの画面が、読み直しを待っていれば、訊く。頭が先で、押してあった「続き」は、その後。
+    /// アーカイブの一覧・アーカイブ 1 つ・検証の画面が、読み直しを待っていれば、訊く（検証は、頼む）。一覧は、頭が先で、
+    /// 押してあった「続き」は、その後。
     fn ask_archives(&mut self) {
         match &self.screen {
             Some(Screen::Archives) if self.shelf.stale && self.shelf.waiting.is_none() => {

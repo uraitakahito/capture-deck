@@ -1,4 +1,5 @@
-# capture-deck の server。画面を配る。段 0 では、静的な file と /healthz だけを持つ（サインインと中継は段 1）。
+# capture-deck の server。画面を配り、サインイン（/login・/callback・/logout）と、capture-ledger への中継（/api/*）と、
+# WACZ の中身を読む道（/wacz/*）を持つ。
 # binary は capture-deck-server（src/main.rs）。
 [package]
 name = "capture-deck"

@@ -3,8 +3,8 @@
 //! この server のサインインと中継は、capture-workbench の決まりを写した物。写し損ねと、後からのずれを、実物どうしを
 //! 並べて見つける。**この試験の束が送る要求の中で、違ってよいのは、わざと違える所だけ**（下の `わざと違える所` の試験に、
 //! 1 つずつ書く）。束が送らない形の違い（`/healthz` の形・新しいサインインで前のセッションを消す事・サインインして
-//! いない時の `/`・本文の道の型の守り、など）は、ここでは見えない。わざと違える所の全部は、`src/auth/mod.rs`・
-//! `src/relay/mod.rs`・`src/wacz.rs` の頭の注に在る。
+//! いない時の `/`・本文の道の型の守り、など）は、ここでは見えない。違える訳は、`src/auth/mod.rs`・`src/relay/mod.rs`・
+//! `src/wacz.rs` の頭の注と、画面の path の物は `capture_deck_core::screen::Screen` の注に書く。
 //!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、`DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる。

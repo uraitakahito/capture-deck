@@ -1,7 +1,8 @@
 //! ブラウザの入口（wasm の時だけ）。`boot.js` が [`WebHandle`] を作り、canvas を渡して起こす。
 //!
 //! ここは薄い層: 開いた URL と言語を画面に渡し、画面が頼む事（[`Effect`]）を行い、server の答えを画面に渡す。
-//! server に訊くのは、同じ origin の道だけ（`/healthz` と、中継の `/api/…`）。セッションの cookie は、ブラウザが付ける。
+//! server に訊くのは、同じ origin の道だけ（`/healthz`・中継の `/api/…`・検証を頼む `/wacz/…`）。セッションの cookie は、
+//! ブラウザが付ける。
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -334,8 +335,9 @@ enum How<'a> {
     PostEmpty,
 }
 
-/// 同じ origin の `url` を訊き、本文の字を返す。`post` が無ければ GET。在れば（本文の JSON と、鍵）、POST で、
-/// 本文の型と `Idempotency-Key` を付ける（`Origin` は、ブラウザが付ける。server の書く道の門が見る）。
+/// 同じ origin の `url` を訊き、本文の字を返す。`how` が [`How::Get`] なら GET。[`How::Post`] なら、本文（JSON）の型と
+/// `Idempotency-Key` を付けた POST。[`How::PostEmpty`] なら、本文も型も無い POST（`Origin` は、ブラウザが付ける。server の
+/// 書く道の門が見る）。
 ///
 /// 画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの文をその言語で返す）。通った答えでなければ、状態の
 /// 番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。

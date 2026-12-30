@@ -174,7 +174,7 @@ pub struct StartPane<'a> {
     pub said: Option<&'a (Tone, String)>,
 }
 
-/// 表のクロールの画面の右の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
+/// 表のクロールの画面の下の枠に出す、開いているクロールの物（capture-ledger から読めた分）。
 #[derive(Clone, Copy, Default)]
 pub struct CrawlPane<'a> {
     /// 一覧に無い欄（まだ読めていなければ、無い）。
@@ -287,7 +287,7 @@ impl Data {
         })
     }
 
-    /// 見ているクロール（表の右の枠・卓の計器と輪・空間が描くクロール）。
+    /// 見ているクロール（表の下の枠・卓の計器と輪・空間が描くクロール）。
     pub fn watched(&self) -> Option<&Crawl> {
         self.crawls.get(self.watched_index()?)
     }
@@ -424,7 +424,7 @@ impl Data {
         }
     }
 
-    /// 作り物のデータ（段 0 の骨）。
+    /// 作り物のデータ（起きた時に出す。クロールの一覧を読めたら、本物に替える）。
     pub fn sample() -> Self {
         Self::new(
             capture_deck_core::sample::crawls(),
