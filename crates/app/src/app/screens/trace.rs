@@ -20,8 +20,8 @@ pub type Place = (String, u64, u64);
 /// 画面で、人がした事（view が立て、殻が受ける）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
-    /// 節目の絵を、新しいタブで開く（絵のレコードの URI）。
-    Shot(String),
+    /// 節目の絵を、新しいタブで開く（絵のレコードの URI と、撮り始めた時刻）。
+    Shot(String, String),
     /// 失敗の時点の絵を、新しいタブで開く。
     FailureShot,
 }
@@ -37,15 +37,17 @@ pub struct Trace {
     /// どの答えの、絵の位置と、失敗の時点の絵を、訊き始めたか（答えを読み直したら、訊き直す）。
     followed: u32,
     following: u32,
-    /// 見つけた、絵の位置（絵のレコードの URI → 位置）。
-    pub places: Vec<(String, Place)>,
+    /// 見つけた、絵の位置（絵のレコードの URI と、撮り始めた時刻の組 → 位置。索引の鍵と同じ組: 同じ時点・同じ文書の
+    /// 絵が 2 つ在っても、取り違えない）。
+    pub places: Vec<((String, String), Place)>,
     /// 索引の読み（窓 1 つ）と、次に訊く窓の頭・読んだ窓の数。
     index: Reading<()>,
     index_from: u64,
     windows: u32,
-    /// 丸ごと読む行（窓が切った、長い行）の番号と、その読み。
+    /// 丸ごと読む行（窓が切った、長い行）の番号と、その読み。読めなかった行が在れば、その訳（初めの 1 つ）。
     whole: Vec<u64>,
     whole_line: Reading<()>,
+    whole_said: Option<String>,
     /// 続きの窓が在るか（今の窓の、切られた行を、みな読んでから、進む）。
     index_next: Option<u64>,
     /// 絵の位置を、引き終えたか。引けなかった訳。
@@ -86,11 +88,11 @@ impl Trace {
             || !self.whole.is_empty()
     }
 
-    /// 絵のレコードの URI `url` の位置（見つかっていれば）。
-    pub fn place(&self, url: &str) -> Option<&Place> {
+    /// 絵のレコードの URI `url` と、撮り始めた時刻 `date` の絵の位置（見つかっていれば）。
+    pub fn place(&self, url: &str, date: &str) -> Option<&Place> {
         self.places
             .iter()
-            .find(|(of, _)| of == url)
+            .find(|((of, at), _)| of == url && at == date)
             .map(|(_, place)| place)
     }
 
@@ -105,7 +107,9 @@ impl Trace {
         shots
             .into_iter()
             .filter_map(|shot| match shot {
-                Shot::Kept { url, date, .. } if self.place(&url).is_none() => Some((url, date)),
+                Shot::Kept { url, date, .. } if self.place(&url, &date).is_none() => {
+                    Some((url, date))
+                }
                 _ => None,
             })
             .collect()
@@ -115,7 +119,7 @@ impl Trace {
     fn take_line(&mut self, text: &str) {
         for (url, date) in self.missing() {
             if let Some(place) = trace::place_of(text, &url, &date) {
-                self.places.push((url, place));
+                self.places.push(((url, date), place));
             }
         }
     }
@@ -129,7 +133,16 @@ impl Trace {
     }
 
     /// 今の窓の行を、読み終えた: 続きの窓へ進むか、終える。
+    ///
+    /// 丸ごと読む行が読めなかった時は、そこで終え、**読めなかった、と言う**（続きの窓へ進むと、その行に在ったかも
+    /// しれない絵を、「索引に記録が無い」と、事実と違う訳で言う事になる）。
     fn window_done(&mut self, lang: text::Lang) {
+        if let Some(said) = self.whole_said.take() {
+            let said =
+                (!self.missing().is_empty()).then(|| text::trace_index_unreadable(lang, &said));
+            self.stop_locating(said);
+            return;
+        }
         match self.index_next.take() {
             Some(next) if !self.missing().is_empty() => {
                 if self.windows >= trace::INDEX_WINDOWS_MAX {
@@ -174,6 +187,7 @@ impl App {
             screen.index.clear();
             screen.whole_line.clear();
             screen.whole.clear();
+            screen.whole_said = None;
             screen.index_next = None;
             screen.locate_said = None;
             screen.windows = 0;
@@ -318,7 +332,8 @@ impl App {
         }
     }
 
-    /// 索引の 1 行（丸ごと）の答えを受ける。読めなかった行は、飛ばす。
+    /// 索引の 1 行（丸ごと）の答えを受ける。読めなかった行は、訳を控えて、飛ばす（残りの行は、読む。みな読んだ後に、
+    /// まだ見つからない絵が在れば、読めなかった、と言う）。
     pub(in crate::app) fn tell_trace_index_line(
         &mut self,
         turn: u32,
@@ -327,11 +342,20 @@ impl App {
         if !self.screens.trace.whole_line.take(turn) {
             return;
         }
-        let line = result.ok().and_then(|body| wacz::line(&body).ok());
+        let read = match result {
+            Ok(body) => wacz::line(&body)
+                .map_err(|unreadable| text::trouble(self.lang, &Trouble::Unreadable(unreadable.0))),
+            Err(refusal) => Err(self.trace_refused(refusal)),
+        };
         let lang = self.lang;
         let screen = &mut self.screens.trace;
-        if let Some(line) = line.filter(|line| !line.cut && !line.binary) {
-            screen.take_line(&line.text);
+        match read {
+            Ok(line) if !line.cut && !line.binary => screen.take_line(&line.text),
+            // 丸ごと訊いたのに、切れている・字でない行は、読めない行（位置は、取れない）。
+            Ok(_) => {}
+            Err(said) => {
+                screen.whole_said.get_or_insert(said);
+            }
         }
         if screen.whole.is_empty() {
             screen.window_done(lang);
@@ -380,14 +404,14 @@ impl App {
         // 絵は、この画面に出さず、新しいタブで開く。作り物には、絵が無い。
         let live = matches!(self.session, Session::In(_));
         match pick {
-            Pick::Shot(url) => {
+            Pick::Shot(url, date) => {
                 let archive = screen
                     .answer
                     .got
                     .as_ref()
                     .and_then(|answer| answer.archive.as_ref());
                 let target = archive
-                    .zip(screen.place(&url))
+                    .zip(screen.place(&url, &date))
                     .and_then(|(archive, place)| {
                         wacz::record_path(&archive.id, &place.0, (place.1, place.2), true)
                     });

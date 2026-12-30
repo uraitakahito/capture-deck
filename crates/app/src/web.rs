@@ -164,6 +164,15 @@ impl Shell {
                 }
             }
             // byte を、ブラウザの中の物（Blob）にして、その URL を、新しいタブで開く。型は、画面が確かめた、絵の型。
+            //
+            // **型は、code の定数（`&'static str`）のまま保つ。答えの字から取らない**: Blob の URL の origin は、
+            // この画面の origin。型が絵に決まっていれば、ブラウザは、中身が何であっても、絵として出す（HTML や script と
+            // して解かない）。script を持てる型（SVG・HTML）を渡せる形にすると、取り込んだページの中身が、画面の
+            // origin で走る。
+            //
+            // 作った URL は、解かない（`URL.revokeObjectURL` を呼ばない）: `noopener` で開くので、開いたタブが、いつ
+            // 読み終えたかを知れず、早く解くと、絵が出ない。残るのは、押した回数ぶんの絵の byte（1 枚、数百 KiB まで）
+            // で、この画面のタブを閉じれば、消える。
             Effect::OpenBytes { mime, bytes } => {
                 let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
                 let options = web_sys::BlobPropertyBag::new();

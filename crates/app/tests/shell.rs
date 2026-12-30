@@ -7789,6 +7789,88 @@ fn 経緯を読めない時_絵を引けない時は_訳を言い_開き直す�
 }
 
 #[test]
+fn 軸の作れない経緯でも_絵を出し_丸ごと読む行が読めなければ_そう言う() {
+    let archive = archive_key(0);
+    // 時刻の付いたログも、終わった時刻と処理の長さも無い答え（失敗した取り込み）: 図と、要求の並びは、出せない。
+    let shot = "urn:browserhive:screenshot:after-load:https://example.com/doc";
+    let bare = serde_json::json!({
+        "page": { "url": "https://example.com/page" },
+        "archive": { "id": archive, "objectKey": "archives/0.wacz" },
+        "reason": null,
+        "capture": { "status": "failed", "failureScreenshot": true, "screenshots": [
+            // 同じ文書の、同じ時点の絵が 2 つ（撮り始めた時刻が違う）。
+            { "stage": "after-load", "url": shot, "date": "2026-12-01T00:00:11.500Z", "bytes": 4096 },
+            { "stage": "after-load", "url": shot, "date": "2026-12-01T00:00:12.500Z", "bytes": 2048 },
+        ] },
+        "log": null, "trace": null,
+    });
+    let (mut app, asked) = trace_ready(bare.to_string());
+    assert_eq!(
+        asked.iter().map(|(topic, _, _)| *topic).collect::<Vec<_>>(),
+        [Topic::TraceIndex, Topic::TraceFailure]
+    );
+    // 索引の窓: 1 つ目の絵の行は、読める。2 つ目の絵の行は、窓が切った長い行で、丸ごと読む 1 行が、読めない（502）。
+    let fields = serde_json::json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": "2000", "length": "4096" });
+    let window = serde_json::json!({ "lines": [
+        { "n": 0, "text": format!("{shot} 20261201000011 {fields}"), "binary": false, "bytes": 200, "cut": false },
+        { "n": 1, "text": format!("{shot} 20261201000012 {{\"mime\":\"ima"), "binary": false, "bytes": 9000, "cut": true },
+    ], "next": 500, "gunzipped": false });
+    app.tell(read_answer(
+        Topic::TraceIndex,
+        asked[0].1,
+        Ok(window.to_string()),
+    ));
+    app.tick(3.0);
+    let whole = trace_reads(&mut app);
+    assert_eq!(
+        whole
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::TraceIndexLine,
+            format!("/wacz/{archive}/line?path=indexes%2Findex.cdxj&n=1").as_str()
+        )]
+    );
+    app.tell(read_answer(
+        Topic::TraceIndexLine,
+        whole[0].1,
+        refused_with(502, r#"{"error":"validator unreachable"}"#),
+    ));
+    app.tell(read_answer(
+        Topic::TraceFailure,
+        asked[1].1,
+        Ok(r#"{"contentType":"image/webp","base64":"UklGRgAAAABXRUJQVlA4"}"#.to_owned()),
+    ));
+    // 読めなかった行の後は、続きの窓へ進まない（その行に在ったかもしれない絵を、「記録が無い」と言わない）。
+    app.tick(4.0);
+    assert_eq!(trace_reads(&mut app), []);
+    let mut shown = harness(app);
+    shown.get_by_label("WACZ の索引を読めません: 502 — validator unreachable");
+    // 図と、要求の並びは無いが、節目の絵（位置の分かった 1 つ目だけ）と、失敗の時点の絵は、開ける。
+    assert!(shown.query_by_label("失敗と終わらなかった物だけ").is_none());
+    taken(shown.state_mut());
+    shown.get_by_label("絵を新しいタブで開く").click();
+    shown.run_steps(3);
+    assert_eq!(
+        taken(shown.state_mut()),
+        [Effect::Open(format!(
+            "/wacz/{archive}/record/body?path=archive%2Fdata.warc.gz&offset=2000&length=4096"
+        ))]
+    );
+    shown.get_by_label("WACZ の索引に、この絵のレコードが見つかりません");
+    shown
+        .get_by_label("失敗の時点の絵を新しいタブで開く")
+        .click();
+    shown.run_steps(3);
+    let opened = taken(shown.state_mut());
+    assert!(
+        matches!(opened.as_slice(), [Effect::OpenBytes { mime, .. }] if *mime == "image/webp"),
+        "byte を開く頼みでない: {opened:?}"
+    );
+}
+
+#[test]
 fn 作り物のデータでは_作り物の経緯を出し_ページの表から_経緯へ移れる() {
     let crawl = crawl_key(0);
     let mut app = App::new(Lang::Ja, &format!("/trace/{crawl}/7"), "?view=table");

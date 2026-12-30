@@ -95,13 +95,18 @@ fn body(
         ui.label(RichText::new(text::trace_reason(lang, reason)).color(palette.warn));
     }
     let lines = answer.log.as_deref().unwrap_or_default();
-    if let Some(axis) = trace::axis(answer) {
-        let requests = trace::requests(answer.trace.as_ref(), axis.end_ms);
+    // 図と、要求の並びは、軸（時刻の起点と、全体の長さ）が要る。節目の絵と、失敗の時点の絵は、軸に依らずに出す
+    // （失敗した取り込みは、ログや時刻が欠けうる。失敗の時点の絵は、そういう取り込みにこそ在る）。
+    let axis = trace::axis(answer);
+    let requests = axis.map(|axis| trace::requests(answer.trace.as_ref(), axis.end_ms));
+    if let (Some(axis), Some(requests)) = (axis, &requests) {
         ui.add_space(6.0);
-        figure(ui, lang, palette, (answer, axis), &requests, &mut picked);
-        ui.add_space(6.0);
-        shots(ui, lang, palette, (screen, answer), source, &mut pick);
-        failure(ui, lang, palette, (screen, answer), &mut pick);
+        figure(ui, lang, palette, (answer, axis), requests, &mut picked);
+    }
+    ui.add_space(6.0);
+    shots(ui, lang, palette, (screen, answer), source, &mut pick);
+    failure(ui, lang, palette, (screen, answer), &mut pick);
+    if let (Some(axis), Some(requests)) = (axis, &requests) {
         match &answer.trace {
             Some(read) => {
                 ui.separator();
@@ -499,7 +504,10 @@ fn shots(
     };
     for shot in &shots {
         let Shot::Kept {
-            stage, url, bytes, ..
+            stage,
+            url,
+            date,
+            bytes,
         } = shot
         else {
             continue;
@@ -517,7 +525,7 @@ fn shots(
                 }));
             }
             let open = t(lang, "絵を新しいタブで開く", "Open the image in a new tab");
-            match (screen.place(url), source) {
+            match (screen.place(url, date), source) {
                 // 作り物のデータには、絵が無い。
                 (Some(_), Source::Sample) => {
                     ui.label(mute(t(
@@ -528,7 +536,7 @@ fn shots(
                 }
                 (Some(_), _) => {
                     if ui.button(open).clicked() {
-                        *pick = Some(Pick::Shot(url.clone()));
+                        *pick = Some(Pick::Shot(url.clone(), date.clone()));
                     }
                 }
                 (None, _) if screen.locating() => {
