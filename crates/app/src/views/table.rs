@@ -9,7 +9,7 @@ use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
     CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
-    page_color, schedules, scripts, search, start, state_color, wacz,
+    page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -37,7 +37,11 @@ pub fn show(
                 (
                     text::tab_crawls(lang),
                     Screen::Crawls,
-                    matches!(screen, Screen::Crawls | Screen::Crawl(_)),
+                    // 経緯は、クロールのページの表から開くので、クロールのタブを灯す。
+                    matches!(
+                        screen,
+                        Screen::Crawls | Screen::Crawl(_) | Screen::Trace { .. }
+                    ),
                 ),
                 (
                     text::tab_start(lang),
@@ -171,6 +175,10 @@ pub fn show(
         Screen::Wacz { .. } => {
             let (screens, source) = (panes.screens, panes.source);
             wacz::show(ui, lang, palette, &mut screens.wacz, source, &mut acts);
+        }
+        Screen::Trace { .. } => {
+            let (screens, source) = (panes.screens, panes.source);
+            trace::show(ui, lang, palette, &mut screens.trace, source, &mut acts);
         }
         Screen::Links { crawl, .. } => {
             let listed = data.crawls.iter().find(|each| each.key == *crawl);
@@ -391,7 +399,8 @@ fn detail(
     acts: &mut TableActs,
 ) {
     if data.live {
-        live_detail(ui, lang, palette, pane, acts);
+        let crawl = data.watched().map(|crawl| crawl.key.as_str());
+        live_detail(ui, lang, palette, (crawl, pane), acts);
         return;
     }
     if !data.pages_loaded() {
@@ -414,7 +423,7 @@ fn live_detail(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    pane: CrawlPane<'_>,
+    (crawl, pane): (Option<&str>, CrawlPane<'_>),
     acts: &mut TableActs,
 ) {
     if let Some(detail) = pane.detail {
@@ -494,6 +503,20 @@ fn live_detail(
                             acts.go = Some(Screen::Check {
                                 archive: archive.clone(),
                                 profile: Profile::Spec,
+                            });
+                        }
+                    }
+                    // 取り込みを頼んだページは、経緯を持つ（クロールの id と、ページの id が、URL に書ける形の時）。
+                    if let Some(crawl) = crawl.filter(|crawl| {
+                        row.traced
+                            && capture_deck_core::screen::is_id(crawl)
+                            && capture_deck_core::links::is_page(&row.id)
+                    }) {
+                        let trace = RichText::new(t(lang, "経緯", "trace")).small();
+                        if ui.link(trace).clicked() {
+                            acts.go = Some(Screen::Trace {
+                                crawl: crawl.to_owned(),
+                                page: row.id.clone(),
                             });
                         }
                     }

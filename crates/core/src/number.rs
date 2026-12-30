@@ -1,16 +1,20 @@
 //! 数を、字にする。capture-workbench の画面（JavaScript）と、同じ字になるように。
 
-/// 0 以上の数を、小数 `digits` 桁の字にする。JavaScript の `Number.prototype.toFixed` と同じ丸め方: 数の、
-/// **ちょうどの値**（2 進の小数を、10 進に開いた値）を、四捨五入する（ちょうど半分の時は、大きい方）。
+/// 数を、小数 `digits` 桁の字にする。JavaScript の `Number.prototype.toFixed` と同じ丸め方: 数の、
+/// **ちょうどの値**（2 進の小数を、10 進に開いた値）を、四捨五入する（ちょうど半分の時は、0 から遠い方）。負の数は、
+/// 頭に `-` を付けて、大きさを丸める（JavaScript と同じ。`-0.001` は `-0.00`）。
 ///
 /// Rust の `format!("{:.1}")` は、ちょうど半分の時に、偶数の方へ丸める（`1.25` が `1.2` になる。JavaScript は
 /// `1.3`）。ちょうど半分に当たるのは、2 進で書き切れる値（`0.125`・`1.25`・`0.375` など）だけで、`1.005` のような
 /// 値は、どちらの言語でも、2 進にした値（`1.00499…`）で丸める。
 ///
-/// 負の数・無限・数でない物は、`—` を返す（画面の数は、みな 0 以上）。
+/// 無限・数でない物は、`—` を返す。
 pub fn to_fixed(value: f64, digits: usize) -> String {
-    if !value.is_finite() || value < 0.0 {
+    if !value.is_finite() {
         return "—".to_owned();
+    }
+    if value < 0.0 {
+        return format!("-{}", to_fixed(-value, digits));
     }
     // ちょうどの値を、十分な桁まで開く（倍精度の、隣の数との間は、この桁より広い。大きすぎる数は、扱わない）。
     const EXACT: usize = 30;
@@ -78,7 +82,11 @@ mod tests {
         ] {
             assert_eq!(to_fixed(value, digits), want, "{value}");
         }
-        assert_eq!(to_fixed(-1.0, 1), "—");
+        // 負の数は、大きさを丸めて、頭に `-`。
+        assert_eq!(to_fixed(-1.0, 1), "-1.0");
+        assert_eq!(to_fixed(-0.125, 2), "-0.13");
+        assert_eq!(to_fixed(-0.001, 2), "-0.00");
         assert_eq!(to_fixed(f64::NAN, 1), "—");
+        assert_eq!(to_fixed(f64::INFINITY, 1), "—");
     }
 }

@@ -15,6 +15,9 @@
 //! WACZ の中身の画面の決め（木と罫線・印・大きさの字・圧縮の名・レコードの種別と数・索引の行から取る位置・画面の
 //! URL）も、`public/wacz-view.js` と並べる。
 //!
+//! 経緯の画面の決め（軸・段と細部とスクリプトの帯・待ち・要求の形と数と並べ方・内訳・目盛り・絵の項目と索引の行・
+//! 乱数・行き先）も、`public/timeline.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -34,6 +37,7 @@ use capture_deck_core::reading;
 use capture_deck_core::schedules::{self, Cron, Health, RunResult};
 use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
+use capture_deck_core::trace;
 use capture_deck_core::wacz;
 use serde_json::{Value, json};
 
@@ -2504,5 +2508,334 @@ fn wacz_の中身の_木_印_字_種別_位置_url_は_capture_workbench_と同�
         "byKind", "openers", "hrefs", "parsed",
     ] {
         assert_eq!(ours[name], said[name], "{name}");
+    }
+}
+
+/// 数を、みな小数にそろえる（JavaScript の `100` と、こちらの `100.0` を、同じ物として比べる）。
+fn floats(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => number.as_f64().map_or(Value::Null, |number| json!(number)),
+        Value::Array(items) => Value::Array(items.iter().map(floats).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), floats(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn 経緯の_軸_帯_待ち_要求_目盛り_絵_行き先は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let line = |ms: f64, source: &str, level: &str, msg: &str, data: Value| json!({ "at": "2026-12-01T00:00:10.000Z", "ms": ms, "source": source, "level": level, "msg": msg, "data": data });
+    let lines = json!([
+        { "at": "2026-12-01T00:00:10.100Z", "ms": 100, "source": "browserhive", "level": "info", "msg": "step navigate", "data": { "step": "navigate" } },
+        line(300.0, "browserhive", "debug", "settle, dpr=1", json!({ "step": "navigate" })),
+        { "at": "x", "ms": 350, "source": "browserhive", "level": "debug", "msg": "settle, dpr=2", "dpr": 2, "data": { "step": "navigate" } },
+        { "at": "x", "ms": 360.5, "source": "browserhive", "level": "debug", "msg": "settle, dpr=1", "dpr": 1, "data": { "step": "navigate" } },
+        line(370.0, "browserhive", "debug", "settled early", json!({ "step": "navigate" })),
+        line(900.0, "page", "warn", "console text", Value::Null),
+        line(950.0, "browserhive", "info", "not a step line", json!({ "step": "x" })),
+        line(1000.0, "browserhive", "info", "step capture-scripts", json!({ "step": "capture-scripts" })),
+        line(1100.0, "browserhive", "debug", "run script", json!({ "script": "autoscroll", "index": 0 })),
+        { "at": "x", "ms": 1150, "source": "browserhive", "level": "debug", "msg": "run script", "dpr": 2, "data": { "script": "autoscroll", "index": 0 } },
+        line(1200.0, "browserhive", "debug", "snapshot after-load taken", json!({ "step": "capture-scripts" })),
+        line(1250.0, "browserhive", "debug", "snapshot After", json!({ "step": "capture-scripts" })),
+        line(1500.0, "browserhive", "warn", "script done", json!({ "script": "autoscroll", "index": 0, "elapsedMs": 400 })),
+        line(1550.0, "browserhive", "info", "script done again", json!({ "script": "autoscroll", "index": 0, "elapsedMs": 1 })),
+        line(1600.0, "browserhive", "debug", "run script", json!({ "script": "late", "index": 1 })),
+        line(1700.0, "script", "log", "from script", json!("cut text")),
+        line(1800.0, "other", "log", "ignored", json!({ "script": "x", "index": 2 })),
+    ]);
+    let trace = json!({ "dropped": 3,
+        "counts": { "finished": 2, "redirected": 1, "failed": 1, "pending": 2, "notArchived": 1, "denied": 4, "evicted": 5 },
+        "lines": [
+            { "ms": 200, "durationMs": 300, "outcome": "finished", "url": "https://example.com/",
+              "timing": { "dnsMs": 10, "connectMs": 20, "waitMs": 100.5, "receiveMs": 50 } },
+            { "ms": 150, "outcome": "pending", "url": "https://example.com/slow" },
+            { "ms": 150, "outcome": "pending", "endUnobservable": true, "url": "https://frame.example/" },
+            { "ms": 600, "durationMs": 900, "outcome": "failed", "url": "https://example.com/x" },
+            { "ms": 700, "outcome": "not-archived", "url": "https://example.com/skip" },
+            { "ms": 5000, "outcome": "pending", "url": "https://example.com/after-end" },
+            { "ms": 650, "durationMs": 900, "outcome": "redirected", "url": "https://example.com/r" },
+            { "ms": 10, "durationMs": 20, "outcome": "finished", "url": "https://example.com/t",
+              "timing": { "dnsMs": 30, "connectMs": 20 } },
+            { "ms": 20, "durationMs": 0, "outcome": "odd-kind", "url": "https://example.com/o" },
+        ] });
+    let settle = json!({ "endedBy": "network-quiet", "waitedMs": 500, "devicePixelRatio": 1,
+        "load": { "atMs": 100 }, "network": { "quietAtMs": 400 }, "dom": {}, "cpu": { "quietAtMs": 450 } });
+    let shots = json!([
+        { "stage": "unknown-stage", "skipped": "odd" },
+        { "stage": "after-capture-scripts", "skipped": "failed" },
+        { "stage": "after-load", "url": "urn:browserhive:screenshot:after-load:https://example.com/doc?a=1", "date": "2026-12-01T00:00:11.500Z", "bytes": 4096, "record": "<urn:uuid:1>" },
+        { "stage": "after-capture-scripts", "url": "urn:browserhive:screenshot:after-behaviors:https://example.com/doc", "date": "2026-12-01T00:00:12.000Z" },
+        { "stage": "after-load", "url": "https://not-a-urn.example/", "date": "bad date" },
+        { "stage": "after-load", "url": "urn:browserhive:screenshot:After:x", "date": "2026-12-01T00:00:12.000Z" },
+        { "stage": "after-load" },
+    ]);
+    let capture = |status: &str, more: Value| {
+        let mut capture = json!({ "status": status, "timestamp": "2026-12-01T00:00:14.000Z", "captureProcessingTimeMs": 4000 });
+        for (name, value) in more.as_object().expect("欄") {
+            capture[name] = value.clone();
+        }
+        capture
+    };
+    let answers = json!([
+        // みな在る答え。
+        { "archive": { "id": "a-1", "objectKey": "k" },
+          "capture": capture("timeout", json!({ "settle": settle, "screenshots": shots, "document": { "url": "https://example.com/doc" },
+              "random": { "recorded": true, "draws": 12, "truncated": true } })),
+          "log": { "lines": lines }, "trace": trace },
+        // ログの無い答え（軸は、取り込みの長さから）。鍵の無い WACZ。
+        { "archive": { "id": "a-1", "objectKey": null },
+          "capture": capture("success", json!({ "screenshots": [{ "stage": "after-load", "skipped": "disabled" }, { "stage": "after-capture-scripts", "skipped": "disabled" }],
+              "random": { "recorded": false, "skipped": "withheld" } })),
+          "log": null, "trace": null },
+        // 読めなかった答え。
+        { "reason": "not-captured", "capture": null, "log": null, "trace": null },
+        // ログは在るが、最初の行の時刻が読めない。待ちの DPR が無い。絵の欄が、空。
+        { "archive": { "id": "a-1", "objectKey": "k" },
+          "capture": capture("failed", json!({ "settle": { "waitedMs": 10, "endedBy": "max" }, "screenshots": [], "random": { "recorded": true } })),
+          "log": { "lines": [line(50.0, "browserhive", "debug", "settle", json!({ "step": 7 })), { "at": "bad", "ms": 7000, "source": "page", "level": "error", "msg": "late" }] },
+          "trace": { "lines": [] } },
+        // 最初の行の時刻は読めるが、取り込みの答えが無い。
+        { "capture": null, "log": { "lines": [line(0.0, "browserhive", "info", "step only", json!({ "step": "only" }))] }, "trace": null },
+    ]);
+    let numbers = json!([
+        0, 1, 23.4, 125, 375, 999.4, 999.5, 1000, 1550, 3100, 9994, 9995, 9999, 10000, 12250,
+        65432, 600000
+    ]);
+    let ends = json!([1, 800, 801, 3040, 8000, 8001, 60000, 480001, 1000000]);
+    let percents = json!([[500, 2000], [-5, 2000], [5000, 2000], [5, 0], [1, 3]]);
+    let dates = json!([
+        "2026-12-01T00:00:11.500Z",
+        "2026-02-28T23:59:59.999Z",
+        "2024-02-29T12:00:00Z",
+        "bad"
+    ]);
+    let shot = json!({ "url": "urn:browserhive:screenshot:after-load:https://example.com/doc?a=1", "date": "2026-12-01T00:00:11.500Z" });
+    let head = "urn:browserhive:screenshot:after-load:https://example.com/doc?a=1 20261201000011 ";
+    let index_lines: Vec<String> = [
+        json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": "2000", "length": "4096" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": 0, "length": 1 }).to_string(),
+        json!({ "mime": "text/html", "filename": "data.warc.gz", "offset": "0", "length": "1" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "sub/data.warc.gz", "offset": "0", "length": "1" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "", "offset": "0", "length": "1" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": "0", "length": "0" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "data.warc.gz", "offset": "x", "length": "1" }).to_string(),
+        json!({ "mime": "image/webp", "filename": "data.warc.gz", "length": "1" }).to_string(),
+        json!({ "mime": "image/webp", "filename": 7, "offset": "0", "length": "1" }).to_string(),
+        "[]".to_owned(),
+        "{".to_owned(),
+    ]
+    .into_iter()
+    .map(|fields| format!("{head}{fields}"))
+    .chain(["urn:other 20261201000011 {}".to_owned()])
+    .collect();
+    const ID: &str = "5b0c0003-6a1e-4000-8000-000000000003";
+    let tails = json!([
+        format!("{ID}/42"),
+        format!("{ID}/123456789012345678"),
+        format!("{ID}/1234567890123456789"),
+        format!("{ID}/x"),
+        format!("{ID}/"),
+        ID,
+        format!("{ID}/42/more"),
+        "a.b/42",
+    ]);
+    // WebP の絵（`RIFF`・長さ・`WEBP`・中身）と、出さない答え。
+    let webp = "UklGRgAAAABXRUJQVlA4";
+    let failures = json!([
+        { "contentType": "image/webp", "base64": webp },
+        { "contentType": "image/svg+xml", "base64": webp },
+        { "contentType": "image/webp", "base64": "<svg/>" },
+        { "contentType": "image/webp", "base64": "" },
+        { "contentType": "image/webp" },
+        { "base64": webp },
+    ]);
+    let sizes = json!(["TWFu", "TWE=", "TQ==", webp]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { answers, numbers, ends, percents, dates, shot, indexLines, id, tails, failures, sizes } = JSON.parse(input);
+        const or = (value) => value ?? null;
+        const one = (answer) => {
+          const lines = answer?.log?.lines ?? [];
+          const axis = m.axisOf(answer);
+          const end = axis?.endMs ?? 4000;
+          const requests = m.requestsOf(answer.trace, end);
+          const counts = m.requestCountsOf(answer.trace);
+          const settle = m.settleOf(answer?.capture?.settle, lines);
+          const shots = m.screenshotsOf(answer);
+          const random = m.randomOf(answer.capture);
+          return {
+            axis: axis === undefined ? null : [axis.originMs, axis.endMs, axis.fromLog],
+            hasTrace: m.hasTrace(answer),
+            steps: m.stepsOf(lines, end).map((bar) => [bar.step, bar.fromMs, bar.toMs]),
+            details: m.detailsOf(lines, end).map((bar) => [bar.text, bar.step, or(bar.dpr), bar.fromMs, bar.toMs]),
+            scripts: m.scriptsOf(lines, end).map((bar) => [bar.script, bar.fromMs, bar.toMs, bar.open, bar.failed ?? false, or(bar.dpr)]),
+            console: m.consoleOf(lines).map((mark) => [mark.ms, mark.level, mark.source, mark.msg]),
+            settle: settle === undefined ? null
+              : [settle.fromMs, settle.toMs, or(settle.endedBy), or(settle.loadMs), or(settle.networkQuietMs), or(settle.cpuQuietMs), or(settle.domQuietMs)],
+            stopped: or(m.stoppedStepOf(answer)),
+            snapshots: m.snapshotsFromLog(lines, answer.capture).map((snap) => [snap.stage, snap.ms, or(snap.dpr), or(snap.uri)]),
+            requests: requests.map((r) => [r.index, r.kind, r.shape, r.fromMs, r.toMs]),
+            counts: [...m.REQUEST_KINDS.map((kind) => counts[kind]), counts.total, counts.dropped],
+            byStart: m.sortRequests(requests, "start").map((r) => r.index),
+            byLongest: m.sortRequests(requests, "longest").map((r) => r.index),
+            trouble: m.filterRequests(requests, "trouble").map((r) => r.index),
+            timings: (answer?.trace?.lines ?? []).map((line) => {
+              const timing = m.timingOf(line);
+              return timing === undefined ? null : [timing.parts.map((part) => part.ms), timing.sumMs, timing.otherMs];
+            }),
+            shots: shots === undefined ? null : shots.map((s) => s.kept
+              ? [s.stage, true, s.url, or(s.documentUrl), or(s.snapshotUri), or(s.ms), or(s.bytes), or(s.record)]
+              : [s.stage, false, s.skipped]),
+            readsShots: m.readsScreenshots(answer),
+            skipLines: m.screenshotSkipLines(shots ?? []).map((row) => [or(row.stage), row.skipped]),
+            random: random === undefined ? null : random.recorded ? [true, random.draws, random.truncated] : [false, random.skipped],
+          };
+        };
+        console.log(JSON.stringify({
+          answers: answers.map(one),
+          seconds: numbers.map((ms) => m.secondsText(ms, { unit: false })),
+          lengths: numbers.map((ms) => m.lengthText(ms)),
+          ticks: ends.map((end) => m.ticksOf(end)),
+          percents: percents.map(([ms, end]) => m.percentOf(ms, end)),
+          stamps: dates.map((date) => or(m.cdxjTimestamp(date))),
+          key: m.screenshotIndexKey(shot),
+          places: indexLines.map((line) => { const p = m.screenshotPlaceOf(line, shot); return p === undefined ? null : [p.path, p.offset, p.length]; }),
+          parsed: tails.map((tail) => { const p = m.parseTraceHref(`/trace/${tail}`); return p === undefined ? null : [p.crawlId, p.pageId]; }),
+          href: m.traceHref(id, "42"),
+          paths: [m.tracePath(id, "42"), m.failureScreenshotPath(id, "42"), m.indexLinesPath(id, 500), m.indexLinePath(id, 7)],
+          failures: failures.map((body) => m.failureScreenshotSrc(body) !== undefined),
+          sizes: sizes.map((text) => m.base64Bytes(text)),
+        }));
+    "#;
+    let input = json!({
+        "answers": answers, "numbers": numbers, "ends": ends, "percents": percents, "dates": dates, "shot": shot,
+        "indexLines": index_lines, "id": ID, "tails": tails, "failures": failures, "sizes": sizes,
+    });
+    let file = format!("file://{}", dir.join("public/timeline.js").display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file)
+        .arg(input.to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let said: Value = serde_json::from_slice(&output.stdout).expect("node の答えを読める");
+
+    let list = |value: &Value| value.as_array().expect("並び").clone();
+    let number = |value: &Value| value.as_f64().expect("数");
+    let bars = |bars: Vec<trace::Bar>, shape: fn(&trace::Bar) -> Value| -> Vec<Value> {
+        bars.iter().map(shape).collect()
+    };
+    let ours_of = |body: &Value| {
+        let read = trace::answer(&body.to_string()).expect("答えを読める");
+        let lines = read.log.clone().unwrap_or_default();
+        let axis = trace::axis(&read);
+        let end = axis.map_or(4000.0, |axis| axis.end_ms);
+        let requests = trace::requests(read.trace.as_ref(), end);
+        let counts = trace::counts(read.trace.as_ref());
+        let capture = read.capture.as_ref();
+        let settle = trace::settle(capture.and_then(|capture| capture.settle.as_ref()), &lines);
+        let shots = trace::screenshots(&read);
+        let order = |by: trace::Sort| -> Vec<usize> {
+            trace::sorted(&requests, by)
+                .iter()
+                .map(|one| one.index)
+                .collect()
+        };
+        json!({
+            "axis": axis.map(|axis| json!([axis.origin_ms, axis.end_ms, axis.from_log])),
+            "hasTrace": read.trace.is_some(),
+            "steps": bars(trace::steps(&lines, end), |bar| json!([bar.text, bar.from_ms, bar.to_ms])),
+            "details": bars(trace::details(&lines, end), |bar| json!([bar.text, bar.step, bar.dpr, bar.from_ms, bar.to_ms])),
+            "scripts": bars(trace::scripts(&lines, end), |bar| json!([bar.text, bar.from_ms, bar.to_ms, bar.open, bar.failed, bar.dpr])),
+            "console": trace::console(&lines).iter().map(|mark| json!([mark.ms, mark.level, mark.source, mark.msg])).collect::<Vec<_>>(),
+            "settle": settle.map(|settle| json!([
+                settle.from_ms, settle.to_ms, settle.ended_by, settle.load_ms, settle.network_quiet_ms,
+                settle.cpu_quiet_ms, settle.dom_quiet_ms,
+            ])),
+            "stopped": trace::stopped_step(&read),
+            "snapshots": trace::snapshots(&lines, capture).iter().map(|snap| json!([snap.stage, snap.ms, snap.dpr, snap.uri])).collect::<Vec<_>>(),
+            "requests": requests.iter().map(|one| json!([
+                one.index, one.kind,
+                match one.shape { trace::Shape::Bar => "bar", trace::Shape::Open => "open", trace::Shape::Mark => "mark" },
+                one.from_ms, one.to_ms,
+            ])).collect::<Vec<_>>(),
+            "counts": counts.by_kind.iter().copied().chain([counts.total, counts.dropped]).collect::<Vec<_>>(),
+            "byStart": order(trace::Sort::Start),
+            "byLongest": order(trace::Sort::Longest),
+            "trouble": requests.iter().filter(|one| trace::troubled(one)).map(|one| one.index).collect::<Vec<_>>(),
+            "timings": read.trace.iter().flat_map(|trace| &trace.lines).map(|line| {
+                trace::timing(line).map(|timing| json!([timing.parts, timing.sum_ms, timing.other_ms]))
+            }).collect::<Vec<_>>(),
+            "shots": shots.as_ref().map(|shots| shots.iter().map(|shot| match shot {
+                trace::Shot::Kept { stage, url, bytes, record, document_url, snapshot_uri, ms, .. } => {
+                    json!([stage, true, url, document_url, snapshot_uri, ms, bytes, record])
+                }
+                trace::Shot::Skipped { stage, skipped } => json!([stage, false, skipped]),
+            }).collect::<Vec<_>>()),
+            "readsShots": trace::reads_screenshots(&read),
+            "skipLines": trace::skip_lines(shots.as_deref().unwrap_or_default()).into_iter().map(|(stage, why)| json!([stage, why])).collect::<Vec<_>>(),
+            "random": capture.and_then(|capture| capture.random.clone()).map(|random| match random {
+                trace::Random::Recorded { draws, truncated } => json!([true, draws, truncated]),
+                trace::Random::NotRecorded { skipped } => json!([false, skipped]),
+            }),
+        })
+    };
+    let ours_answers: Vec<Value> = list(&answers).iter().map(ours_of).collect();
+    for (at, (ours, theirs)) in ours_answers.iter().zip(list(&said["answers"])).enumerate() {
+        for (name, value) in ours.as_object().expect("欄") {
+            assert_eq!(floats(value), floats(&theirs[name]), "答え {at} の {name}");
+        }
+    }
+    let length_text = |ms: f64| match trace::length(ms) {
+        trace::Length::Ms(n) => format!("{n} ms"),
+        trace::Length::Seconds(s) => format!("{s} s"),
+        trace::Length::None => "—".to_owned(),
+    };
+    let (shot_url, shot_date) = (
+        shot["url"].as_str().expect("字"),
+        shot["date"].as_str().expect("字"),
+    );
+    let ours = json!({
+        "seconds": list(&numbers).iter().map(|ms| trace::seconds(number(ms))).collect::<Vec<_>>(),
+        "lengths": list(&numbers).iter().map(|ms| length_text(number(ms))).collect::<Vec<_>>(),
+        "ticks": list(&ends).iter().map(|end| trace::ticks(number(end))).collect::<Vec<_>>(),
+        "percents": list(&percents).iter().map(|pair| trace::percent(number(&pair[0]), number(&pair[1]))).collect::<Vec<_>>(),
+        "stamps": list(&dates).iter().map(|date| trace::cdxj_timestamp(date.as_str().expect("字"))).collect::<Vec<_>>(),
+        "key": trace::index_key(shot_url, shot_date),
+        "places": index_lines.iter().map(|line| {
+            trace::place_of(line, shot_url, shot_date).map(|(path, offset, length)| json!([path, offset, length]))
+        }).collect::<Vec<_>>(),
+        "parsed": list(&tails).iter().map(|tail| {
+            match Screen::parse(&format!("/trace/{}", tail.as_str().expect("字"))) {
+                Some(Screen::Trace { crawl, page }) => json!([crawl, page]),
+                _ => Value::Null,
+            }
+        }).collect::<Vec<_>>(),
+        "href": Screen::Trace { crawl: ID.to_owned(), page: "42".to_owned() }.path(),
+        "paths": [
+            trace::trace_path(ID, "42"), trace::failure_shot_path(ID, "42"),
+            trace::index_lines_path(ID, 500), trace::index_line_path(ID, 7),
+        ],
+        "failures": list(&failures).iter().map(|body| {
+            matches!(trace::failure_shot(&body.to_string()), Ok(trace::FailureShot::Image(_)))
+        }).collect::<Vec<_>>(),
+        "sizes": list(&sizes).iter().map(|text| {
+            trace::base64_bytes(text.as_str().expect("字")).map(|bytes| bytes.len())
+        }).collect::<Vec<_>>(),
+    });
+    for (name, value) in ours.as_object().expect("欄") {
+        assert_eq!(floats(value), floats(&said[name]), "{name}");
     }
 }

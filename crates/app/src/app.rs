@@ -41,6 +41,8 @@ pub enum Effect {
     Visit(String),
     /// この URL を、新しいタブで開く。
     Open(String),
+    /// この byte を、`mime` の型の物として、新しいタブで開く（型は、画面が確かめた、絵の型）。
+    OpenBytes { mime: &'static str, bytes: Vec<u8> },
     /// この URL へ、今のタブで移る（サインイン・サインアウト）。
     Go(String),
     /// server に訊く。答えは [`App::tell`] で受ける。
@@ -578,6 +580,7 @@ impl App {
             Some(Screen::Schedules) => self.open_schedules(),
             Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
             Some(Screen::Scripts(target)) => self.screens.scripts.open(target.clone()),
+            Some(Screen::Trace { crawl, page }) => self.screens.trace.open(crawl, page),
             Some(Screen::Wacz {
                 archive,
                 path,
@@ -842,6 +845,7 @@ impl App {
         self.ask_history();
         self.ask_scripts();
         self.ask_wacz();
+        self.ask_trace();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -860,7 +864,8 @@ impl App {
         let compared = self.act_history();
         let read = self.act_scripts();
         let dug = self.act_wacz();
-        searched || exempted || scheduled || linked || compared || read || dug
+        let traced = self.act_trace();
+        searched || exempted || scheduled || linked || compared || read || dug || traced
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1084,6 +1089,10 @@ impl App {
                 Topic::WaczLine => self.tell_wacz_line(turn, result),
                 Topic::WaczRecords => self.tell_wacz_records(turn, result),
                 Topic::WaczRecord => self.tell_wacz_record(turn, result),
+                Topic::Trace => self.tell_trace(turn, result),
+                Topic::TraceIndex => self.tell_trace_index(turn, result),
+                Topic::TraceIndexLine => self.tell_trace_index_line(turn, result),
+                Topic::TraceFailure => self.tell_trace_failure(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1119,7 +1128,11 @@ impl App {
                 | Topic::WaczLines
                 | Topic::WaczLine
                 | Topic::WaczRecords
-                | Topic::WaczRecord => {}
+                | Topic::WaczRecord
+                | Topic::Trace
+                | Topic::TraceIndex
+                | Topic::TraceIndexLine
+                | Topic::TraceFailure => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1764,6 +1777,7 @@ impl App {
             Some(Screen::History { .. }) => "history",
             Some(Screen::Scripts(_)) => "scripts",
             Some(Screen::Wacz { .. }) => "wacz",
+            Some(Screen::Trace { .. }) => "trace",
             None => "lost",
         };
         let session = match self.session {
@@ -1898,6 +1912,24 @@ impl App {
                             capture_deck_core::reading::lines(&doc.source)
                                 .len()
                                 .to_string()
+                        },
+                    ),
+                },
+            ),
+            // 経緯: 読めた答えの、ログの行の数と、要求の行の数（`ログ/要求`）。
+            (
+                "trace",
+                match &self.screens.trace.answer {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |answer| {
+                            format!(
+                                "{}/{}",
+                                answer.log.as_ref().map_or(0, Vec::len),
+                                answer.trace.as_ref().map_or(0, |trace| trace.lines.len())
+                            )
                         },
                     ),
                 },

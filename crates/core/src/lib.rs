@@ -33,5 +33,6 @@ pub mod schedules;
 pub mod screen;
 pub mod search;
 pub mod space;
+pub mod trace;
 pub mod view;
 pub mod wacz;
