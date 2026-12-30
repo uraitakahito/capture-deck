@@ -821,7 +821,8 @@ impl App {
         // どちらも行う（片方が何かしても、もう片方を飛ばさない）。
         let searched = self.act_search();
         let exempted = self.act_exemptions();
-        searched || exempted
+        let scheduled = self.act_schedules();
+        searched || exempted || scheduled
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1019,7 +1020,10 @@ impl App {
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
                 Topic::Schedules => self.tell_schedules(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
-                Topic::ExemptionRegister | Topic::ExemptionRevoke => {}
+                Topic::ExemptionRegister
+                | Topic::ExemptionRevoke
+                | Topic::ScheduleAct
+                | Topic::ScheduleCreate => {}
             },
             Answer::Wrote {
                 topic,
@@ -1028,6 +1032,8 @@ impl App {
             } => match topic {
                 Topic::ExemptionRegister => self.tell_exemption_registered(turn, result),
                 Topic::ExemptionRevoke => self.tell_exemption_revoked(turn, result),
+                Topic::ScheduleAct => self.tell_schedule_acted(turn, result),
+                Topic::ScheduleCreate => self.tell_schedule_created(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
                 Topic::Search | Topic::Exemptions | Topic::ExemptionsMe | Topic::Schedules => {}
             },

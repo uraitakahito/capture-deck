@@ -724,6 +724,121 @@ pub fn schedules_no_answer(lang: Lang) -> String {
     }
 }
 
+/// 予定への操作の名（ボタンの字）。`short` は、締める相手のクロールの、短い id。
+pub fn schedule_action(
+    lang: Lang,
+    action: capture_deck_core::schedules::Action,
+    short: Option<&str>,
+) -> String {
+    use capture_deck_core::schedules::Action;
+    match (lang, action) {
+        (_, Action::Run) => t(lang, "いま撮る", "Run now").to_owned(),
+        (_, Action::Pause) => t(lang, "止める", "Pause").to_owned(),
+        (_, Action::Resume) => t(lang, "再開", "Resume").to_owned(),
+        (_, Action::Repin) => t(lang, "固定し直す", "Repin").to_owned(),
+        (_, Action::Delete) => t(lang, "消す", "Delete").to_owned(),
+        (Lang::Ja, Action::Close) => {
+            format!("走ったままの行 {} を締める", short.unwrap_or_default())
+        }
+        (Lang::En, Action::Close) => format!("Close stuck crawl {}", short.unwrap_or_default()),
+    }
+}
+
+/// 予定への操作が、済んだ。
+pub fn schedule_done(
+    lang: Lang,
+    action: Option<capture_deck_core::schedules::Action>,
+) -> &'static str {
+    use capture_deck_core::schedules::Action;
+    match action {
+        Some(Action::Pause) => t(lang, "止めた", "Paused"),
+        Some(Action::Resume) => t(lang, "再開した", "Resumed"),
+        Some(Action::Run) => t(
+            lang,
+            "頼んだ。次の周回で始まる（走っているクロールが在れば、その後に）",
+            "Requested. It starts on the next round (after the running crawl, if any)",
+        ),
+        Some(Action::Repin) => t(
+            lang,
+            "固定し直した。次の回から、今の版で撮る",
+            "Repinned. The next run uses the current versions",
+        ),
+        Some(Action::Delete) => t(lang, "消した", "Deleted"),
+        Some(Action::Close) => t(lang, "締めた", "Closed"),
+        None => t(lang, "済んだ", "Done"),
+    }
+}
+
+/// 予定への操作の、確かめの文（消す・締める）。
+pub fn schedule_confirm(
+    lang: Lang,
+    action: capture_deck_core::schedules::Action,
+    name: &str,
+    short: Option<&str>,
+) -> String {
+    use capture_deck_core::schedules::Action;
+    let short = short.unwrap_or_default();
+    match (lang, action) {
+        (Lang::Ja, Action::Close) => format!(
+            "クロール {short} を、失敗として締める（予定「{name}」）。本当に走っている時、Windmill の run は止まらず、その段は撮り終えるが、次の段は投げない（撮った分は、記録に残る）。止めるなら、先に Windmill で run を取り消す。"
+        ),
+        (Lang::En, Action::Close) => format!(
+            "Close crawl {short} as failed (schedule \"{name}\"). If it is really running, the Windmill run is not stopped: the current level finishes, but the next one is not dispatched (what was captured stays). To stop it, cancel the run in Windmill first."
+        ),
+        (Lang::Ja, _) => format!("予定「{name}」を消す。撮った回の行は、残る。"),
+        (Lang::En, _) => format!("Delete schedule \"{name}\". The runs already captured stay."),
+    }
+}
+
+/// 予定を作れた。`next` は、次の回の時刻の字。
+pub fn schedule_created(lang: Lang, next: Option<&str>) -> String {
+    match (lang, next) {
+        (Lang::Ja, Some(next)) => format!("予定を作った。次の回は {next}"),
+        (Lang::En, Some(next)) => format!("Schedule created. The next run is at {next}"),
+        (Lang::Ja, None) => "予定を作った".to_owned(),
+        (Lang::En, None) => "Schedule created".to_owned(),
+    }
+}
+
+/// 予定を作る頼みを、断られた訳。`said` は、状態の番号と、capture-ledger の言う文。
+pub fn schedule_create_refused(
+    lang: Lang,
+    refusal: &capture_deck_core::schedules::CreateRefusal,
+    said: &str,
+) -> String {
+    use capture_deck_core::schedules::CreateRefusal;
+    let ja = lang == Lang::Ja;
+    match refusal {
+        CreateRefusal::SameName if ja => "同じ名前の予定が在る。別の名前にする".to_owned(),
+        CreateRefusal::SameName => "A schedule with this name exists. Use another name".to_owned(),
+        CreateRefusal::InvalidCron(hint) => {
+            let hint = hint.as_deref().unwrap_or_default();
+            if ja {
+                format!("cron の式を読めない（{hint}）")
+            } else {
+                format!("Cannot read the cron expression ({hint})")
+            }
+        }
+        CreateRefusal::TooOften(gap, min) => {
+            let number = |n: &Option<u64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+            if ja {
+                format!(
+                    "間隔が短すぎる（{} 分。下限は {} 分）",
+                    number(gap),
+                    number(min)
+                )
+            } else {
+                format!(
+                    "Runs too often (every {} min; the minimum is {} min)",
+                    number(gap),
+                    number(min)
+                )
+            }
+        }
+        CreateRefusal::Other => said.to_owned(),
+    }
+}
+
 /// 回の結果の字。
 pub fn run_result(lang: Lang, result: capture_deck_core::schedules::RunResult) -> String {
     use capture_deck_core::schedules::RunResult;

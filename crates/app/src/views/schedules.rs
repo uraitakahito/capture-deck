@@ -3,13 +3,13 @@
 //! 状態の語を決めるのは capture-ledger。分け方と、帯・数・読み直しの間の決めは、[`capture_deck_core::schedules`] が持つ
 //! （capture-workbench の「定期実行」と同じ決め）。時刻は、ほかの画面と同じく、端末の暦で出す（予定の時差は、字で添える）。
 use capture_deck_core::archives::local_clock;
-use capture_deck_core::schedules::{Health, Run, RunResult, Schedule};
+use capture_deck_core::schedules::{Action, Health, Run, RunResult, Schedule};
 use capture_deck_core::screen::{Screen, is_id};
-use egui::{Grid, RichText, ScrollArea, Ui};
+use egui::{Align2, Grid, RichText, ScrollArea, Ui, Window};
 
-use super::TableActs;
+use super::{TableActs, Tone};
 use crate::app::screens::Source;
-use crate::app::screens::schedules::Schedules;
+use crate::app::screens::schedules::{Confirm, Schedules, Writes};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -32,12 +32,22 @@ fn clock(at_ms: Option<i64>, offset: fn(i64) -> i32) -> String {
     at_ms.map_or_else(|| "−".to_owned(), |at| local_clock(at, offset(at)))
 }
 
-/// 定期実行の画面を描く。
+/// 知らせの色。
+pub(super) fn tone_color(palette: &Palette, tone: Tone) -> egui::Color32 {
+    match tone {
+        Tone::Ok => palette.ok,
+        Tone::Warn => palette.warn,
+        Tone::Bad => palette.bad,
+        Tone::Plain => palette.mute,
+    }
+}
+
+/// 定期実行の画面を描く。押した事（予定のボタン・確かめの窓の答え）は、`screen` に書く。
 pub fn show(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    screen: &Schedules,
+    screen: &mut Schedules,
     env: Env,
     acts: &mut TableActs,
 ) {
@@ -50,39 +60,57 @@ pub fn show(
         )));
     }
     // 読めなかった訳は、上の帯が言う（どの表の画面にも出る帯。ここで、同じ文を、もう 1 度出さない）。
-    let Some(rows) = &screen.list.got else {
+    // 操作の答え（送っている間は、そう言う）。
+    if screen.writes.acting.busy() {
+        ui.label(mute(t(lang, "送っている…", "Sending…")));
+    } else if let Some((tone, said)) = &screen.writes.acting.said {
+        ui.label(RichText::new(said).color(tone_color(palette, *tone)));
+    }
+    if let Some(confirm) = screen.writes.confirm.clone() {
+        confirm_window(ui, lang, palette, &confirm, &mut screen.writes);
+    }
+    let Schedules { list, writes, .. } = screen;
+    let Some(rows) = &list.got else {
         // 訊く先が、まだ分からない間は、訊いていないので、言わない。
-        if screen.list.busy() && env.source != Source::Unknown {
+        if list.busy() && env.source != Source::Unknown {
             ui.label(mute(t(lang, "読んでいる…", "Loading…")));
         }
         return;
     };
     if rows.is_empty() {
-        if screen.list.said.is_none() {
-            ui.label(mute(t(lang, "予定は、まだ無い", "No schedules yet")));
+        if list.said.is_none() {
+            ui.label(mute(t(
+                lang,
+                "予定は、まだ無い。「新しいクロール」の画面で、撮り方を決めて、「定期にする」を押すと、作れる",
+                "No schedules yet. Set up a crawl on the New crawl screen and press \"Make it a schedule\"",
+            )));
         }
         return;
     }
+    // 答えを待つ間は、どの操作も、押せない（同じ頼みを、2 度送らない）。
+    let busy = writes.acting.busy();
     ScrollArea::both()
         .id_salt("table-schedules")
         .auto_shrink(false)
         .show(ui, |ui| {
             for schedule in rows {
-                card(ui, lang, palette, schedule, env, acts);
+                if let Some(action) = card(ui, lang, palette, schedule, (env, busy), acts) {
+                    writes.acts.act = Some((action, schedule.id.clone()));
+                }
                 ui.separator();
             }
         });
 }
 
-/// 予定 1 つの枠。
+/// 予定 1 つの枠。押した操作を返す。
 fn card(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     schedule: &Schedule,
-    env: Env,
+    (env, busy): (Env, bool),
     acts: &mut TableActs,
-) {
+) -> Option<Action> {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
     ui.horizontal(|ui| {
         ui.label(RichText::new(&schedule.name).strong());
@@ -108,9 +136,33 @@ fn card(
             schedule.timezone, schedule.seeds, schedule.max_depth
         ),
     }));
+    // 操作: いま撮る・止めるか再開・固定し直す・消す。走ったままのクロールが在れば、締める。
+    let mut pressed = None;
+    ui.horizontal(|ui| {
+        let toggle = if schedule.enabled {
+            Action::Pause
+        } else {
+            Action::Resume
+        };
+        let closable = schedule.closable_crawl().map(|crawl| {
+            let short: String = crawl.chars().take(8).collect();
+            (Action::Close, Some(short))
+        });
+        let buttons = [Action::Run, toggle, Action::Repin, Action::Delete]
+            .map(|action| (action, None))
+            .into_iter()
+            .chain(closable);
+        for (action, short) in buttons {
+            let name = text::schedule_action(lang, action, short.as_deref());
+            let button = egui::Button::new(RichText::new(name).small());
+            if ui.add_enabled(!busy, button).clicked() {
+                pressed = Some(action);
+            }
+        }
+    });
     if schedule.runs.is_empty() {
         ui.label(mute(t(lang, "まだ、回が無い", "No runs yet")));
-        return;
+        return pressed;
     }
     Grid::new(("schedule-runs", &schedule.id))
         .striped(true)
@@ -133,6 +185,46 @@ fn card(
                 line(ui, lang, palette, run, env, acts);
                 ui.end_row();
             }
+        });
+    pressed
+}
+
+/// 予定への操作（消す・締める）の、確かめの窓。相手は、開いた時の予定の写し（後ろの一覧が読み直されても、替わらない）。
+fn confirm_window(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    confirm: &Confirm,
+    writes: &mut Writes,
+) {
+    let short: Option<String> = confirm
+        .crawl
+        .as_deref()
+        .map(|crawl| crawl.chars().take(8).collect());
+    Window::new(t(lang, "操作の確かめ", "Confirm the action"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ui.ctx(), |ui| {
+            ui.set_max_width(480.0);
+            ui.label(text::schedule_confirm(
+                lang,
+                confirm.action,
+                &confirm.name,
+                short.as_deref(),
+            ));
+            ui.horizontal(|ui| {
+                let yes = match confirm.action {
+                    Action::Close => t(lang, "締めるのを送る", "Send the close"),
+                    _ => t(lang, "消すのを送る", "Send the delete"),
+                };
+                if ui.button(RichText::new(yes).color(palette.bad)).clicked() {
+                    writes.acts.confirmed = true;
+                }
+                if ui.button(t(lang, "やめる", "Cancel")).clicked() {
+                    writes.acts.cancelled = true;
+                }
+            });
         });
 }
 

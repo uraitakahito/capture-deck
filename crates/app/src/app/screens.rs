@@ -26,6 +26,10 @@ pub enum Topic {
     ExemptionRevoke,
     /// 予定の一覧（`GET /api/schedules`）。
     Schedules,
+    /// 予定への操作（いま撮る・止める・再開・固定し直す・消す・締める）。
+    ScheduleAct,
+    /// 予定を作る（`POST /api/schedules`）。
+    ScheduleCreate,
 }
 
 /// 画面が読む先。

@@ -7,6 +7,7 @@ use capture_deck_app::{
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
+use capture_deck_core::schedules::Action;
 use capture_deck_core::screen::Profile;
 use capture_deck_core::view::View;
 use egui_kittest::Harness;
@@ -4630,4 +4631,320 @@ fn 予定の答えが_15_秒来なければ_読めなかった事にして_帯�
             .query_by_label_contains("定期実行の状態を読めない")
             .is_none()
     );
+}
+
+/// 予定の id（[`schedule_item`] が作る物）。
+fn schedule_id(name: &str) -> String {
+    format!("{name:0>8}-6a1e-4000-8000-000000000009")
+}
+
+/// 走ったままの回が在る予定（締められる）。塞いでいるクロールの id は `0000abcd-…`。
+const STUCK_CRAWL: &str = "0000abcd-6a1e-4000-8000-000000000001";
+
+/// `path` の画面で、予定（a: 予定どおり・p: 止めている・s: 回が走ったまま）を読み終えた形。
+fn schedules_ready(path: &str) -> App {
+    let mut app = signed_in_at(path, ME_EDITOR);
+    app.tick(1.0);
+    let asked = schedule_asks(&mut app);
+    let mut stuck = schedule_item("s", "stuck");
+    stuck["blockedBy"] =
+        serde_json::json!({ "crawlId": STUCK_CRAWL, "startedAt": "2026-12-30T00:00:00.000Z" });
+    app.tell(read_answer(
+        Topic::Schedules,
+        asked[0],
+        Ok(schedules_json(&[
+            schedule_item("a", "ok"),
+            schedule_item("p", "paused"),
+            stuck,
+        ])),
+    ));
+    app
+}
+
+#[test]
+fn 予定の操作は_行き先と空の本文を送り_待つ間は_もう送らない() {
+    let mut app = schedules_ready("/schedules");
+    app.act_on_schedule(Action::Run, &schedule_id("a"));
+    let sent = writes(&mut app);
+    assert_eq!(sent.len(), 1);
+    let (topic, turn, target, body) = sent[0].clone();
+    assert_eq!(topic, Topic::ScheduleAct);
+    assert_eq!(target, format!("/api/schedules/{}/run", schedule_id("a")));
+    assert_eq!(body, "{}");
+    // 答えを待つ間は、ほかの操作も、送らない。画面を離れて戻っても。
+    app.act_on_schedule(Action::Pause, &schedule_id("a"));
+    app.open("/search", "?view=table");
+    app.open("/schedules", "?view=table");
+    app.act_on_schedule(Action::Repin, &schedule_id("p"));
+    assert_eq!(writes(&mut app), []);
+    // 一覧に無い予定は、相手にしない。
+    app.act_on_schedule(Action::Run, "no-such");
+    assert_eq!(writes(&mut app), []);
+
+    // 済んだら、そう言って、予定と、クロールの一覧を、読み直す（走る物が、変わる）。
+    app.tell(wrote(Topic::ScheduleAct, turn, Ok("{}".to_owned())));
+    app.tick(50.0);
+    let after = app.take_effects();
+    assert!(after.contains(&Effect::Ask(Ask::Crawls)), "{after:?}");
+    assert!(
+        after.iter().any(|effect| matches!(
+            effect,
+            Effect::Ask(Ask::Read {
+                topic: Topic::Schedules,
+                ..
+            })
+        )),
+        "{after:?}"
+    );
+    let mut shown = harness(app);
+    shown.get_by_label("頼んだ。次の周回で始まる（走っているクロールが在れば、その後に）");
+    // 止めている予定には「再開」、動いている予定には「止める」。走ったままの回が在れば、締めるボタン。
+    assert_eq!(shown.query_all_by_label("いま撮る").count(), 3);
+    assert_eq!(shown.query_all_by_label("止める").count(), 2);
+    assert_eq!(shown.query_all_by_label("再開").count(), 1);
+    shown.get_by_label("走ったままの行 0000abcd を締める");
+    // ほかの操作の行き先。
+    shown.state_mut().take_effects();
+    shown.get_by_label("再開").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(
+        sent[0].2,
+        format!("/api/schedules/{}/resume", schedule_id("p"))
+    );
+}
+
+#[test]
+fn 予定を消す_締めるは_確かめの窓を挟み_窓は_開いた時の相手を持つ() {
+    let mut shown = harness(schedules_ready("/schedules"));
+    shown.state_mut().take_effects();
+    // 消す: 窓が開く。まだ、送らない。
+    shown
+        .state_mut()
+        .act_on_schedule(Action::Delete, &schedule_id("a"));
+    shown.run_steps(3);
+    assert_eq!(writes(shown.state_mut()), []);
+    shown.get_by_label("予定「a」を消す。撮った回の行は、残る。");
+    // やめる。
+    shown.get_by_label("やめる").click();
+    shown.run_steps(3);
+    assert!(shown.query_by_label("消すのを送る").is_none());
+    assert_eq!(writes(shown.state_mut()), []);
+    // もう 1 度開き、窓を開いたまま、後ろの一覧が、別の予定に読み直されても、相手は「a」のまま。
+    shown
+        .state_mut()
+        .act_on_schedule(Action::Delete, &schedule_id("a"));
+    shown.state_mut().open("/schedules", "?view=table");
+    shown.run_steps(3);
+    let asked = schedule_asks(shown.state_mut());
+    shown.state_mut().tell(read_answer(
+        Topic::Schedules,
+        asked[0],
+        Ok(schedules_json(&[schedule_item("z", "ok")])),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("予定「a」を消す。撮った回の行は、残る。");
+    shown.get_by_label("消すのを送る").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].2,
+        format!("/api/schedules/{}/delete", schedule_id("a"))
+    );
+    assert_eq!(sent[0].3, "{}");
+    assert!(shown.query_by_label("消すのを送る").is_none());
+
+    // 締める: クロールの道へ、決まった理由の句を送る。
+    let mut shown = harness(schedules_ready("/schedules"));
+    shown.state_mut().take_effects();
+    shown
+        .get_by_label("走ったままの行 0000abcd を締める")
+        .click();
+    shown.run_steps(3);
+    assert_eq!(writes(shown.state_mut()), []);
+    shown.get_by_label_contains("クロール 0000abcd を、失敗として締める（予定「s」）。");
+    shown.get_by_label("締めるのを送る").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Topic::ScheduleAct);
+    assert_eq!(sent[0].2, format!("/api/crawls/{STUCK_CRAWL}/failed"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent[0].3).unwrap(),
+        serde_json::json!({ "reason": "closed from the schedules view" })
+    );
+    shown.state_mut().tell(wrote(
+        Topic::ScheduleAct,
+        sent[0].1,
+        Ok(r#"{"closed":true}"#.to_owned()),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("締めた");
+    // 締められない予定（走ったままの回が無い）は、入口から押しても、送らない。
+    shown.state_mut().take_effects();
+    shown
+        .state_mut()
+        .act_on_schedule(Action::Close, &schedule_id("a"));
+    shown.state_mut().answer_schedule_confirm(true);
+    assert_eq!(writes(shown.state_mut()), []);
+}
+
+#[test]
+fn 予定の操作を断られたら_訳を出し_作り物のデータでは_送らない() {
+    let refused = |result: Result<String, Refusal>| {
+        let mut app = schedules_ready("/schedules");
+        app.act_on_schedule(Action::Pause, &schedule_id("a"));
+        let sent = writes(&mut app);
+        app.tell(wrote(Topic::ScheduleAct, sent[0].1, result));
+        app
+    };
+    harness(refused(refused_with(404, r#"{"error":"not found"}"#))).get_by_label("404 — not found");
+    // 届いたか分からない時は、そう言う（予定は、読み直す）。
+    let mut app = refused(Err(Refusal::Unreachable));
+    app.tick(50.0);
+    assert_eq!(schedule_asks(&mut app).len(), 1);
+    assert!(
+        harness(app)
+            .query_by_label_contains("届いたか、分からない")
+            .is_some()
+    );
+    // サインインが切れていたら、サインインへ移る。
+    let mut app = refused(refused_with(401, r#"{"error":"sign in","login":"/login"}"#));
+    assert!(taken(&mut app).contains(&Effect::Go(
+        "/login?back=%2Fschedules%3Fview%3Dtable".to_owned()
+    )));
+    // 作り物のデータ: ボタンは出るが、送らずに、そう言う。
+    let mut app = App::new(Lang::Ja, "/schedules", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    let id = "00000000-0000-4000-8000-000000000201";
+    app.act_on_schedule(Action::Run, id);
+    app.act_on_schedule(Action::Delete, id);
+    app.answer_schedule_confirm(true);
+    assert_eq!(app.take_effects(), []);
+    harness(app).get_by_label("作り物のデータでは、送らない（サインインの設定が無い）");
+}
+
+/// 新しいクロールの画面で、起点を書いた形（このページだけ）。予定は、読み終えている。
+fn ready_to_schedule() -> App {
+    let mut app = schedules_ready("/start");
+    app.fill(Form {
+        seeds: "https://example.com/".to_owned(),
+        ..Form::default()
+    });
+    taken(&mut app);
+    app
+}
+
+#[test]
+fn 定期にするは_始める時と同じ本文で_予定を作る() {
+    let mut app = ready_to_schedule();
+    app.make_schedule(" nightly ", " 0 4 * * * ");
+    let sent = writes(&mut app);
+    assert_eq!(sent.len(), 1);
+    let (topic, turn, target, body) = sent[0].clone();
+    assert_eq!(topic, Topic::ScheduleCreate);
+    assert_eq!(target, "/api/schedules");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "name": "nightly",
+            "cron": "0 4 * * *",
+            "request": { "maxDepth": 0, "seeds": ["https://example.com/"] },
+        })
+    );
+    // 答えを待つ間は、もう 1 度送らない。
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(writes(&mut app), []);
+    // 作れた: 次の回を言い、名の欄を空にして、予定を読み直す。
+    app.tell(wrote(
+        Topic::ScheduleCreate,
+        turn,
+        Ok(
+            r#"{"id":"x","nextRunAt":"2026-12-31T19:00:00.000Z","timezone":"Asia/Tokyo"}"#
+                .to_owned(),
+        ),
+    ));
+    app.tick(50.0);
+    assert_eq!(schedule_asks(&mut app).len(), 1);
+    let mut shown = harness(app);
+    shown.get_by_label("予定を作った。次の回は 12-31 19:00Z");
+    // 見本の式を押すと、式の欄に入る。
+    shown.get_by_label("毎週月曜 04:00").click();
+    shown.run_steps(3);
+    shown.state_mut().take_effects();
+    shown.get_by_label("この中身で、定期にする").click();
+    shown.run_steps(3);
+    let again = writes(shown.state_mut());
+    assert_eq!(again.len(), 1);
+    let body: serde_json::Value = serde_json::from_str(&again[0].3).unwrap();
+    assert_eq!(body["cron"], "0 4 * * 1");
+    assert_eq!(body["name"], "");
+}
+
+#[test]
+fn 定期にするを断られたら_訳を出し_送れない時は_送らない() {
+    let refused = |result: Result<String, Refusal>| {
+        let mut app = ready_to_schedule();
+        app.make_schedule("nightly", "bad");
+        let sent = writes(&mut app);
+        app.tell(wrote(Topic::ScheduleCreate, sent[0].1, result));
+        app
+    };
+    harness(refused(refused_with(
+        409,
+        r#"{"error":"a schedule with this name already exists"}"#,
+    )))
+    .get_by_label("同じ名前の予定が在る。別の名前にする");
+    harness(refused(refused_with(
+        400,
+        r#"{"error":"invalid cron","hint":"expected 5 fields"}"#,
+    )))
+    .get_by_label("cron の式を読めない（expected 5 fields）");
+    harness(refused(refused_with(
+        400,
+        r#"{"error":"cron runs too often","gapMinutes":5,"minIntervalMinutes":60}"#,
+    )))
+    .get_by_label("間隔が短すぎる（5 分。下限は 60 分）");
+    // ほかの断りは、状態と、capture-ledger の言う文。
+    harness(refused(refused_with(
+        400,
+        r#"{"error":"seeds must be http(s) URLs"}"#,
+    )))
+    .get_by_label("400 — seeds must be http(s) URLs");
+    // 届いたか分からない時は、そう言って、予定を読み直す（鍵の無い頼みなので、送り直す前に確かめる）。
+    let mut app = refused(refused_with(502, "{}"));
+    app.tick(50.0);
+    assert_eq!(schedule_asks(&mut app).len(), 1);
+    assert!(
+        harness(app)
+            .query_by_label_contains("届いたか、分からない")
+            .is_some()
+    );
+
+    // 起点が無ければ、送らない（ボタンも、押せない）。
+    let mut app = schedules_ready("/start");
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(writes(&mut app), []);
+    // 始められない人は、送らずに、そう言う。
+    let mut app = signed_in_at("/start", r#"{"subject":"alice","canSubmit":false}"#);
+    app.fill(Form {
+        seeds: "https://example.com/".to_owned(),
+        ..Form::default()
+    });
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(writes(&mut app), []);
+    // 欄の数が読めない時は、送らずに、欄の誤りを言う。
+    let mut app = ready_to_schedule();
+    app.fill(Form {
+        seeds: "https://example.com/".to_owned(),
+        follow: true,
+        max_depth: "many".to_owned(),
+        ..Form::default()
+    });
+    app.make_schedule("nightly", "0 4 * * *");
+    assert_eq!(writes(&mut app), []);
 }

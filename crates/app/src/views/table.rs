@@ -105,7 +105,13 @@ pub fn show(
                 &mut acts,
             );
         }
-        Screen::Start => start::show(ui, lang, palette, panes.start, &mut acts),
+        Screen::Start => {
+            let has_seeds = !panes.start.form.seed_list().is_empty();
+            let (allowed, screens) = (panes.start.allowed, panes.screens);
+            start::show(ui, lang, palette, panes.start, &mut acts);
+            let writes = &mut screens.schedules.writes;
+            start::schedule(ui, lang, palette, (has_seeds, allowed), writes);
+        }
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
         Screen::Archive(id) => archives::one(ui, lang, palette, id, panes.archive, &mut acts),
         Screen::Check { archive, profile } => {
@@ -126,7 +132,8 @@ pub fn show(
                 offset: panes.offset,
                 now_ms,
             };
-            schedules::show(ui, lang, palette, &panes.screens.schedules, env, &mut acts);
+            let screens = panes.screens;
+            schedules::show(ui, lang, palette, &mut screens.schedules, env, &mut acts);
         }
     }
     acts

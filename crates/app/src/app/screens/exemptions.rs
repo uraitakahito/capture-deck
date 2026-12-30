@@ -302,7 +302,7 @@ impl App {
     /// 書く頼みを送らなかった訳（[`App::write`] が、送らなかった時に言う）: サインインの設定が無い（作り物のデータ）か、
     /// server の様子が、まだ分からない・訊けなかった。様子が分からない間は、「作り物」とも「サインインしていない」
     /// とも言い切らない。
-    fn not_sent(&self) -> (Tone, String) {
+    pub(in crate::app) fn not_sent(&self) -> (Tone, String) {
         let text = if matches!(self.session, Session::Off) {
             text::write_sample(self.lang)
         } else {
