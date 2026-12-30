@@ -23,9 +23,9 @@ Open `http://127.0.0.1:7090/` in a browser. Without sign-in settings, the screen
 | `DECK_LISTEN` | Where to listen (`127.0.0.1:<port>`). The server does not start on any other address | `127.0.0.1:7090` |
 | `DECK_OIDC_ISSUER` | The issuer URL of the IdP used for sign-in (http on this machine only) | none |
 | `DECK_OIDC_CLIENT_ID` | The client ID registered with the IdP (there is no secret) | none |
-| `DECK_SESSION_FILE` | A file (absolute path) that mirrors the sessions. With it, sign-in survives a restart of the server | none (memory only) |
+| `DECK_SESSION_FILE` | A file (absolute path) that mirrors the sessions. With it, sign-in survives a restart of the server. **Set it together with the two sign-in settings above** (with a relative path, or without the sign-in settings, the server does not start) | none (memory only) |
 | `DECK_LEDGER_URL` | Where capture-ledger is (an http origin on this machine only) | `http://127.0.0.1:7070` |
-| `DECK_VALIDATOR_URL` | Where the daemon that validates WACZ files is | `http://127.0.0.1:7180` |
+| `DECK_VALIDATOR_URL` | Where the daemon that validates WACZ files is (an http origin on this machine only) | `http://127.0.0.1:7180` |
 
 ## Sign-in
 

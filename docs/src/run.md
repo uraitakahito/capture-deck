@@ -23,9 +23,9 @@ cargo run --release -p capture-deck     # http://127.0.0.1:7090/ で待ち受け
 | `DECK_LISTEN` | 待ち受ける所（`127.0.0.1:<port>`）。127.0.0.1 のほかでは、起きません | `127.0.0.1:7090` |
 | `DECK_OIDC_ISSUER` | サインインに使う IdP の、発行元の URL（この機械の中の http だけ） | 無し |
 | `DECK_OIDC_CLIENT_ID` | IdP に登録した client の ID（secret は、ありません） | 無し |
-| `DECK_SESSION_FILE` | セッションを写す file（絶対の path）。書くと、server を起こし直しても、サインインが切れません | 無し（メモリだけ） |
+| `DECK_SESSION_FILE` | セッションを写す file（絶対の path）。書くと、server を起こし直しても、サインインが切れません。**サインインの設定（上の 2 つ）と一緒に書きます**（相対の path・サインインの設定が無い時は、server が起きません） | 無し（メモリだけ） |
 | `DECK_LEDGER_URL` | capture-ledger の場所（この機械の中の http の origin だけ） | `http://127.0.0.1:7070` |
-| `DECK_VALIDATOR_URL` | WACZ を検証する daemon の場所 | `http://127.0.0.1:7180` |
+| `DECK_VALIDATOR_URL` | WACZ を検証する daemon の場所（この機械の中の http の origin だけ） | `http://127.0.0.1:7180` |
 
 ## サインイン
 
