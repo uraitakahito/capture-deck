@@ -47,6 +47,7 @@ impl Exemptions {
         self.spot = spot;
         self.list.refresh();
         self.me.refresh();
+        self.writes.expiry_offered = false;
     }
 
     /// URL が名指した番号が、読めた一覧に無い（読めてから、言う）。
@@ -205,11 +206,17 @@ pub struct Writes {
     /// 登録の欄で選べる組織と、期限の日の範囲（いちばん早い日・既定の日・いちばん遅い日。今の時刻が分かれば）。
     pub orgs: Vec<String>,
     pub days: Option<(String, String, String)>,
+    /// 期限の欄に、既定の日を、もう入れたか（画面を開くたびに、偽に戻す）。入れるのは、開いた時の 1 度だけ:
+    /// 描くたびに入れると、欄を空にして打ち直す人の手を、その場で戻してしまう。
+    expiry_offered: bool,
     pub acts: Acts,
 }
 
 impl App {
-    /// 登録の欄の、開くたびに決まる所: 組織（選べる組織に無ければ、頭の組織）と、期限の日（空なら、30 日後）。
+    /// 登録の欄を、今の権限と時刻に合わせる（画面を開いている間、描くたびに呼ぶ）: 選べる組織（欄の組織が、選べる
+    /// 組織に無ければ、頭の組織）と、期限の日の範囲。期限の欄が空なら、既定の日（30 日後）を入れるが、それは、画面を
+    /// 開いた後の 1 度だけ（今の時刻が、まだ分からなければ、分かった時に）。capture-workbench も、欄を組み直す時に
+    /// だけ入れる。
     fn sync_exemption_fields(&mut self) {
         let groups: &[String] = match &self.session {
             Session::In(who) => &who.groups,
@@ -227,10 +234,13 @@ impl App {
         writes.days = self
             .wall_ms
             .map(|now| exemptions::expiry_days(now, (self.calendar.offset)(now)));
-        if writes.fields.expires.is_empty()
+        if !writes.expiry_offered
             && let Some((_, default, _)) = &writes.days
         {
-            writes.fields.expires.clone_from(default);
+            writes.expiry_offered = true;
+            if writes.fields.expires.is_empty() {
+                writes.fields.expires.clone_from(default);
+            }
         }
     }
 
@@ -289,12 +299,14 @@ impl App {
         did
     }
 
-    /// 書く頼みを送れない訳（サインインの設定が無い・server の様子が分からない）。
+    /// 書く頼みを送らなかった訳（[`App::write`] が、送らなかった時に言う）: サインインの設定が無い（作り物のデータ）か、
+    /// server の様子が、まだ分からない・訊けなかった。様子が分からない間は、「作り物」とも「サインインしていない」
+    /// とも言い切らない。
     fn not_sent(&self) -> (Tone, String) {
         let text = if matches!(self.session, Session::Off) {
             text::write_sample(self.lang)
         } else {
-            text::write_signed_out(self.lang)
+            text::write_unknown(self.lang)
         };
         (Tone::Warn, text.to_owned())
     }
@@ -325,13 +337,30 @@ impl App {
         }
     }
 
-    /// 確かめの窓の相手の取り消しを、頼む。**答えを待つ間は、送らない**。
+    /// 確かめの窓の相手の取り消しを、頼む。**答えを待つ間は、送らない**。窓を開いた後に、権限か、行の様子が変わって
+    /// いたら（名乗りの答え・一覧が読み直された）、送らずに、そう言う: 今の一覧に、その番号の行が在れば、その行で、
+    /// 無ければ、窓の持つ組織で、見直す。
     fn revoke_exemption(&mut self) {
-        let writes = &mut self.screens.exemptions.writes;
-        let Some(confirm) = writes.confirm.take() else {
+        let lang = self.lang;
+        let screen = &mut self.screens.exemptions;
+        let Some(confirm) = screen.writes.confirm.take() else {
             return;
         };
-        if writes.revoking.busy() || !exemptions::is_number(&confirm.number) {
+        if screen.writes.revoking.busy() || !exemptions::is_number(&confirm.number) {
+            return;
+        }
+        let row = screen
+            .list
+            .got
+            .as_ref()
+            .and_then(|rows| rows.iter().find(|row| row.id == confirm.number));
+        let may = match row {
+            Some(row) => screen.access.may_revoke(row),
+            None => screen.access.may_edit(&confirm.org),
+        };
+        if !may {
+            let said = text::revoke_no_longer(lang, &confirm.number);
+            screen.writes.revoking.said = Some((Tone::Warn, said));
             return;
         }
         let turn = self.next_turn();

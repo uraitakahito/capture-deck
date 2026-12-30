@@ -514,13 +514,25 @@ pub fn write_sample(lang: Lang) -> &'static str {
     )
 }
 
-/// 書く頼み: サインインしていないので、送れない。
-pub fn write_signed_out(lang: Lang) -> &'static str {
+/// 書く頼み: server の様子（サインインしているか）が、まだ分からない・訊けなかったので、送らない。
+pub fn write_unknown(lang: Lang) -> &'static str {
     t(
         lang,
-        "サインインしていないので、送れない",
-        "Not sent: not signed in",
+        "server の様子が分からないので、送らない",
+        "Not sent: the server's state is not known yet",
     )
+}
+
+/// 例外 `number` の取り消しを、送らなかった: 確かめの窓を開いた後に、権限か、行の様子が変わった。
+pub fn revoke_no_longer(lang: Lang, number: &str) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "例外 #{number} は、もう取り消せない（権限か、行の様子が変わった）ので、送らない"
+        ),
+        Lang::En => format!(
+            "Not sent: exemption #{number} can no longer be revoked (your access or its state changed)"
+        ),
+    }
 }
 
 /// 書く頼み: 届いたか、分からない（届かない・server の側の誤り）。`said` は、断りの訳。

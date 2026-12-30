@@ -441,11 +441,15 @@ impl Access {
 
     /// その行に「取り消す」を出すか。効いている行で、行の組織を編集できる時だけ。
     pub fn may_revoke(&self, row: &Row) -> bool {
-        row.state == State::Active
-            && self
-                .edit_orgs
-                .as_ref()
-                .is_none_or(|orgs| orgs.contains(&row.org))
+        row.state == State::Active && self.may_edit(&row.org)
+    }
+
+    /// 組織 `org` の例外を、編集できるか（権限の欄の無い capture-ledger では、どの組織も、できる事にする。断るのは
+    /// capture-ledger）。
+    pub fn may_edit(&self, org: &str) -> bool {
+        self.edit_orgs
+            .as_ref()
+            .is_none_or(|orgs| orgs.iter().any(|each| each == org))
     }
 }
 

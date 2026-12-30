@@ -4271,3 +4271,109 @@ fn 例外の取り消しは_確かめの窓を挟み_窓は_開いた時の相�
     shown.run_steps(3);
     shown.get_by_label("409 — robots exemption is already revoked");
 }
+
+#[test]
+fn 期限の欄の既定の日は_画面を開いた時にだけ入り_空にした欄を_その場で戻さない() {
+    let mut app = exemptions_ready(ME_EDITOR);
+    // 2026-12-30T00:00:00Z。試験の暦は UTC で、既定の日は 30 日後。
+    app.set_wall(1_798_588_800_000);
+    let mut shown = harness(app);
+    shown.run_steps(3);
+    shown.state_mut().take_effects();
+    // 開いた時に、既定の日が入っている（ほかの欄は空のまま、送る。検査は capture-ledger がする）。
+    shown.get_by_label("登録する").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    let body: serde_json::Value = serde_json::from_str(&sent[0].3).unwrap();
+    assert_eq!(body["expiresAt"], "2027-01-29T23:59:59.000Z");
+    shown.state_mut().tell(wrote(
+        Topic::ExemptionRegister,
+        sent[0].1,
+        refused_with(400, r#"{"error":"host","field":"host"}"#),
+    ));
+    // 期限の欄を空にして送ると、期限の無い本文になる（描くたびに、既定の日を入れ直さない）。
+    shown.run_steps(3);
+    shown
+        .state_mut()
+        .register_exemption_with(capture_deck_core::exemptions::Fields {
+            expires: String::new(),
+            ..exemption_fields()
+        });
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    let body: serde_json::Value = serde_json::from_str(&sent[0].3).unwrap();
+    assert_eq!(body.get("expiresAt"), None);
+    shown.state_mut().tell(wrote(
+        Topic::ExemptionRegister,
+        sent[0].1,
+        refused_with(400, r#"{"error":"host","field":"host"}"#),
+    ));
+    // 画面を開き直すと、空の欄に、既定の日が、もう 1 度入る。
+    shown.state_mut().open("/exemptions", "?view=table");
+    shown.run_steps(3);
+    shown.state_mut().take_effects();
+    shown.get_by_label("登録する").click();
+    shown.run_steps(3);
+    let sent = writes(shown.state_mut());
+    let body: serde_json::Value = serde_json::from_str(&sent[0].3).unwrap();
+    assert_eq!(body["expiresAt"], "2027-01-29T23:59:59.000Z");
+}
+
+#[test]
+fn 確かめの窓を開いた後に_権限か行の様子が変わったら_取り消しを送らない() {
+    // 窓を開いたまま、名乗りの答えが読み直されて、見るだけになった。
+    let mut app = exemptions_ready(ME_EDITOR);
+    app.ask_revoke_exemption("4");
+    app.open("/exemptions", "?view=table");
+    let (list, me) = exemptions_asked(&mut app, 50.0);
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_VIEWER.to_owned()),
+    ));
+    app.answer_revoke_exemption(true);
+    assert_eq!(writes(&mut app), []);
+    // 窓は閉じ、送らなかった訳を言う。
+    let shown = harness(app);
+    shown.get_by_label("例外 #4 は、もう取り消せない（権限か、行の様子が変わった）ので、送らない");
+    assert!(shown.query_by_label("取り消しを送る").is_none());
+    let _ = list;
+
+    // 窓を開いたまま、一覧が読み直されて、その行が、もう取り消されていた。
+    let mut app = exemptions_ready(ME_EDITOR);
+    app.ask_revoke_exemption("4");
+    app.open("/exemptions", "?view=table");
+    let (list, _) = exemptions_asked(&mut app, 50.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(4, "revoked", "acme")])),
+    ));
+    app.answer_revoke_exemption(true);
+    assert_eq!(writes(&mut app), []);
+
+    // 一覧から、その行が消えていても、組織を編集できれば、窓の相手に送る（今までどおり）。
+    let mut app = exemptions_ready(ME_EDITOR);
+    app.ask_revoke_exemption("4");
+    app.open("/exemptions", "?view=table");
+    let (list, _) = exemptions_asked(&mut app, 50.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(3, "active", "beta")])),
+    ));
+    app.answer_revoke_exemption(true);
+    let sent = writes(&mut app);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/robots-exemptions/4/revoke");
+}
+
+#[test]
+fn server_の様子が分からない間は_書く頼みを送らず_そう言う() {
+    let mut app = exemptions_ready(ME_EDITOR);
+    app.tell(Answer::Health(Err(Refusal::Unreachable)));
+    app.take_effects();
+    app.register_exemption_with(exemption_fields());
+    assert_eq!(writes(&mut app), []);
+    harness(app).get_by_label("server の様子が分からないので、送らない");
+}
