@@ -82,7 +82,7 @@ ci/docs-build.sh           # mdbook が要る（バージョンは .github/workf
 | `<名>.json` | 下書きから作った、Archify の入力 |
 | `<名>.svg` | 描いた図。本に埋まる |
 
-章には、`<figure data-archify="<名>"></figure>` を 1 行で書きます。`ci/docs-build.sh` が、そこに SVG を埋めます。図を直す時は、日本語と英語の下書きを両方直し、それぞれ描き直して、3 つとも commit します。
+章には、`<figure data-archify="<名>"></figure>` を 1 行で書きます。`ci/docs-build.sh` が、そこに SVG を埋めます。やりとりの図は、埋める時に、左右の空きを切って文の幅まで広げ、区切りの枠を箱の外まで広げます（`ci/docs-figures.pl`）。図を直す時は、日本語と英語の下書きを両方直し、それぞれ描き直して、3 つとも commit します。
 
 ```sh
 roster figure setup                                  # 初めの 1 度だけ（Archify を取ってくる）
