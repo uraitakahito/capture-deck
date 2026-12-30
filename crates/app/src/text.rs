@@ -1,4 +1,5 @@
 //! 画面の字（日本語と英語）。字が少ないので、表に直に持つ。
+use capture_deck_core::number::to_fixed;
 use capture_deck_core::view::View;
 
 use crate::app::Trouble;
@@ -1000,12 +1001,16 @@ pub fn change_summary(lang: Lang, summary: Option<&capture_deck_core::changes::S
         )
         .to_owned(),
         (Lang::Ja, Some(summary)) => format!(
-            "Claude の要約（証拠ではない）・{}・{}・${:.4}",
-            summary.model, summary.prompt_version, summary.usd
+            "Claude の要約（証拠ではない）・{}・{}・${}",
+            summary.model,
+            summary.prompt_version,
+            to_fixed(summary.usd, 4)
         ),
         (Lang::En, Some(summary)) => format!(
-            "Claude's summary (not evidence) · {} · {} · ${:.4}",
-            summary.model, summary.prompt_version, summary.usd
+            "Claude's summary (not evidence) · {} · {} · ${}",
+            summary.model,
+            summary.prompt_version,
+            to_fixed(summary.usd, 4)
         ),
     }
 }
@@ -1209,12 +1214,13 @@ pub fn history_summary_refused(
     budget: Option<(f64, f64)>,
 ) -> String {
     let said = said.unwrap_or(t(lang, "訳の文なし", "no reason given"));
+    let budget = budget.map(|(spent, limit)| (to_fixed(spent, 4), limit));
     match (lang, budget) {
-        (Lang::Ja, Some((spent, limit))) => format!(
-            "{status} — {said}（この月 ${spent:.4}・上限 ${limit}。Claude は呼んでいません）"
-        ),
+        (Lang::Ja, Some((spent, limit))) => {
+            format!("{status} — {said}（この月 ${spent}・上限 ${limit}。Claude は呼んでいません）")
+        }
         (Lang::En, Some((spent, limit))) => format!(
-            "{status} — {said} (this month ${spent:.4}, limit ${limit}; Claude was not called)"
+            "{status} — {said} (this month ${spent}, limit ${limit}; Claude was not called)"
         ),
         (_, None) => format!("{status} — {said}"),
     }
@@ -1857,6 +1863,199 @@ pub fn link_unknown(lang: Lang, n: usize) -> String {
     match lang {
         Lang::Ja => format!("ほかに、知らない結末のリンク {n} 本"),
         Lang::En => format!("plus {n} links with an unknown outcome"),
+    }
+}
+
+/// WACZ の中身: 木の印の字。在るはずなのに無いファイルには、なぜ在るはずかを添える。
+pub fn wacz_marker(lang: Lang, marker: capture_deck_core::wacz::Marker) -> &'static str {
+    use capture_deck_core::wacz::Marker;
+    match marker {
+        Marker::None => "",
+        Marker::Error => "✗",
+        Marker::Warning => "⚠",
+        Marker::MissingSpec => t(
+            lang,
+            "(無い — WACZ 1.1.1 §5.2 が要求)",
+            "(missing — required by WACZ 1.1.1 §5.2)",
+        ),
+        Marker::MissingDatapackage => t(
+            lang,
+            "(無い — datapackage が宣言)",
+            "(missing — declared in datapackage)",
+        ),
+        Marker::Missing => t(lang, "(無い)", "(missing)"),
+    }
+}
+
+/// WACZ の中身: なぜ、そのファイルが要るか（両方に当たれば、両方）。ZIP に在るだけの物は `—`。
+pub fn wacz_expected(lang: Lang, by: &[String], section: Option<&str>) -> String {
+    let has = |name: &str| by.iter().any(|each| each == name);
+    let mut parts = Vec::new();
+    if has("datapackage") {
+        parts.push(t(lang, "datapackage が宣言", "declared in datapackage").to_owned());
+    }
+    if has("wacz-spec") {
+        let section = section.unwrap_or("5.2");
+        parts.push(match lang {
+            Lang::Ja => format!("WACZ 1.1.1 §{section} が要求"),
+            Lang::En => format!("required by WACZ 1.1.1 §{section}"),
+        });
+    }
+    if parts.is_empty() {
+        "—".to_owned()
+    } else {
+        parts.join(t(lang, "、", ", "))
+    }
+}
+
+/// WACZ の中身: そのファイルの指摘の数。
+pub fn wacz_findings(lang: Lang, n: usize) -> String {
+    match (lang, n) {
+        (Lang::Ja, 0) => "指摘なし".to_owned(),
+        (Lang::Ja, n) => format!("指摘 {n}"),
+        (Lang::En, 0) => "no findings".to_owned(),
+        (Lang::En, 1) => "1 finding".to_owned(),
+        (Lang::En, n) => format!("{n} findings"),
+    }
+}
+
+/// WACZ の中身: 一覧の 1 行の字。字でない行は、大きさだけ。長くて切った行は、終わりに印。
+pub fn wacz_line(lang: Lang, line: &capture_deck_core::wacz::Line) -> String {
+    let size = capture_deck_core::wacz::format_bytes(line.bytes);
+    if line.binary {
+        return format!("(binary · {size})");
+    }
+    match (line.cut, lang) {
+        (false, _) => line.text.clone(),
+        (true, Lang::Ja) => format!("{} …（{size}。一覧は 2 KiB まで）", line.text),
+        (true, Lang::En) => format!("{} … ({size}; the list shows up to 2 KiB)", line.text),
+    }
+}
+
+/// WACZ の中身: 行の「続きを読む」（`from` は、0 からの行の番号）。
+pub fn wacz_more_lines(lang: Lang, from: u64) -> String {
+    let (from, count) = (from + 1, capture_deck_core::wacz::WINDOW);
+    match lang {
+        Lang::Ja => format!("続きを読む（{from} 行目から {count} 行）"),
+        Lang::En => format!("Read on (from line {from}, {count} lines)"),
+    }
+}
+
+/// WACZ の中身: レコードの「続きを読む」（`from` は、0 からの番号。`total` は、本のレコードの数）。
+pub fn wacz_more_records(lang: Lang, from: u64, total: Option<u64>) -> String {
+    let (from, count) = (from + 1, capture_deck_core::wacz::WINDOW);
+    let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+    match lang {
+        Lang::Ja => format!("続きを読む（{from} 件目から {count} 件・全 {total} 件）"),
+        Lang::En => format!("Read on (from record {from}, {count} records, {total} in all)"),
+    }
+}
+
+/// WACZ の中身: 1 行の枠の見出し（`n` は、0 からの行の番号）。
+pub fn wacz_line_tag(lang: Lang, n: u64, line: &capture_deck_core::wacz::LineDetail) -> String {
+    let (n, size) = (n + 1, capture_deck_core::wacz::format_bytes(line.bytes));
+    let tail = match (line.cut, line.binary, lang) {
+        (true, _, Lang::Ja) => " · 4 MiB で切った",
+        (true, _, Lang::En) => " · cut at 4 MiB",
+        (false, true, _) => " · binary",
+        (false, false, _) => "",
+    };
+    match lang {
+        Lang::Ja => format!("{n} 行目 · {size}{tail}"),
+        Lang::En => format!("line {n} · {size}{tail}"),
+    }
+}
+
+/// WACZ の中身: 索引の行から、レコードを開くボタン。
+pub fn wacz_open_record(lang: Lang, path: &str, offset: u64, length: u64) -> String {
+    let size = capture_deck_core::wacz::format_bytes(length);
+    match lang {
+        Lang::Ja => format!("このレコードを開く（{path} の {offset} から {size}）"),
+        Lang::En => format!("Open this record ({path}, {size} from offset {offset})"),
+    }
+}
+
+/// WACZ の中身: レコード 1 本の枠の見出し。
+pub fn wacz_record_tag(lang: Lang, path: &str, offset: u64, length: u64) -> String {
+    let size = capture_deck_core::wacz::format_bytes(length);
+    match lang {
+        Lang::Ja => format!("レコード · {path} の {offset} から {size}"),
+        Lang::En => format!("record · {path}, {size} from offset {offset}"),
+    }
+}
+
+/// WACZ の中身: レコードの種別（[`capture_deck_core::wacz::Record::class`] の値）の言い方。知らない種別・warcinfo・
+/// 頭で分けられない resource は、そのまま。
+pub fn wacz_type(lang: Lang, class: &str) -> String {
+    match class {
+        "response" => t(lang, "応答", "response"),
+        "request" => t(lang, "要求", "request"),
+        "metadata" => t(lang, "記録", "metadata"),
+        "resource:snapshot" => t(lang, "写し", "snapshot"),
+        "resource:frame-snapshot" => t(lang, "枠の写し", "frame snapshot"),
+        "resource:screenshot" => t(lang, "節目の絵", "screenshot"),
+        other => other,
+    }
+    .to_owned()
+}
+
+/// WACZ の中身: 種別の絞りの「すべて」（読んだ数と、本の全部の数。続きが在れば `+`）。
+pub fn wacz_all(lang: Lang, shown: usize, total: Option<u64>, more: bool) -> String {
+    let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+    let plus = if more { "+" } else { "" };
+    match lang {
+        Lang::Ja => format!("すべて {shown}{plus} / {total}"),
+        Lang::En => format!("All {shown}{plus} / {total}"),
+    }
+}
+
+/// WACZ の中身: warcinfo の枠の見出し（本の何件目のレコードで、いつ書かれたか）。
+pub fn wacz_warcinfo_tag(lang: Lang, record: &capture_deck_core::check::Warcinfo) -> String {
+    let mut tag = match lang {
+        Lang::Ja => format!("warcinfo · {} 件目のレコード", record.index),
+        Lang::En => format!("warcinfo · record {}", record.index),
+    };
+    if let Some(date) = &record.date {
+        tag.push_str(&format!(" · {date}"));
+    }
+    tag
+}
+
+/// WACZ の中身: 本文を欄に分けなかった warcinfo の言い方。
+pub fn wacz_warcinfo_note(lang: Lang, content_type: Option<&str>) -> String {
+    let kind = content_type.unwrap_or(t(lang, "無し", "none"));
+    match lang {
+        Lang::Ja => format!(
+            "本文は欄に分けていません（Content-Type: {kind}）。分けるのは application/warc-fields の、大きすぎない本文だけです"
+        ),
+        Lang::En => format!(
+            "The body is not split into fields (Content-Type: {kind}). Only an application/warc-fields body that is not too large is split"
+        ),
+    }
+}
+
+/// WACZ の中身: 選んだ名のファイルが、この WACZ に無い。
+pub fn wacz_entry_gone(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Ja => format!("この WACZ に、{path} は在りません"),
+        Lang::En => format!("This WACZ has no {path}"),
+    }
+}
+
+/// WACZ の中身: レコードの本文の言い方（字の本文は、本文そのものを出すので、ここでは、切った時の印だけ）。
+pub fn wacz_body(lang: Lang, body: &capture_deck_core::wacz::Body) -> String {
+    use capture_deck_core::wacz::{Body, format_bytes};
+    match body {
+        Body::Image { mime, bytes } => format!("{mime} · {}", format_bytes(*bytes)),
+        Body::Binary { mime, bytes } => match mime {
+            Some(mime) => format!("(binary · {mime} · {})", format_bytes(*bytes)),
+            None => format!("(binary · {})", format_bytes(*bytes)),
+        },
+        Body::Text {
+            truncated: true, ..
+        } => t(lang, "…（64 KiB で切った）", "… (cut at 64 KiB)").to_owned(),
+        Body::Text { .. } => String::new(),
+        Body::Other(kind) => format!("({kind})"),
     }
 }
 

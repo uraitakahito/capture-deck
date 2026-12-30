@@ -578,6 +578,19 @@ impl App {
             Some(Screen::Schedules) => self.open_schedules(),
             Some(Screen::Links { crawl, page }) => self.screens.links.open(crawl, page.clone()),
             Some(Screen::Scripts(target)) => self.screens.scripts.open(target.clone()),
+            Some(Screen::Wacz {
+                archive,
+                path,
+                line,
+            }) => {
+                // 検証の画面が覚えた報告（仕様の profile）が在れば、頼まずに使う。
+                let known = self
+                    .checked
+                    .iter()
+                    .find(|(id, of, _)| id == archive && *of == Profile::Spec)
+                    .map(|(_, _, report)| report.clone());
+                self.screens.wacz.open(archive, path.clone(), *line, known);
+            }
             Some(Screen::Changes { crawl, page }) => {
                 self.screens.changes.open(crawl.as_deref(), page.clone());
             }
@@ -828,6 +841,7 @@ impl App {
         self.ask_changes();
         self.ask_history();
         self.ask_scripts();
+        self.ask_wacz();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -845,7 +859,8 @@ impl App {
         let linked = self.act_links();
         let compared = self.act_history();
         let read = self.act_scripts();
-        searched || exempted || scheduled || linked || compared || read
+        let dug = self.act_wacz();
+        searched || exempted || scheduled || linked || compared || read || dug
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1002,35 +1017,48 @@ impl App {
                 profile,
                 result,
             } => {
-                // 今の画面が頼んだ検証の答えだけを受ける。
+                // 頼んだ画面が待っている検証の答えだけを受ける（検証の画面と、WACZ の中身の画面）。
                 let checking = &self.checking;
-                if checking.archive != archive || checking.profile != profile || !checking.waiting {
+                let for_check =
+                    checking.archive == archive && checking.profile == profile && checking.waiting;
+                let for_wacz = self.screens.wacz.awaits_report(&archive, profile);
+                if !for_check && !for_wacz {
                     return;
                 }
-                self.checking.waiting = false;
                 let lang = self.lang;
-                match result.map(|body| check::report(&body)) {
-                    Ok(Ok(report)) => {
-                        self.checked
-                            .retain(|(id, of, _)| !(*id == archive && *of == profile));
-                        self.checked.push((archive, profile, report.clone()));
-                        if self.checked.len() > CHECKS_KEPT {
-                            self.checked.remove(0);
-                        }
-                        self.checking.report = Some(report);
-                        self.checking.said = None;
-                    }
-                    Ok(Err(error)) => {
-                        let trouble = Trouble::Unreadable(error.0);
-                        self.checking.said = Some(text::trouble(lang, &trouble));
-                    }
+                let read = match result.map(|body| check::report(&body)) {
+                    Ok(Ok(report)) => Ok(report),
+                    Ok(Err(error)) => Err(text::trouble(lang, &Trouble::Unreadable(error.0))),
                     Err(Refusal::Status { status, body }) if !ledger::asks_login(&body) => {
                         // 検証できなかった訳（server か、検証器が言った事）を、そのまま添える。
                         let said = ledger::error_text(&body);
-                        self.checking.said =
-                            Some(text::check_refused(lang, status, said.as_deref()));
+                        Err(text::check_refused(lang, status, said.as_deref()))
                     }
-                    Err(refusal) => self.checking.said = Some(self.refusal_text(refusal)),
+                    Err(refusal) => Err(self.refusal_text(refusal)),
+                };
+                // 覚えるのは、本物の報告だけ（作り物の WACZ の報告を、検証の画面に、本物のように出さない）。
+                if let Ok(report) = &read
+                    && matches!(self.session, Session::In(_))
+                {
+                    self.checked
+                        .retain(|(id, of, _)| !(*id == archive && *of == profile));
+                    self.checked.push((archive, profile, report.clone()));
+                    if self.checked.len() > CHECKS_KEPT {
+                        self.checked.remove(0);
+                    }
+                }
+                if for_check {
+                    self.checking.waiting = false;
+                    match &read {
+                        Ok(report) => {
+                            self.checking.report = Some(report.clone());
+                            self.checking.said = None;
+                        }
+                        Err(said) => self.checking.said = Some(said.clone()),
+                    }
+                }
+                if for_wacz {
+                    self.screens.wacz.tell_report(read);
                 }
             }
             Answer::Read {
@@ -1052,6 +1080,10 @@ impl App {
                 Topic::ScriptTypes => self.tell_script_types(turn, result),
                 Topic::ScriptVersions => self.tell_script_versions(turn, result),
                 Topic::Script => self.tell_script(turn, result),
+                Topic::WaczLines => self.tell_wacz_lines(turn, result),
+                Topic::WaczLine => self.tell_wacz_line(turn, result),
+                Topic::WaczRecords => self.tell_wacz_records(turn, result),
+                Topic::WaczRecord => self.tell_wacz_record(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1083,7 +1115,11 @@ impl App {
                 | Topic::Scripts
                 | Topic::ScriptTypes
                 | Topic::ScriptVersions
-                | Topic::Script => {}
+                | Topic::Script
+                | Topic::WaczLines
+                | Topic::WaczLine
+                | Topic::WaczRecords
+                | Topic::WaczRecord => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1727,6 +1763,7 @@ impl App {
             Some(Screen::Changes { .. }) => "change",
             Some(Screen::History { .. }) => "history",
             Some(Screen::Scripts(_)) => "scripts",
+            Some(Screen::Wacz { .. }) => "wacz",
             None => "lost",
         };
         let session = match self.session {
@@ -1863,6 +1900,32 @@ impl App {
                                 .to_string()
                         },
                     ),
+                },
+            ),
+            // WACZ の中身: 報告（中のファイルの数）と、読めた中身（行か、レコードの数）。
+            (
+                "wacz",
+                match &self.screens.wacz {
+                    wacz if wacz.asking() => "asking".to_owned(),
+                    wacz if wacz.report_said.is_some() => "failed".to_owned(),
+                    wacz => wacz.report.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |report| report.entries.len().to_string(),
+                    ),
+                },
+            ),
+            (
+                "wacz-rows",
+                match &self.screens.wacz {
+                    wacz if wacz.lines.busy() || wacz.records.busy() => "asking".to_owned(),
+                    wacz if wacz.lines.said.is_some() || wacz.records.said.is_some() => {
+                        "failed".to_owned()
+                    }
+                    wacz => match (&wacz.lines.got, &wacz.records.got) {
+                        (Some(lines), _) => lines.lines.len().to_string(),
+                        (_, Some(records)) => records.records.len().to_string(),
+                        _ => "none".to_owned(),
+                    },
                 },
             ),
             (

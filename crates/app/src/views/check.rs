@@ -30,6 +30,16 @@ pub fn show(
         "CHECK / {}",
         archive.chars().take(8).collect::<String>()
     ));
+    if ui
+        .link(t(lang, "WACZ の中身を見る", "Browse the WACZ"))
+        .clicked()
+    {
+        acts.go = Some(Screen::Wacz {
+            archive: archive.to_owned(),
+            path: None,
+            line: None,
+        });
+    }
     ui.horizontal(|ui| {
         ui.label(mute(t(lang, "検証の profile", "Profile")));
         // 今の profile は、押せない。
@@ -67,20 +77,21 @@ pub fn show(
     ScrollArea::vertical()
         .id_salt("table-check")
         .auto_shrink(false)
-        .show(ui, |ui| body(ui, lang, palette, report, acts));
+        .show(ui, |ui| body(ui, lang, palette, (archive, report), acts));
 }
 
-/// 報告の中身。
-fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut TableActs) {
-    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
-    // 結論。
-    let (said, color) = match check::verdict(report) {
+/// 結論の字と、その色（WACZ の中身の画面も、同じ言い方で出す）。
+pub(super) fn verdict_text(lang: Lang, palette: &Palette, report: &Report) -> (String, Color32) {
+    match check::verdict(report) {
         Verdict::Stale => (text::verdict_stale(lang).to_owned(), palette.bad),
         Verdict::Failed(count) => (text::verdict_failed(lang, count), palette.bad),
         Verdict::Warned(count) => (text::verdict_warned(lang, count), palette.warn),
         Verdict::Ok => (t(lang, "問題なし", "No problems").to_owned(), palette.ok),
-    };
-    ui.label(RichText::new(said).color(color).strong());
+    }
+}
+
+/// 何で検証したか（検証器の版・profile・かかった時間）。
+pub(super) fn about_text(report: &Report) -> String {
     let mut about = format!(
         "wacz-validator {} · profile {}",
         report.version, report.profile
@@ -88,6 +99,22 @@ fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut 
     if let Some(ms) = report.duration_ms {
         about.push_str(&format!(" · {ms} ms"));
     }
+    about
+}
+
+/// 報告の中身。
+fn body(
+    ui: &mut Ui,
+    lang: Lang,
+    palette: &Palette,
+    (archive, report): (&str, &Report),
+    acts: &mut TableActs,
+) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    // 結論。
+    let (said, color) = verdict_text(lang, palette, report);
+    ui.label(RichText::new(said).color(color).strong());
+    let mut about = about_text(report);
     if let Some(records) = report.records {
         about.push_str(&format!(" · {} {records}", t(lang, "レコード", "records")));
     }
@@ -138,7 +165,7 @@ fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut 
     for group in &ran {
         ui.label(RichText::new(format!("{}/", group.area)).color(palette.mute));
         for rule in &group.rules {
-            rule_row(ui, lang, palette, report, rule, acts);
+            rule_row(ui, lang, palette, (archive, report), rule, acts);
         }
     }
     // 走らせなかった rule は、閉じた束にまとめる。
@@ -218,7 +245,7 @@ fn rule_row(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    report: &Report,
+    (archive, report): (&str, &Report),
     rule: &Rule,
     acts: &mut TableActs,
 ) {
@@ -252,8 +279,19 @@ fn rule_row(
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(name).color(color).small());
                 ui.label(issue.message.as_str());
+                // 場所は、WACZ の中身の画面への link（中のファイルと、行が分かれば、その行）。
                 if let Some(place) = &issue.place {
-                    ui.label(RichText::new(place).monospace().small());
+                    let said = RichText::new(place).monospace().small();
+                    match check::place_screen(archive, issue) {
+                        Some(screen) => {
+                            if ui.link(said).clicked() {
+                                acts.go = Some(screen);
+                            }
+                        }
+                        None => {
+                            ui.label(said);
+                        }
+                    }
                 }
                 // 仕様の節は、新しいタブで開く（http・https の URL だけを、読む所で通してある）。
                 if let Some(url) = &issue.spec_url

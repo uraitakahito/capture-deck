@@ -84,11 +84,18 @@ pub enum Screen {
     /// Capture scripts を読む（`/capture-scripts` は、一覧の頭を開く。`/capture-scripts/<id>[@<版>[~<sha の頭>]][:<行>]`
     /// は、capture script。`/capture-scripts/types/host.d.ts[:<行>]` は、受け皿の型。[`crate::reading`]）。
     Scripts(Option<crate::reading::Target>),
+    /// WACZ の中身（`/archive/<アーカイブの id>`。中のファイルを選ぶと `…/<符号にした path>`、行を選ぶと
+    /// `…/<符号にした path>:<行（0 から）>`。[`crate::wacz`]）。`path` は、符号を解いた path。
+    Wacz {
+        archive: String,
+        path: Option<String>,
+        line: Option<u64>,
+    },
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 11] = [
+    pub const HEADS: [&'static str; 12] = [
         "crawls",
         "start",
         "archives",
@@ -100,6 +107,7 @@ impl Screen {
         "changes",
         "history",
         "capture-scripts",
+        "archive",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -165,6 +173,37 @@ impl Screen {
                 };
                 Some(Self::History { url, before, after })
             }
+            ["archive", archive] => id(archive).map(|archive| Self::Wacz {
+                archive,
+                path: None,
+                line: None,
+            }),
+            // 中のファイルの path は、符号にして、1 区切りに書く（`/` を、生で書いた形も受ける。capture-workbench と同じ。
+            // [`Screen::path`] は、符号にした形を返す）。行は、終わりの `:` の後ろの数字。
+            ["archive", archive, rest @ ..] => {
+                if rest.iter().any(|part| part.is_empty()) {
+                    return None;
+                }
+                let tail = rest.join("/");
+                let (coded, line) = match tail.split_once(':') {
+                    Some((coded, line)) => {
+                        let digits =
+                            !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit());
+                        (
+                            coded,
+                            Some(digits.then(|| line.parse::<u64>().ok()).flatten()?),
+                        )
+                    }
+                    None => (tail.as_str(), None),
+                };
+                let path = crate::history::decode_component(coded)
+                    .filter(|path| crate::wacz::is_path(path))?;
+                id(archive).map(|archive| Self::Wacz {
+                    archive,
+                    path: Some(path),
+                    line,
+                })
+            }
             ["capture-scripts"] => Some(Self::Scripts(None)),
             ["capture-scripts", rest @ ..] => {
                 crate::reading::Target::parse(rest).map(|target| Self::Scripts(Some(target)))
@@ -218,6 +257,22 @@ impl Screen {
                     (Some(before), Some(after)) => format!("{head}/{before}/{after}"),
                 }
             }
+            Self::Wacz {
+                archive,
+                path,
+                line,
+            } => {
+                let mut href = format!("/archive/{archive}");
+                // 行だけの形は、無い（中のファイルが無ければ、アーカイブだけ）。
+                if let Some(path) = path {
+                    href.push('/');
+                    href.push_str(&crate::history::encode_component(path));
+                    if let Some(line) = line {
+                        href.push_str(&format!(":{line}"));
+                    }
+                }
+                href
+            }
             Self::Scripts(None) => "/capture-scripts".to_owned(),
             Self::Scripts(Some(target)) => format!("/capture-scripts/{}", target.tail()),
             Self::Links { crawl, page: None } => format!("/links/{crawl}"),
@@ -233,14 +288,21 @@ impl Screen {
         !matches!(self, Self::Crawls | Self::Crawl(_))
     }
 
-    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL）を
-    /// path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、長くならない）。
+    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL・
+    /// WACZ の中のファイルの path）を path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、
+    /// 長くならない）。
     pub fn shorter(&self) -> Self {
         match self {
             // URL の履歴は、変化の画面から開く。
             Self::History { .. } => Self::Changes {
                 crawl: None,
                 page: None,
+            },
+            // WACZ の中のファイルの path は、長くなりうる。アーカイブだけを名指す形へ戻す。
+            Self::Wacz { archive, .. } => Self::Wacz {
+                archive: archive.clone(),
+                path: None,
+                line: None,
             },
             other => other.clone(),
         }
@@ -349,6 +411,21 @@ mod tests {
                 sha: Some("c9956819ff".to_owned()),
                 line: Some(7),
             })),
+            Screen::Wacz {
+                archive: ID.to_owned(),
+                path: None,
+                line: None,
+            },
+            Screen::Wacz {
+                archive: ID.to_owned(),
+                path: Some("archive/data 1.warc.gz".to_owned()),
+                line: None,
+            },
+            Screen::Wacz {
+                archive: ID.to_owned(),
+                path: Some("indexes/index.cdx".to_owned()),
+                line: Some(0),
+            },
         ]
     }
 
@@ -395,6 +472,10 @@ mod tests {
             "/capture-scripts/autoscroll",
             "/capture-scripts/autoscroll@2~c9956819ff:7?view=table",
             "/capture-scripts/types/host.d.ts:12",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/archive%2Fdata.warc.gz?view=table",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/pages%2Fpages.jsonl:12",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/archive/data.warc.gz",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -457,6 +538,21 @@ mod tests {
             "/capture-scripts/a@x",
             "/capture-scripts/types/other.d.ts",
             "/capture-scripts/a/b",
+            "/archive",
+            "/archive/",
+            "/archive/a.b",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/%zz",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a:",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a:x",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a:1:2",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a//b",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/..",
+            // 符号にした形でも、空・`.`・`..` の区切りは、画面にしない。
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a%2F%2Fb",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/x%2F..%2Fy",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/a%2F",
+            "/archive/5b0c0003-6a1e-4000-8000-000000000003/%2Fa:3",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -468,6 +564,28 @@ mod tests {
         assert_eq!(fits.len(), MAX_BACK);
         assert!(is_back_path(&fits));
         assert!(!is_back_path(&format!("{fits}a")));
+    }
+
+    #[test]
+    fn wacz_の中のファイルの_path_は_生の区切りでも読む() {
+        // WACZ の中のファイルの path は、`/` を生で書いた形も読む。組む時は、符号にした形。
+        let raw = Screen::parse(&format!("/archive/{ID}/pages/pages.jsonl:3"));
+        assert_eq!(
+            raw,
+            Some(Screen::Wacz {
+                archive: ID.to_owned(),
+                path: Some("pages/pages.jsonl".to_owned()),
+                line: Some(3),
+            })
+        );
+        assert_eq!(
+            raw.map(|screen| screen.path()),
+            Some(format!("/archive/{ID}/pages%2Fpages.jsonl:3"))
+        );
+        // path の長さは、server の WACZ の道が受ける長さ（4,096 byte）まで。
+        let long = "a".repeat(crate::wacz::MAX_PATH);
+        assert!(Screen::parse(&format!("/archive/{ID}/{long}")).is_some());
+        assert!(Screen::parse(&format!("/archive/{ID}/{long}a")).is_none());
     }
 
     #[test]
@@ -538,18 +656,21 @@ mod tests {
             table_only,
             [
                 false, false, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, true, true, true, true, true
+                true, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
     }
 
     #[test]
     fn 長い_path_の画面の_代わりの戻り先は_開いた元の画面() {
-        // URL を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
+        // 長い字を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
         for screen in every() {
             let shorter = screen.shorter();
             match screen {
                 Screen::History { .. } => assert_eq!(shorter.path(), "/changes"),
+                Screen::Wacz { archive, .. } => {
+                    assert_eq!(shorter.path(), format!("/archive/{archive}"));
+                }
                 other => assert_eq!(shorter, other),
             }
             // 代わりの画面は、もう替わらない。
