@@ -36,7 +36,12 @@ export default defineConfig({
       // 画面は WebGPU か WebGL2 で描く。GPU の無い runner でも描けるよう、WebGL をソフト（SwiftShader）で描かせる。
       use: { browserName: 'chromium', launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] } },
     },
-    { name: 'firefox', use: { browserName: 'firefox' } },
+    {
+      name: 'firefox',
+      // GPU の無い所（CI の runner）の Firefox は、WebGL を使わせない事が在る（画面は、WebGL2 が無いと起きない）。
+      // 試験では、強いて使わせる。本物の Firefox の既定とは違うので、GPU の無い機械で起きるかは、ここでは分からない。
+      use: { browserName: 'firefox', launchOptions: { firefoxUserPrefs: { 'webgl.force-enabled': true } } },
+    },
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
   webServer: {

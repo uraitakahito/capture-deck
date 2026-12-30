@@ -1,7 +1,7 @@
 // 画面を、本物のブラウザで起こして見る。server は、サインインの設定なしで起きているので、画面は作り物のデータを出す
 // （capture-ledger には、訊かない）。project（chromium・firefox・webkit）ごとに、同じ試験を流す。
 import { expect, test } from '@playwright/test';
-import { collectProblems, expectState, frameMs, open, painted, renderer, state } from './helpers';
+import { collectProblems, expectState, frameMs, open, painted, renderer, started, state } from './helpers';
 
 const VIEWS = ['table', 'deck', 'space'] as const;
 
@@ -84,7 +84,7 @@ test('答えの来ない頼みは、上限で切って、届かなかった時�
     // 答えない（頼みは、画面が切るまで、待ったまま）。
   });
   await page.goto('/crawls?view=table');
-  await expectState(page, 'state', 'started');
+  await started(page);
   await expectState(page, 'session', 'checking');
   // 上限の手前では、まだ待っている。
   await page.clock.fastForward(55_000);

@@ -23,10 +23,17 @@ export const expectState = (page: Page, name: string, value: string | RegExp) =>
 /** 画面の様子の欄を読む（無ければ null）。 */
 export const state = (page: Page, name: string) => page.locator('body').getAttribute(`data-${name}`);
 
+/** 画面が起きるまで待つ。起こせなかった時は、画面が出した訳（#message の字）を添えて落とす。 */
+export async function started(page: Page): Promise<void> {
+  await expectState(page, 'state', /^(started|error)$/);
+  const said = await page.locator('#message').textContent();
+  expect(await state(page, 'state'), `画面を起こせない: ${said}`).toBe('started');
+}
+
 /** 開いて、画面が起き、その画面と見せ方に成るまで待つ。 */
 export async function open(page: Page, url: string, screen: string, view: string): Promise<void> {
   await page.goto(url);
-  await expectState(page, 'state', 'started');
+  await started(page);
   await expectState(page, 'screen', screen);
   await expectState(page, 'view', view);
 }
