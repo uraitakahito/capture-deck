@@ -14,6 +14,7 @@
 //! - [`ring`] は、リンクの構成の置き方（深さの輪）。
 //! - [`search`] は、検索（語の読み書き・答えの読み方）。
 //! - [`space`] は、リンクの構成を空間（3D）に置く計算と、画面への写し。
+//! - [`tabs`] は、上の帯に、表のタブを幾つ並べるか（並べきれないタブは「その他」へ）。
 //! - [`sample`] は、作り物のデータ（画面が、起きた時に出す。クロールの一覧を読めたら、本物に替える）。
 pub mod archives;
 pub mod changes;
@@ -39,6 +40,7 @@ pub mod screen;
 pub mod search;
 pub mod sound;
 pub mod space;
+pub mod tabs;
 pub mod trace;
 pub mod view;
 pub mod wacz;

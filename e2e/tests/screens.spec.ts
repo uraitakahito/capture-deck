@@ -136,3 +136,25 @@ test('音を入れて開いても、誤りを出さない（押した時に、�
   await expectState(page, 'sound', 'off');
   expect(problems).toEqual([]);
 });
+
+test('表のタブは、上の帯に並び、狭い窓では「その他」に入れ、右の端に重ならない', async ({ page }) => {
+  const problems = await collectProblems(page);
+  // 日本語の字の幅は、機械の font で替わりうるので、ちょうどの数は決めない（溢れる事・数の和・重ならない事を見る）。
+  for (const width of [1280, 960]) {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, '/crawls?view=table&boot=off', 'crawls', 'table');
+    await painted(page);
+    const shown = Number(await state(page, 'tabs'));
+    const more = Number(await state(page, 'tabs-more'));
+    const gap = Number(await state(page, 'tabs-gap'));
+    // 作り物のデータでは、タブは 8 つ（例外のタブも出る）。
+    expect(shown + more, `${width}: 並べた数と「その他」の数の和`).toBe(8);
+    expect(gap, `${width}: 最後のタブと右の端の組の間（負なら、重なっている）`).toBeGreaterThanOrEqual(0);
+    if (width === 1280) {
+      expect(more, '1280 では、みな並ぶ').toBe(0);
+    } else {
+      expect(more, '960 では、並べきれないタブが在る').toBeGreaterThanOrEqual(1);
+    }
+  }
+  expect(problems).toEqual([]);
+});
