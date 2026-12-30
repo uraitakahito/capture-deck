@@ -76,3 +76,21 @@ test('キーが届く（空間のカメラを、矢印で回す）', async ({ pa
   await expect.poll(() => state(page, 'camera')).not.toBe(before);
   expect(problems).toEqual([]);
 });
+
+test('答えの来ない頼みは、上限で切って、届かなかった時と同じに扱う', async ({ page }) => {
+  // 起きた時に 1 度訊く /healthz に、答えを返さない。時計を進めて、読みの上限（60 秒。crates/core/src/patience.rs）を越す。
+  await page.clock.install();
+  await page.route('**/healthz', () => {
+    // 答えない（頼みは、画面が切るまで、待ったまま）。
+  });
+  await page.goto('/crawls?view=table');
+  await expectState(page, 'state', 'started');
+  await expectState(page, 'session', 'checking');
+  // 上限の手前では、まだ待っている。
+  await page.clock.fastForward(55_000);
+  await painted(page);
+  expect(await state(page, 'session')).toBe('checking');
+  // 上限を越えると、頼みを切り、サインインの様子は「分からない」に成る（届かなかった時と同じ）。
+  await page.clock.fastForward(10_000);
+  await expectState(page, 'session', 'unknown');
+});
