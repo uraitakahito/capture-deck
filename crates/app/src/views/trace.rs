@@ -508,6 +508,7 @@ fn shots(
             url,
             date,
             bytes,
+            ..
         } = shot
         else {
             continue;
