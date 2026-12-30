@@ -12,3 +12,8 @@
 
 # 画面を build した物（wasm と、それを読む JavaScript。ci/build-web.sh が置く）。
 /crates/server/web/
+
+# ブラウザの試験（e2e/）の依存と、出力。
+/e2e/node_modules/
+/e2e/test-results/
+/e2e/playwright-report/

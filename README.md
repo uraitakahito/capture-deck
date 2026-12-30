@@ -47,6 +47,15 @@ DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck 
 
 同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方・検索の語の読み書きと答えの読み方・例外の並べ方と権限の出し分け・予定の帯と読み直しの間・リンクの構成の内訳と木の畳み方・変化の目次と差分の行・URL の履歴の行の印と 2 本の選び・Capture scripts の URL と既定の版・WACZ の中身の木と印とレコードの種別・経緯の軸と帯と要求の並べ方・クロールの規則の判断の数と robots.txt の行の印・新しいクロールの、走らせる capture scripts の顔ぶれと順と変数・型の誤りと直し方の読み方）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`・`search.js`・`exemptions.js`・`schedules.js`・`links.js`・`changes.js`・`history.js`・`reading.js`・`wacz-view.js`・`timeline.js`・`decisions.js`・`robots.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
 
+ブラウザの試験（`e2e/`。Playwright）は、画面を、本物のブラウザ（Chromium・Firefox・WebKit）で起こして、ブラウザごとに違いうる所（起きる・3 つの見せ方を描ける・表の画面を開ける・キーが届く・console に誤りが無い）を見て、1 回の描きの時間を記録に残す。server は、サインインの設定なしで起こすので、画面は作り物のデータを出す（capture-ledger は要らない）。WebKit は、Safari と同じ engine だが、Safari そのものではない。GPU の無い所（CI の runner など）では、GPU を使わない描き方に成るので、量った時間は、実機の速さではない。
+
+```sh
+ci/build-web.sh                          # 画面を WebAssembly にする
+cargo build --locked -p capture-deck     # その画面を埋め込んだ server（e2e が起こす）
+cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium firefox webkit
+pnpm test                                # 1 つの engine だけなら pnpm test --project firefox
+```
+
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 
 この repo は public。秘密・手元の path・本物のデータの写しを入れない。
