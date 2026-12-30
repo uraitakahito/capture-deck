@@ -556,9 +556,12 @@ fn ran_list(
         // 訊いた答え（訊いた相手の行の下に）。
         if let (Some((name, _)), Some(crawl)) = (&ran.inline, crawl)
             && fixing.asked_of(crawl, name)
-            && fix_answer(ui, lang, palette, fixing)
         {
-            fixing.apply = true;
+            match fix_answer(ui, lang, palette, fixing) {
+                Some(Applying::Pressed) => fixing.apply = true,
+                Some(Applying::Answered(replace)) => fixing.apply_answer = Some(replace),
+                None => {}
+            }
         }
     }
 }
@@ -625,11 +628,19 @@ fn type_errors(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) {
     }
 }
 
+/// 直した版を欄に戻す所で、人がした事。
+enum Applying {
+    /// 「直した版を欄に戻す」を押した。
+    Pressed,
+    /// 置き換えるかの問いに、答えた（置き換えるか）。
+    Answered(bool),
+}
+
 /// 直し方を訊いた答え: 通った直しなら、1 行（検査に使った版・回数と費用）・直した誤りの訳・差分（消した行と、足した
-/// 行を、行の番号と印で）・「直した版を欄に戻す」。断りなら、訳と、断った案。「欄に戻す」を押したかを返す。
-fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> bool {
+/// 行を、行の番号と印で）・「直した版を欄に戻す」。断りなら、訳と、断った案。「欄に戻す」の所で、人がした事を返す。
+fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> Option<Applying> {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
-    let mut apply = false;
+    let mut apply = None;
     match &fixing.answer {
         None => {}
         Some(Answer::Fixed(fixed)) => {
@@ -667,10 +678,32 @@ fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> bo
                         ))
                         .clicked()
                     {
-                        apply = true;
+                        apply = Some(Applying::Pressed);
                     }
                     ui.label(mute(text::fix_only_types(lang)));
                 });
+                // 書きかけを、黙って消さない: 新しいクロールの欄が空でなければ、置き換えるかを訊く。
+                if let Some(lines) = fixing.replace_ask {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(text::run_replace_ask(lang, lines))
+                                .color(palette.warn)
+                                .small(),
+                        );
+                        let replace = t(
+                            lang,
+                            "直した版で置き換える",
+                            "Replace with the fixed version",
+                        );
+                        if ui.small_button(replace).clicked() {
+                            apply = Some(Applying::Answered(true));
+                        }
+                        let cancel = t(lang, "置き換えない", "Keep what is there");
+                        if ui.small_button(cancel).clicked() {
+                            apply = Some(Applying::Answered(false));
+                        }
+                    });
+                }
             }
         }
         Some(Answer::Refused {

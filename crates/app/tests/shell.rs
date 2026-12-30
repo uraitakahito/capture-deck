@@ -9036,6 +9036,32 @@ fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊い
     ] {
         shown.get_by_label(said);
     }
+    // 新しいクロールの欄に、書きかけが在る時は、黙って置き換えずに、訊く。
+    write_inline(shown.state_mut(), "mine");
+    taken(shown.state_mut());
+    press(&mut shown, "直した版を欄に戻す");
+    assert!(
+        !taken(shown.state_mut())
+            .iter()
+            .any(|effect| matches!(effect, Effect::Visit(_)))
+    );
+    shown.get_by_label("新しいクロールの欄に、書きかけの TypeScript（1 行）があります。");
+    press(&mut shown, "置き換えない");
+    assert!(
+        shown
+            .query_by_label_contains("書きかけの TypeScript")
+            .is_none()
+    );
+    assert_eq!(shown.state().run_form().inline.source, "mine");
+    press(&mut shown, "直した版を欄に戻す");
+    taken(shown.state_mut());
+    press(&mut shown, "直した版で置き換える");
+    assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
+    assert_eq!(shown.state().run_form().inline.source, "a\nB\nB2\nd\n");
+    // 欄が空なら、訊かずに、戻す。
+    write_inline(shown.state_mut(), "");
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.run_steps(3);
     // 直した版を欄に戻す: 名前・走る時・「中身をアーカイブに残さない」は、元のクロールのまま。TypeScript だけ、直した物。
     taken(shown.state_mut());
     press(&mut shown, "直した版を欄に戻す");

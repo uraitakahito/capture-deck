@@ -44,9 +44,14 @@ pub struct Fixing {
     pub asked: Option<(String, String)>,
     /// 訊いた答え。
     pub answer: Option<Answer>,
-    /// 「直し方を訊く」を押した（名前）・「直した版を欄に戻す」を押した。view が立て、殻が受ける。
+    /// 「直した版を欄に戻す」を押したが、新しいクロールの欄に書きかけが在るので、置き換えるかを訊いている（欄の、
+    /// 書きかけの行の数）。
+    pub replace_ask: Option<usize>,
+    /// 「直し方を訊く」を押した（名前）・「直した版を欄に戻す」を押した・置き換えるかの問いに答えた（置き換えるか）。
+    /// view が立て、殻が受ける。
     pub ask: Option<String>,
     pub apply: bool,
+    pub apply_answer: Option<bool>,
 }
 
 impl Fixing {
@@ -192,13 +197,19 @@ impl App {
     pub(in crate::app) fn act_fix(&mut self) -> bool {
         let asked = self.screens.fixing.ask.take();
         let apply = std::mem::take(&mut self.screens.fixing.apply);
+        let answer = self.screens.fixing.apply_answer.take();
         if let Some(name) = &asked {
             self.ask_for_fix(name);
         }
         if apply {
-            self.apply_fix();
+            self.apply_fix(false);
         }
-        asked.is_some() || apply
+        match answer {
+            Some(true) => self.apply_fix(true),
+            Some(false) => self.screens.fixing.replace_ask = None,
+            None => {}
+        }
+        asked.is_some() || apply || answer.is_some()
     }
 
     /// 見ているクロールの、このクロール専用の script `name` の直し方を、Claude に訊く。**答えを待つ間は、送らない**。
@@ -216,6 +227,7 @@ impl App {
         let not_sent = (!sent).then(|| self.not_sent());
         let fixing = &mut self.screens.fixing;
         fixing.asked = Some((crawl, name.to_owned()));
+        fixing.replace_ask = None;
         match not_sent {
             None => {
                 fixing.asking.sent(turn);
@@ -233,7 +245,17 @@ impl App {
 
     /// 直した版を、新しいクロールの、このクロール専用の script の欄に入れて、その画面へ移る。名前と、走る時と、「中身を
     /// アーカイブに残さない」は、元のクロールのまま。TypeScript だけを、直した物にする。
-    fn apply_fix(&mut self) {
+    ///
+    /// **書きかけを、黙って消さない**: 欄が空でなければ、置き換えるかを訊く（`replace` は、「置き換える」を押した時
+    /// だけ、真）。
+    fn apply_fix(&mut self, replace: bool) {
+        let written = &self.screens.run.run.inline;
+        if !replace && written.written() {
+            let lines = written.source.split('\n').count();
+            self.screens.fixing.replace_ask = Some(lines);
+            return;
+        }
+        self.screens.fixing.replace_ask = None;
         let fixing = &self.screens.fixing;
         let (Some((crawl, name)), Some(Answer::Fixed(fixed))) = (&fixing.asked, &fixing.answer)
         else {
