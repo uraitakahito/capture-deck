@@ -1,7 +1,7 @@
 //! 表: 上のタブで画面を選び、その下に、その画面を出す。
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
-//! - 新しいクロール・アーカイブ・検証・検索・例外・定期実行: 表だけが持つ画面。
+//! - 新しいクロール・アーカイブ・検証・WACZ の中身・検索・例外・定期実行: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
@@ -9,7 +9,7 @@ use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
     CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
-    page_color, schedules, scripts, search, start, state_color,
+    page_color, schedules, scripts, search, start, state_color, wacz,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -30,7 +30,7 @@ pub fn show(
     // 変化のタブには、直近の回の要約が止まった予定の数を付ける。
     let stalled = capture_deck_core::schedules::stalled_count(panes.screens.schedules.rows());
     let changes_tab = text::tab_changes(lang, stalled);
-    // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
+    // 画面を選ぶタブ。検証と、WACZ の中身は、アーカイブから開くので、アーカイブのタブを灯す。
     Panel::top("table-tabs").show(ui, |ui| {
         ui.horizontal(|ui| {
             let mut tabs = vec![
@@ -49,7 +49,10 @@ pub fn show(
                     Screen::Archives,
                     matches!(
                         screen,
-                        Screen::Archives | Screen::Archive(_) | Screen::Check { .. }
+                        Screen::Archives
+                            | Screen::Archive(_)
+                            | Screen::Check { .. }
+                            | Screen::Wacz { .. }
                     ),
                 ),
                 // 定期実行のタブには、上の帯に出ている予定の数を付ける。
@@ -164,6 +167,10 @@ pub fn show(
         Screen::History { .. } => {
             let (screens, env) = (panes.screens, (panes.source, panes.offset));
             history::show(ui, lang, palette, &mut screens.history, env, &mut acts);
+        }
+        Screen::Wacz { .. } => {
+            let (screens, source) = (panes.screens, panes.source);
+            wacz::show(ui, lang, palette, &mut screens.wacz, source, &mut acts);
         }
         Screen::Links { crawl, .. } => {
             let listed = data.crawls.iter().find(|each| each.key == *crawl);

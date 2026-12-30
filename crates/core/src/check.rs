@@ -156,6 +156,8 @@ pub struct Issue {
     pub message: String,
     /// 場所の字（`<entry>:<行> @<byte の位置>`。entry が分からなければ、無い）。
     pub place: Option<String>,
+    /// 場所の、WACZ の中のファイルの path（分からなければ、無い）。
+    pub entry: Option<String>,
     /// 仕様の節の URL。
     pub spec_url: Option<String>,
     /// 詳しい物（JSON を、字にした物）。
@@ -172,6 +174,13 @@ pub struct Entry {
     pub size: Option<u64>,
     /// 指摘が在るか。
     pub issues: bool,
+    /// ZIP の圧縮の方式の番号（0 = STORE・8 = DEFLATE）。
+    pub codec: Option<u64>,
+    /// なぜ、在るはずか（`datapackage`・`wacz-spec`。ZIP に在るだけの物は、空）と、仕様の節。
+    pub expected_by: Vec<String>,
+    pub expected_section: Option<String>,
+    /// このファイルの指摘の、いちばん重い物（誤りか、警告。どちらも無ければ、無い）。
+    pub worst: Option<Severity>,
 }
 
 impl Entry {
@@ -197,6 +206,8 @@ pub struct Report {
     /// WARC のレコードの数・相手の host の数（答えに在る時だけ）。
     pub records: Option<u64>,
     pub hosts: Option<usize>,
+    /// WARC の本の、warcinfo の記録（本の中の順。持たない報告は、空）。
+    pub warcinfo: Vec<Warcinfo>,
 }
 
 /// 0 以上の整数として読む。
@@ -253,6 +264,7 @@ pub fn report(json: &str) -> Result<Report, Unreadable> {
             .and_then(|stats| stats.get("hosts"))
             .and_then(Value::as_array)
             .map(Vec::len),
+        warcinfo: list("warcinfo").iter().filter_map(warcinfo).collect(),
     })
 }
 
@@ -315,23 +327,23 @@ pub fn is_web(url: &str) -> bool {
 fn issue(item: &Value) -> Option<Issue> {
     let text = |name: &str| item.get(name).and_then(Value::as_str);
     let location = item.get("location");
-    let place = location
+    let entry = location
         .and_then(|location| location.get("entry"))
-        .and_then(Value::as_str)
-        .map(|entry| {
-            // 行は 1 始まり。0 と、整数でない物は、出さない。
-            let line =
-                whole(location.and_then(|location| location.get("line"))).filter(|line| *line > 0);
-            let offset = whole(location.and_then(|location| location.get("offset")));
-            let mut place = entry.to_owned();
-            if let Some(line) = line {
-                place.push_str(&format!(":{line}"));
-            }
-            if let Some(offset) = offset {
-                place.push_str(&format!(" @{offset}"));
-            }
-            place
-        });
+        .and_then(Value::as_str);
+    let place = entry.map(|entry| {
+        // 行は 1 始まり。0 と、整数でない物は、出さない。
+        let line =
+            whole(location.and_then(|location| location.get("line"))).filter(|line| *line > 0);
+        let offset = whole(location.and_then(|location| location.get("offset")));
+        let mut place = entry.to_owned();
+        if let Some(line) = line {
+            place.push_str(&format!(":{line}"));
+        }
+        if let Some(offset) = offset {
+            place.push_str(&format!(" @{offset}"));
+        }
+        place
+    });
     Some(Issue {
         rule: text("rule")?.to_owned(),
         severity: match text("severity") {
@@ -342,6 +354,7 @@ fn issue(item: &Value) -> Option<Issue> {
         },
         message: text("message")?.to_owned(),
         place,
+        entry: entry.map(str::to_owned),
         spec_url: text("specUrl").filter(|url| is_web(url)).map(str::to_owned),
         details: item
             .get("details")
@@ -351,14 +364,88 @@ fn issue(item: &Value) -> Option<Issue> {
 }
 
 fn entry(item: &Value) -> Option<Entry> {
+    let issues = item
+        .get("issues")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let has = |severity: &str| {
+        issues
+            .iter()
+            .any(|issue| issue.get("severity").and_then(Value::as_str) == Some(severity))
+    };
+    let worst = if has("error") {
+        Some(Severity::Error)
+    } else if has("warning") {
+        Some(Severity::Warning)
+    } else {
+        None
+    };
     Some(Entry {
         path: item.get("path").and_then(Value::as_str)?.to_owned(),
         present: item.get("present").and_then(Value::as_bool)?,
         size: whole(item.get("uncompressedSize")),
-        issues: item
-            .get("issues")
+        issues: !issues.is_empty(),
+        codec: whole(item.get("compressionMethod")),
+        expected_by: item
+            .get("expectedBy")
             .and_then(Value::as_array)
-            .is_some_and(|issues| !issues.is_empty()),
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|by| by.as_str().map(str::to_owned))
+            .collect(),
+        expected_section: item
+            .get("expectedSection")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        worst,
+    })
+}
+
+/// warcinfo の記録の、欄 1 つ（名前と値は、WARC が書いたまま）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WarcinfoField {
+    pub name: String,
+    pub value: String,
+    /// 名前が、Dublin Core の語か、WARC の warcinfo の欄の時の、表示名と、その定義の URL（検証器が決める）。
+    pub label: Option<String>,
+    pub reference: Option<String>,
+}
+
+/// WARC の本の、warcinfo の記録 1 件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warcinfo {
+    /// どの本（WACZ の中の path）の、何件目か。
+    pub entry: String,
+    pub index: u64,
+    pub date: Option<String>,
+    pub content_type: Option<String>,
+    /// 本文を、欄に分けた物。分けなかった記録（型が違う・大きすぎる）は、無い。
+    pub fields: Option<Vec<WarcinfoField>>,
+}
+
+fn warcinfo(item: &Value) -> Option<Warcinfo> {
+    let text =
+        |value: &Value, name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+    let fields = item.get("fields").and_then(Value::as_array).map(|fields| {
+        fields
+            .iter()
+            .filter_map(|field| {
+                Some(WarcinfoField {
+                    name: text(field, "name")?,
+                    value: text(field, "value")?,
+                    label: text(field, "label"),
+                    // 定義の URL は、http・https の物だけを持つ。
+                    reference: text(field, "ref").filter(|url| is_web(url)),
+                })
+            })
+            .collect()
+    });
+    Some(Warcinfo {
+        entry: text(item, "entry")?,
+        index: whole(item.get("index"))?,
+        date: text(item, "date"),
+        content_type: text(item, "contentType"),
+        fields,
     })
 }
 
@@ -539,8 +626,17 @@ mod tests {
             ],
             "entries": [
                 { "path": "datapackage.json", "present": true, "uncompressedSize": 812, "compressionMethod": 0, "expectedBy": [], "issues": [] },
-                { "path": "indexes/index.cdx", "present": true, "uncompressedSize": 90, "expectedBy": [], "issues": [{ "rule": "cdxj/offsets", "severity": "error" }] },
-                { "path": "pages/pages.jsonl", "present": false, "expectedBy": ["wacz-spec"], "issues": [] },
+                { "path": "indexes/index.cdx", "present": true, "uncompressedSize": 90, "compressionMethod": 8, "expectedBy": ["datapackage"], "issues": [{ "rule": "cdxj/offsets", "severity": "warning" }, { "rule": "cdxj/offsets", "severity": "error" }] },
+                { "path": "pages/pages.jsonl", "present": false, "expectedBy": ["datapackage", "wacz-spec"], "expectedSection": "5.2.3", "issues": [] },
+            ],
+            "warcinfo": [
+                { "entry": "archive/data.warc.gz", "index": 1, "date": "2026-12-01T00:00:00Z", "contentType": "application/warc-fields", "fields": [
+                    { "name": "software", "value": "BrowserHive/35", "label": "WARC software", "ref": "https://example.com/warc#software" },
+                    { "name": "x-own", "value": "1", "ref": "javascript:alert(1)" },
+                    { "name": "no-value" },
+                ] },
+                { "entry": "archive/data.warc.gz", "index": 9, "contentType": "text/plain" },
+                { "index": 3 },
             ],
             "rules": rules,
             "stats": { "warcRecordCount": 12, "warcArchiveBytes": 3456, "hosts": ["example.com", "example.org"] },
@@ -599,6 +695,7 @@ mod tests {
                 severity: Severity::Error,
                 message: "位置が合わない".to_owned(),
                 place: Some("indexes/index.cdx:3 @120".to_owned()),
+                entry: Some("indexes/index.cdx".to_owned()),
                 spec_url: Some("https://example.com/spec#cdxj".to_owned()),
                 details: Some("{\n  \"want\": 1\n}".to_owned()),
             }
@@ -621,6 +718,55 @@ mod tests {
             (Some(812), false)
         );
         assert_eq!(flagged_entries(&read.entries), 2);
+        // 圧縮の方式・在るはずの訳・いちばん重い指摘（誤りが、警告より先）。
+        assert_eq!(
+            (read.entries[0].codec, read.entries[0].worst),
+            (Some(0), None)
+        );
+        assert_eq!(
+            (
+                read.entries[1].codec,
+                read.entries[1].worst,
+                read.entries[1].expected_by.as_slice()
+            ),
+            (
+                Some(8),
+                Some(Severity::Error),
+                &["datapackage".to_owned()][..]
+            )
+        );
+        assert_eq!(
+            (
+                read.entries[2].expected_by.len(),
+                read.entries[2].expected_section.as_deref(),
+                read.entries[2].codec
+            ),
+            (2, Some("5.2.3"), None)
+        );
+        // warcinfo: 本と、何件目かの無い物は、読まない。定義の URL は、http・https の物だけ。値の無い欄は、読まない。
+        assert_eq!(read.warcinfo.len(), 2);
+        let first = &read.warcinfo[0];
+        assert_eq!(
+            (first.entry.as_str(), first.index, first.date.as_deref()),
+            ("archive/data.warc.gz", 1, Some("2026-12-01T00:00:00Z"))
+        );
+        let fields = first.fields.as_deref().expect("欄に分けた");
+        assert_eq!(fields.len(), 2);
+        assert_eq!(
+            (fields[0].label.as_deref(), fields[0].reference.as_deref()),
+            (
+                Some("WARC software"),
+                Some("https://example.com/warc#software")
+            )
+        );
+        assert_eq!((&fields[1].label, &fields[1].reference), (&None, &None));
+        assert_eq!(
+            (
+                &read.warcinfo[1].fields,
+                read.warcinfo[1].content_type.as_deref()
+            ),
+            (&None, Some("text/plain"))
+        );
     }
 
     #[test]

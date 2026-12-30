@@ -278,6 +278,7 @@ pub fn answer(target: &str) -> Option<String> {
         _ => links_answer(path)
             .or_else(|| script_answer(path))
             .or_else(|| change_answer(path))
+            .or_else(|| wacz_answer(path, query))
             .or_else(|| pair_answer(path, &query_value(query, "since")?)),
     }
 }
@@ -816,9 +817,421 @@ fn search_answer(words: &str) -> String {
     .to_string()
 }
 
+/// 作り物の WACZ の、索引の行の数（行の窓 1 つより多くして、「続きを読む」が出るようにする）。
+const WACZ_INDEX_LINES: u64 = 230;
+
+/// 作り物の WACZ の、ページの一覧（`pages/pages.jsonl`）。
+const WACZ_PAGES: [&str; 3] = [
+    r#"{"format":"json-pages-1.0","id":"pages","title":"All Pages"}"#,
+    r#"{"id":"p1","url":"https://news.example.jp/","ts":"2026-12-29T19:03:20Z","title":"作り物のニュース"}"#,
+    r#"{"id":"p2","url":"https://news.example.jp/world/01/","ts":"2026-12-29T19:03:24Z","title":"World 01"}"#,
+];
+
+/// 作り物の WACZ の、`datapackage.json`。
+const WACZ_DATAPACKAGE: [&str; 9] = [
+    "{",
+    r#"  "profile": "data-package","#,
+    r#"  "wacz_version": "1.1.1","#,
+    r#"  "software": "BrowserHive 35.1.2 (sample)","#,
+    r#"  "created": "2026-12-29T19:03:30Z","#,
+    r#"  "resources": ["#,
+    r#"    { "name": "data.warc.gz", "path": "archive/data.warc.gz", "bytes": 48213 }"#,
+    "  ]",
+    "}",
+];
+
+/// 作り物の WACZ の、WARC のレコード（種別・URI・状態・型・索引が指すか・位置・長さ）。
+type SampleRecord = (
+    &'static str,
+    Option<&'static str>,
+    Option<u16>,
+    Option<&'static str>,
+    bool,
+    u64,
+    u64,
+);
+const WACZ_RECORDS: [SampleRecord; 9] = [
+    ("warcinfo", None, None, None, false, 0, 300),
+    (
+        "response",
+        Some("https://news.example.jp/"),
+        Some(200),
+        Some("text/html"),
+        true,
+        300,
+        900,
+    ),
+    (
+        "request",
+        Some("https://news.example.jp/"),
+        None,
+        None,
+        false,
+        1200,
+        220,
+    ),
+    (
+        "response",
+        Some("https://news.example.jp/style.css"),
+        Some(200),
+        Some("text/css"),
+        true,
+        1420,
+        640,
+    ),
+    (
+        "response",
+        Some("https://news.example.jp/missing.png"),
+        Some(404),
+        Some("text/plain"),
+        true,
+        2060,
+        180,
+    ),
+    (
+        "resource",
+        Some("urn:browserhive:snapshot:after-load:https://news.example.jp/"),
+        None,
+        Some("text/html"),
+        true,
+        2240,
+        1500,
+    ),
+    (
+        "resource",
+        Some("urn:browserhive:frame-snapshot:after-load:1:https://news.example.jp/frame"),
+        None,
+        Some("text/html"),
+        true,
+        3740,
+        400,
+    ),
+    (
+        "resource",
+        Some("urn:browserhive:screenshot:after-load:https://news.example.jp/"),
+        None,
+        Some("image/webp"),
+        true,
+        4140,
+        41_000,
+    ),
+    (
+        "metadata",
+        Some("https://news.example.jp/"),
+        None,
+        Some("application/warc-fields"),
+        false,
+        45_140,
+        260,
+    ),
+];
+
+/// 作り物の、索引の `n` 行目（指すレコードは、索引が指す物を、順に回す）。
+fn wacz_index_line(n: u64) -> (String, SampleRecord) {
+    let indexed: Vec<SampleRecord> = WACZ_RECORDS
+        .iter()
+        .copied()
+        .filter(|record| record.4)
+        .collect();
+    let record = indexed[(n as usize) % indexed.len()];
+    let url = record.1.unwrap_or_default();
+    let line = format!(
+        "jp,example,news)/{n:03} 2026122919{:04} {}",
+        n % 6000,
+        serde_json::json!({
+            "url": url, "mime": record.3, "status": record.2.map(|status| status.to_string()),
+            "length": record.6.to_string(), "offset": record.5.to_string(), "filename": "data.warc.gz",
+        })
+    );
+    (line, record)
+}
+
+/// 作り物の WACZ の、行で読む中のファイルの、行の数と、`n` 行目。
+fn wacz_text_line(path: &str, n: u64) -> Option<(u64, String)> {
+    let fixed = |lines: &[&str]| {
+        lines
+            .get(n as usize)
+            .map(|line| (lines.len() as u64, (*line).to_owned()))
+    };
+    match path {
+        "pages/pages.jsonl" => fixed(&WACZ_PAGES),
+        "datapackage.json" => fixed(&WACZ_DATAPACKAGE),
+        "datapackage-digest.json" => fixed(&[
+            r#"{"path":"datapackage.json","hash":"sha256:5a1c0de0000000000000000000000000000000000000000000000000000000aa"}"#,
+        ]),
+        "indexes/index.cdx.gz" => {
+            (n < WACZ_INDEX_LINES).then(|| (WACZ_INDEX_LINES, wacz_index_line(n).0))
+        }
+        _ => None,
+    }
+}
+
+/// 作り物の、WACZ の中身を読む道の答え（`/wacz/<id>/<op>`。どの id にも、同じ中身を返す）。
+fn wacz_answer(path: &str, query: &str) -> Option<String> {
+    let (archive, op) = path.strip_prefix("/wacz/")?.split_once('/')?;
+    if !crate::screen::is_id(archive) {
+        return None;
+    }
+    let number = |name: &str| query_value(query, name)?.parse::<u64>().ok();
+    match op {
+        "validate" => Some(wacz_report()),
+        "lines" => {
+            let entry = query_value(query, "path")?;
+            let (from, count) = (number("from")?, number("count")?);
+            let (total, _) = wacz_text_line(&entry, 0)?;
+            let until = from.saturating_add(count).min(total);
+            let lines: Vec<serde_json::Value> = (from..until)
+                .filter_map(|n| {
+                    let (_, text) = wacz_text_line(&entry, n)?;
+                    Some(serde_json::json!({
+                        "n": n, "bytes": text.len(), "text": text, "binary": false, "cut": false,
+                    }))
+                })
+                .collect();
+            Some(
+                serde_json::json!({
+                    "lines": lines,
+                    "next": (until < total).then_some(until),
+                    "gunzipped": entry.ends_with(".gz"),
+                })
+                .to_string(),
+            )
+        }
+        "line" => {
+            let entry = query_value(query, "path")?;
+            let n = number("n")?;
+            let (_, text) = wacz_text_line(&entry, n)?;
+            // 索引の行は、頭の 2 つ（鍵・時刻）と、JSON の欄。JSON の 1 行は、JSON の欄。ほかは、欄に分けない。
+            let json_at = text
+                .find('{')
+                .filter(|_| !entry.ends_with("datapackage.json"));
+            let mut fields = Vec::new();
+            if let Some(at) = json_at {
+                let mut heads = text[..at].split_whitespace();
+                for label in ["urlkey", "timestamp"] {
+                    if let Some(value) = heads.next() {
+                        fields.push(serde_json::json!({ "label": label, "value": value, "fromJson": false }));
+                    }
+                }
+                if let Ok(serde_json::Value::Object(object)) = serde_json::from_str(&text[at..]) {
+                    for (label, value) in object {
+                        let value = match value {
+                            serde_json::Value::String(value) => value,
+                            other => other.to_string(),
+                        };
+                        fields.push(
+                            serde_json::json!({ "label": label, "value": value, "fromJson": true }),
+                        );
+                    }
+                }
+            }
+            Some(
+                serde_json::json!({
+                    "bytes": text.len(), "cut": false, "binary": false, "text": text, "fields": fields,
+                })
+                .to_string(),
+            )
+        }
+        "records" => {
+            (query_value(query, "path")? == "archive/data.warc.gz").then_some(())?;
+            let from = number("from")?;
+            let records: Vec<serde_json::Value> = WACZ_RECORDS
+                .iter()
+                .skip(from as usize)
+                .map(|(kind, uri, status, mime, indexed, offset, length)| {
+                    serde_json::json!({
+                        "type": kind, "uri": uri, "status": status, "mime": mime,
+                        "indexed": indexed, "offset": offset, "length": length,
+                    })
+                })
+                .collect();
+            Some(
+                serde_json::json!({ "records": records, "next": null, "total": WACZ_RECORDS.len() })
+                    .to_string(),
+            )
+        }
+        "record" => {
+            (query_value(query, "path")? == "archive/data.warc.gz").then_some(())?;
+            let (offset, length) = (number("offset")?, number("length")?);
+            let (kind, uri, status, mime, ..) = WACZ_RECORDS
+                .iter()
+                .copied()
+                .find(|record| (record.5, record.6) == (offset, length))?;
+            let mut warc = vec![
+                serde_json::json!({ "name": "WARC-Type", "value": kind }),
+                serde_json::json!({ "name": "WARC-Date", "value": "2026-12-29T19:03:20Z" }),
+            ];
+            if let Some(uri) = uri {
+                warc.push(serde_json::json!({ "name": "WARC-Target-URI", "value": uri }));
+            }
+            let body = match mime {
+                Some(image) if image.starts_with("image/") => {
+                    serde_json::json!({ "kind": "image", "mime": image, "byteLength": length })
+                }
+                Some("text/html") => serde_json::json!({
+                    "kind": "text", "truncated": false, "mime": "text/html", "byteLength": 96,
+                    "content": "<!doctype html>\n<title>作り物のニュース</title>\n<h1>きょうの見出し</h1>\n",
+                }),
+                _ => serde_json::json!({
+                    "kind": "text", "truncated": false, "byteLength": 44,
+                    "content": "software: BrowserHive 35.1.2 (sample)\r\n",
+                }),
+            };
+            let mut answer = serde_json::json!({ "warc": warc, "body": body });
+            if let Some(status) = status {
+                answer["http"] = serde_json::json!({
+                    "status": format!("HTTP/1.1 {status}"),
+                    "headers": [{ "name": "content-type", "value": mime }],
+                });
+            }
+            Some(answer.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// 作り物の、検証の報告（中のファイル・指摘・warcinfo）。
+fn wacz_report() -> String {
+    let rule = |name: &str, outcome: &str, description: &str| {
+        serde_json::json!({
+            "rule": name, "outcome": outcome, "conformance": "MUST", "description": description,
+            "counts": { "error": u8::from(outcome == "failed"), "warning": u8::from(outcome == "warned"), "info": 0 },
+            "docs": [],
+        })
+    };
+    let file = |path: &str, size: u64, codec: u8, by: &[&str], issues: serde_json::Value| {
+        serde_json::json!({
+            "path": path, "present": true, "uncompressedSize": size, "compressionMethod": codec,
+            "expectedBy": by, "issues": issues,
+        })
+    };
+    serde_json::json!({
+        "validatorVersion": "0.63.0",
+        "profile": { "name": "spec" },
+        "summary": { "durationMs": 42 },
+        "rules": [
+            rule("package/files", "failed", "datapackage が挙げたファイルが、みな在る（作り物）"),
+            rule("cdxj/sorted", "warned", "索引の行が、並んでいる（作り物）"),
+            rule("warc/records", "passed", "WARC のレコードを、読める（作り物）"),
+        ],
+        "issues": [
+            {
+                "rule": "package/files", "severity": "error",
+                "message": "作り物の指摘: datapackage が挙げたファイルが無い",
+                "location": { "entry": "pages/extraPages.jsonl" },
+            },
+            {
+                "rule": "cdxj/sorted", "severity": "warning",
+                "message": "作り物の指摘: 行が並んでいない",
+                "location": { "entry": "indexes/index.cdx.gz", "line": 2 },
+            },
+        ],
+        "entries": [
+            file("datapackage.json", 412, 8, &["wacz-spec"], serde_json::json!([])),
+            file("datapackage-digest.json", 105, 8, &[], serde_json::json!([])),
+            file("archive/data.warc.gz", 48_213, 0, &["datapackage", "wacz-spec"], serde_json::json!([])),
+            file(
+                "indexes/index.cdx.gz", 31_744, 0, &["datapackage", "wacz-spec"],
+                serde_json::json!([{ "rule": "cdxj/sorted", "severity": "warning" }]),
+            ),
+            file("pages/pages.jsonl", 263, 8, &["datapackage", "wacz-spec"], serde_json::json!([])),
+            {
+                "path": "pages/extraPages.jsonl", "present": false, "expectedBy": ["datapackage"],
+                "issues": [{ "rule": "package/files", "severity": "error" }],
+            },
+        ],
+        "stats": { "warcRecordCount": WACZ_RECORDS.len(), "hosts": ["news.example.jp"] },
+        "warcinfo": [{
+            "entry": "archive/data.warc.gz", "index": 1, "date": "2026-12-29T19:03:20Z",
+            "contentType": "application/warc-fields",
+            "fields": [
+                { "name": "software", "value": "BrowserHive 35.1.2 (sample)", "label": "WARC software", "ref": "https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/#warcinfo" },
+                { "name": "format", "value": "WARC File Format 1.1", "label": "WARC format", "ref": "https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/#warcinfo" },
+                { "name": "x-sample", "value": "作り物" },
+            ],
+        }],
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 作り物の_wacz_は_本物と同じ読み方で読める() {
+        const ID: &str = "00000000-0000-4000-8000-000000000321";
+        let ask = |tail: &str| answer(&format!("/wacz/{ID}/{tail}"));
+        let report = crate::check::report(&ask("validate").expect("作り物が在る")).expect("読める");
+        assert_eq!(report.entries.len(), 6);
+        assert_eq!(report.warcinfo.len(), 1);
+        assert_eq!(crate::wacz::tree(&report.entries).len(), 9);
+        // 行の窓: 索引は、窓 1 つより多い。続きも読める。
+        let path = |name: &str, from: u64| {
+            let target = crate::wacz::lines_path(ID, name, from).expect("組める");
+            answer(&target).and_then(|json| crate::wacz::lines(&json).ok())
+        };
+        let head = path("indexes/index.cdx.gz", 0).expect("読める");
+        assert_eq!(
+            (head.lines.len(), head.next, head.gunzipped),
+            (200, Some(200), true)
+        );
+        let rest = path("indexes/index.cdx.gz", 200).expect("読める");
+        assert_eq!(
+            (rest.lines.len(), rest.next, rest.lines[0].n),
+            (30, None, 200)
+        );
+        assert_eq!(path("pages/pages.jsonl", 0).expect("読める").lines.len(), 3);
+        assert!(path("pages/extraPages.jsonl", 0).is_none());
+        // 索引の 1 行から、レコードを開ける。
+        let line = answer(&crate::wacz::line_path(ID, "indexes/index.cdx.gz", 0).expect("組める"))
+            .and_then(|json| crate::wacz::line(&json).ok())
+            .expect("読める");
+        assert!(!line.fields[0].from_json && line.fields.iter().any(|field| field.from_json));
+        let (entry, offset, length) = crate::wacz::record_opener(&line.fields).expect("位置が在る");
+        assert_eq!(
+            (entry.as_str(), offset, length),
+            ("archive/data.warc.gz", 300, 900)
+        );
+        let record =
+            answer(&crate::wacz::record_path(ID, &entry, (offset, length), false).expect("組める"))
+                .and_then(|json| crate::wacz::record(&json).ok())
+                .expect("読める");
+        assert_eq!(record.http_status.as_deref(), Some("HTTP/1.1 200"));
+        assert!(matches!(record.body, Some(crate::wacz::Body::Text { .. })));
+        // datapackage.json の行は、欄に分けない。
+        let plain = answer(&crate::wacz::line_path(ID, "datapackage.json", 1).expect("組める"))
+            .and_then(|json| crate::wacz::line(&json).ok())
+            .expect("読める");
+        assert!(plain.fields.is_empty() && plain.text.contains("data-package"));
+        // レコードの一覧と、絵のレコード。
+        let records =
+            answer(&crate::wacz::records_path(ID, "archive/data.warc.gz", 0).expect("組める"))
+                .and_then(|json| crate::wacz::records(&json).ok())
+                .expect("読める");
+        assert_eq!(
+            (records.records.len(), records.total, records.next),
+            (9, Some(9), None)
+        );
+        let shot = &records.records[7];
+        assert_eq!(shot.class(), "resource:screenshot");
+        let image = answer(
+            &crate::wacz::record_path(
+                ID,
+                "archive/data.warc.gz",
+                (shot.offset, shot.length),
+                false,
+            )
+            .expect("組める"),
+        )
+        .and_then(|json| crate::wacz::record(&json).ok())
+        .expect("読める");
+        assert!(matches!(image.body, Some(crate::wacz::Body::Image { .. })));
+        // id の形でない字・知らない道・無い位置には、答えない。
+        assert!(answer("/wacz/a.b/validate").is_none());
+        assert!(ask("unknown").is_none());
+        assert!(ask("record?path=archive%2Fdata.warc.gz&offset=1&length=1").is_none());
+    }
 
     #[test]
     fn 作り物の答えは_本物と同じ読み方で読める() {

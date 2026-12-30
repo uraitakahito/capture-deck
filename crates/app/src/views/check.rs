@@ -30,6 +30,16 @@ pub fn show(
         "CHECK / {}",
         archive.chars().take(8).collect::<String>()
     ));
+    if ui
+        .link(t(lang, "WACZ の中身を見る", "Browse the WACZ"))
+        .clicked()
+    {
+        acts.go = Some(Screen::Wacz {
+            archive: archive.to_owned(),
+            path: None,
+            line: None,
+        });
+    }
     ui.horizontal(|ui| {
         ui.label(mute(t(lang, "検証の profile", "Profile")));
         // 今の profile は、押せない。
@@ -70,17 +80,18 @@ pub fn show(
         .show(ui, |ui| body(ui, lang, palette, report, acts));
 }
 
-/// 報告の中身。
-fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut TableActs) {
-    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
-    // 結論。
-    let (said, color) = match check::verdict(report) {
+/// 結論の字と、その色（WACZ の中身の画面も、同じ言い方で出す）。
+pub(super) fn verdict_text(lang: Lang, palette: &Palette, report: &Report) -> (String, Color32) {
+    match check::verdict(report) {
         Verdict::Stale => (text::verdict_stale(lang).to_owned(), palette.bad),
         Verdict::Failed(count) => (text::verdict_failed(lang, count), palette.bad),
         Verdict::Warned(count) => (text::verdict_warned(lang, count), palette.warn),
         Verdict::Ok => (t(lang, "問題なし", "No problems").to_owned(), palette.ok),
-    };
-    ui.label(RichText::new(said).color(color).strong());
+    }
+}
+
+/// 何で検証したか（検証器の版・profile・かかった時間）。
+pub(super) fn about_text(report: &Report) -> String {
     let mut about = format!(
         "wacz-validator {} · profile {}",
         report.version, report.profile
@@ -88,6 +99,16 @@ fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut 
     if let Some(ms) = report.duration_ms {
         about.push_str(&format!(" · {ms} ms"));
     }
+    about
+}
+
+/// 報告の中身。
+fn body(ui: &mut Ui, lang: Lang, palette: &Palette, report: &Report, acts: &mut TableActs) {
+    let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    // 結論。
+    let (said, color) = verdict_text(lang, palette, report);
+    ui.label(RichText::new(said).color(color).strong());
+    let mut about = about_text(report);
     if let Some(records) = report.records {
         about.push_str(&format!(" · {} {records}", t(lang, "レコード", "records")));
     }

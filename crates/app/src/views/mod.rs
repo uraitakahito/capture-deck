@@ -12,6 +12,7 @@ pub mod search;
 pub mod space;
 pub mod start;
 pub mod table;
+pub mod wacz;
 
 use std::collections::VecDeque;
 
