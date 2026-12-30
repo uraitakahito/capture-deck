@@ -382,6 +382,139 @@ pub fn search_source(lang: Lang, source: Option<&str>, at: &str) -> String {
     }
 }
 
+/// 表のタブ: robots.txt の例外。
+pub fn tab_exemptions(lang: Lang) -> &'static str {
+    t(lang, "例外", "Exemptions")
+}
+
+/// 例外: 行の状態の字（字で言い分ける。色は、添えるだけ）。知らない状態は、届いた字のまま。
+pub fn exemption_state(lang: Lang, state: &capture_deck_core::exemptions::State) -> String {
+    use capture_deck_core::exemptions::State;
+    match state {
+        State::Active => t(lang, "効いている", "active").to_owned(),
+        State::Expired => t(lang, "期限切れ", "expired").to_owned(),
+        State::Revoked => t(lang, "取り消し済み", "revoked").to_owned(),
+        State::Other(other) => other.chars().take(40).collect(),
+    }
+}
+
+/// 例外: 範囲の字。知らない値は、届いた字のまま。
+pub fn exemption_scope(lang: Lang, scope: &str) -> String {
+    match scope {
+        "seeds" => t(lang, "起点だけ", "seeds only").to_owned(),
+        "links" => t(lang, "辿ったリンクも", "followed links too").to_owned(),
+        other => other.chars().take(40).collect(),
+    }
+}
+
+/// 例外: 当たるクロールの字。知らない値は、届いた字のまま。
+pub fn exemption_applies(lang: Lang, applies_to: &str) -> String {
+    match applies_to {
+        "all" => t(lang, "すべて", "all").to_owned(),
+        "human" => t(lang, "人が始めた物だけ", "started by a person only").to_owned(),
+        other => other.chars().take(40).collect(),
+    }
+}
+
+/// 例外: 取り消した時刻と人（状態の字に寄せた時に出す）。
+pub fn exemption_revoked(lang: Lang, at: &str, by: &str) -> String {
+    match lang {
+        Lang::Ja => format!("取り消し済み（{at}・{by}）"),
+        Lang::En => format!("Revoked ({at}, {by})"),
+    }
+}
+
+/// 例外: capture-ledger が、権限を決められなかった訳。
+pub fn exemptions_undecided(
+    lang: Lang,
+    undecided: capture_deck_core::exemptions::Undecided,
+) -> &'static str {
+    use capture_deck_core::exemptions::Undecided;
+    match undecided {
+        Undecided::Unavailable => t(
+            lang,
+            "権限のサービスに届かない（権限を確かめられない）",
+            "Cannot reach the authorization service (permissions unknown)",
+        ),
+        Undecided::Overloaded => t(
+            lang,
+            "権限のサービスが混んでいる（権限を確かめられない。少し待って、開き直す）",
+            "The authorization service is overloaded (permissions unknown; reopen in a moment)",
+        ),
+        Undecided::Unconfigured => t(
+            lang,
+            "権限のサービスが設定されていない（権限を確かめられない）",
+            "The authorization service is not configured (permissions unknown)",
+        ),
+    }
+}
+
+/// 例外: 画面の上の 1 行（見られない・決められない・読めない）。`said` は、名乗りの答えを読めなかった訳。
+pub fn exemptions_note(
+    lang: Lang,
+    note: capture_deck_core::exemptions::Note,
+    said: Option<&str>,
+) -> String {
+    use capture_deck_core::exemptions::Note;
+    match (lang, note) {
+        (_, Note::Undecided(undecided)) => exemptions_undecided(lang, undecided).to_owned(),
+        (Lang::Ja, Note::Denied) => "この画面を見る権限が無い（組織の管理者に頼む）".to_owned(),
+        (Lang::En, Note::Denied) => {
+            "You may not view this screen (ask an organization admin)".to_owned()
+        }
+        (Lang::Ja, Note::MeFailed) => {
+            format!(
+                "権限を確かめられない（{}）",
+                said.unwrap_or("訳は、分からない")
+            )
+        }
+        (Lang::En, Note::MeFailed) => {
+            format!(
+                "Cannot check permissions ({})",
+                said.unwrap_or("no reason given")
+            )
+        }
+    }
+}
+
+/// 例外: capture-ledger が断った訳。道の無い capture-ledger・権限を決められなかった時は、そう言う。ほかは、状態の番号と、
+/// capture-ledger の言う文。
+pub fn exemptions_refused(lang: Lang, status: u16, body: &str) -> String {
+    use capture_deck_core::exemptions::no_route;
+    if no_route(status, body) {
+        return t(
+            lang,
+            "この capture-ledger は、robots.txt の例外を返さない",
+            "This capture-ledger does not serve robots.txt exemptions",
+        )
+        .to_owned();
+    }
+    refused_plain(lang, status, body)
+}
+
+/// 断りの訳: 権限を決められなかった時は、そう言う。ほかは、状態の番号と、capture-ledger の言う文（道の無い 404 かは、
+/// 見ない。名乗りの答えの断りに使う）。
+pub fn refused_plain(lang: Lang, status: u16, body: &str) -> String {
+    use capture_deck_core::exemptions::Undecided;
+    if let Some(undecided) = Undecided::of_refusal(body) {
+        return exemptions_undecided(lang, undecided).to_owned();
+    }
+    match capture_deck_core::ledger::error_text(body) {
+        Some(said) => format!("{status} — {said}"),
+        None => trouble(lang, &Trouble::Status(status)),
+    }
+}
+
+/// 例外: URL が名指した番号が、一覧に無い。
+pub fn exemption_missing(lang: Lang, number: &str) -> String {
+    match lang {
+        Lang::Ja => format!("例外 #{number} は、一覧に無い（無い番号か、見られない組織の行）"),
+        Lang::En => format!(
+            "Exemption #{number} is not listed (no such number, or a row of an organization you cannot view)"
+        ),
+    }
+}
+
 /// 辿り方の型の名。
 pub fn preset(lang: Lang, preset: capture_deck_core::command::Preset) -> &'static str {
     use capture_deck_core::command::Preset;

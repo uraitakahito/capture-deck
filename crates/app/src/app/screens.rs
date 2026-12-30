@@ -7,6 +7,7 @@
 //!
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
+pub mod exemptions;
 pub mod search;
 
 /// どの画面の、何の読みか（答えを、その画面に渡すための名）。
@@ -14,6 +15,10 @@ pub mod search;
 pub enum Topic {
     /// 検索の当たり（`GET /api/search?q=`）。
     Search,
+    /// robots.txt の例外の一覧（`GET /api/robots-exemptions`）。
+    Exemptions,
+    /// 例外の画面が読む、名乗りの答え（`GET /api/me`。権限の出し分け）。
+    ExemptionsMe,
 }
 
 /// 画面が読む先。
@@ -93,6 +98,7 @@ impl<T> Reading<T> {
 #[derive(Default)]
 pub struct Screens {
     pub search: search::Search,
+    pub exemptions: exemptions::Exemptions,
 }
 
 #[cfg(test)]

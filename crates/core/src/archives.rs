@@ -229,6 +229,13 @@ pub fn local_clock(at_ms: i64, offset_minutes: i32) -> String {
     )
 }
 
+/// 時刻（UNIX のミリ秒）を、端末の暦で、年も付けて出す（`2027-01-26 23:59+09:00`）。年をまたぎうる時刻（期限など）に使う。
+pub fn local_date_clock(at_ms: i64, offset_minutes: i32) -> String {
+    let minutes = at_ms.div_euclid(60_000) + i64::from(offset_minutes);
+    let (year, _, _) = civil_of(minutes.div_euclid(1440));
+    format!("{year:04}-{}", local_clock(at_ms, offset_minutes))
+}
+
 /// URL の `?…`（頭の `?` は、在っても無くてもよい）から、名 `name` の、初めの対の値を読む。無ければ `None`。
 pub(crate) fn query_value(search: &str, name: &str) -> Option<String> {
     search.trim_start_matches('?').split('&').find_map(|pair| {
@@ -429,6 +436,17 @@ pub fn join_rows(head: Vec<Archive>, later: Vec<Archive>) -> Vec<Archive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 年の付いた時刻は_端末の暦の年で出す() {
+        // UTC の 12-31 15:00 は、+09:00 では、次の年の 01-01 の 0 時。
+        let at = epoch_ms("2026-12-31T15:00:00.000Z").expect("時刻");
+        assert_eq!(local_date_clock(at, 540), "2027-01-01 00:00+09:00");
+        assert_eq!(local_date_clock(at, 0), "2026-12-31 15:00Z");
+        // 西の暦では、前の年に残る。
+        let new_year = epoch_ms("2027-01-01T03:00:00.000Z").expect("時刻");
+        assert_eq!(local_date_clock(new_year, -300), "2026-12-31 22:00-05:00");
+    }
 
     #[test]
     fn 画面の_url_から条件を読む() {

@@ -42,7 +42,7 @@ impl Profile {
 ///
 /// capture-workbench と、わざと違える所:
 /// - アーカイブ 1 つの画面（`/archives/<id>`）は、こちらで決めた（capture-workbench には、この画面が無い）。
-/// - id の形でない字の path（`/crawls/a.b` など）は、画面にしない（server は 404 を返す）。capture-workbench は、
+/// - id の形でない字の path（`/crawls/a.b`・`/exemptions/x` など）は、画面にしない（server は 404 を返す）。capture-workbench は、
 ///   その path にも画面を返し、capture-ledger に訊かずに「見つからない」と出す。こちらは、画面の path と、server に
 ///   訊く行き先を、同じ形の絞り（[`is_id`]）で決めるので、形の違う字を、どちらにも通さない。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,11 +61,20 @@ pub enum Screen {
     Check { archive: String, profile: Profile },
     /// 検索（`/search`。語は、`?q=` に書く。[`crate::search`]）。
     Search,
+    /// robots.txt の例外（`/exemptions`。番号を名指すと `/exemptions/<番号>` で、その行に印を付ける）。
+    Exemptions(Option<String>),
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 5] = ["crawls", "start", "archives", "check", "search"];
+    pub const HEADS: [&'static str; 6] = [
+        "crawls",
+        "start",
+        "archives",
+        "check",
+        "search",
+        "exemptions",
+    ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
     pub fn parse(path: &str) -> Option<Self> {
@@ -94,6 +103,10 @@ impl Screen {
                 profile: Profile::Browserhive,
             }),
             ["search"] => Some(Self::Search),
+            ["exemptions"] => Some(Self::Exemptions(None)),
+            // 番号は、capture-ledger の連番の形だけ（ほかの字は、画面にしない）。
+            ["exemptions", number] => crate::exemptions::is_number(number)
+                .then(|| Self::Exemptions(Some((*number).to_owned()))),
             _ => None,
         }
     }
@@ -112,6 +125,8 @@ impl Screen {
             } => format!("/check/{archive}"),
             Self::Check { archive, profile } => format!("/check/{archive}/{}", profile.name()),
             Self::Search => "/search".to_owned(),
+            Self::Exemptions(None) => "/exemptions".to_owned(),
+            Self::Exemptions(Some(number)) => format!("/exemptions/{number}"),
         }
     }
 
@@ -177,6 +192,8 @@ mod tests {
                 profile: Profile::Browserhive,
             },
             Screen::Search,
+            Screen::Exemptions(None),
+            Screen::Exemptions(Some("42".to_owned())),
         ]
     }
 
@@ -208,6 +225,8 @@ mod tests {
             "/check/5b0c0003-6a1e-4000-8000-000000000003/browserhive",
             "/search",
             "/search?view=table&q=%E6%9D%B1%E4%BA%AC+%E5%A4%A9%E6%B0%97",
+            "/exemptions",
+            "/exemptions/42?view=table",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -245,6 +264,9 @@ mod tests {
             "/start/x",
             "/search/x",
             "/search/..",
+            "/exemptions/0",
+            "/exemptions/x",
+            "/exemptions/42/revoke",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -324,7 +346,7 @@ mod tests {
         let table_only: Vec<bool> = every().iter().map(Screen::table_only).collect();
         assert_eq!(
             table_only,
-            [false, false, true, true, true, true, true, true]
+            [false, false, true, true, true, true, true, true, true, true]
         );
     }
 }

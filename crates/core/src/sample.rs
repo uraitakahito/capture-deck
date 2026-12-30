@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -268,6 +268,8 @@ pub fn answer(target: &str) -> Option<String> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match path {
         "/api/search" => Some(search_answer(&query_value(query, "q")?)),
+        "/api/robots-exemptions" => Some(exemptions_answer()),
+        "/api/me" => Some(me_answer()),
         _ => None,
     }
 }
@@ -275,6 +277,53 @@ pub fn answer(target: &str) -> Option<String> {
 /// 作り物の id（UUID の形。`n` 番目）。
 fn id(n: usize) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
+}
+
+/// 作り物の、名乗りの答え（組織 `sample` の例外を、見て、編集できる）。
+fn me_answer() -> String {
+    serde_json::json!({
+        "subject": "sample",
+        "canSubmit": true,
+        "robotsExemptions": {
+            "state": "ok",
+            "organizations": { "sample": { "view": true, "edit": true, "manage": false, "area": "" } },
+        },
+    })
+    .to_string()
+}
+
+/// 作り物の、robots.txt の例外の一覧（効いている行 2 つ・期限切れ 1 つ・取り消し済み 1 つ。登録の新しい順）。
+fn exemptions_answer() -> String {
+    let row = |id: u32, host: &str, pattern: &str, state: &str, used: u32| {
+        serde_json::json!({
+            "id": id.to_string(),
+            "orgId": "sample",
+            "host": host,
+            "pathPattern": pattern,
+            "scope": if id.is_multiple_of(2) { "links" } else { "seeds" },
+            "appliesTo": if id == 4 { "human" } else { "all" },
+            "userAgent": "BrowserHive/1.0 (+https://bot.example.org/about)",
+            "reason": "相手の許しを得ている（作り物の理由）",
+            "dailyLimit": 100 * id,
+            "linkLimit": 20,
+            "createdBy": "user:sample/alice",
+            "createdByName": "alice",
+            "createdAt": format!("2026-12-{:02}T02:00:00.000Z", 20 + id),
+            "expiresAt": format!("2027-01-{:02}T14:59:59.000Z", 10 + id),
+            "revokedAt": (state == "revoked").then_some("2026-12-22T05:00:00.000Z"),
+            "revokedBy": (state == "revoked").then_some("user:sample/bob"),
+            "revokedByName": (state == "revoked").then_some("bob"),
+            "state": state,
+            "usedLast24h": used,
+        })
+    };
+    serde_json::json!({ "exemptions": [
+        row(4, "news.example.jp", "/archive/", "active", 12),
+        row(3, "docs.example.org", "/", "expired", 0),
+        row(2, "shop.example.com", "/items/", "active", 1234),
+        row(1, "blog.example.net", "/", "revoked", 0),
+    ]})
+    .to_string()
 }
 
 /// 作り物の、検索の答え。語を、断片の印の中に入れる（何を訊いても、同じ 4 件が当たる）。
@@ -319,7 +368,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 作り物の検索の答えは_本物と同じ読み方で読める() {
+    fn 作り物の答えは_本物と同じ読み方で読める() {
         let json = answer("/api/search?q=%E5%A4%A9%E6%B0%97+a").expect("作り物が在る");
         let found = crate::search::found(&json).expect("読める");
         assert_eq!(found.total, 4);
@@ -330,6 +379,15 @@ mod tests {
             ("天気 a", true)
         );
         assert!(found.hits.iter().all(|hit| hit.captured_ms.is_some()));
+        // 例外の一覧と、名乗りの答えも、本物と同じ読み方で読める。
+        let rows =
+            crate::exemptions::list(&answer("/api/robots-exemptions").expect("作り物が在る"))
+                .expect("読める");
+        assert_eq!(rows.len(), 4);
+        assert!(crate::exemptions::has_used(&rows));
+        let me = answer("/api/me").expect("作り物が在る");
+        let access = crate::exemptions::access(crate::exemptions::Me::Read(&me));
+        assert!(access.table && access.writes());
         // 語の無い問い合わせ・知らない行き先には、作り物が無い。
         assert_eq!(answer("/api/search"), None);
         assert_eq!(answer("/api/unknown"), None);

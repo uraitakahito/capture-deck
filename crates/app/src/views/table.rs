@@ -1,14 +1,15 @@
 //! 表: 上のタブで画面を選び、その下に、その画面を出す。
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
-//! - 新しいクロール・アーカイブ・検証・検索: 表だけが持つ画面。
+//! - 新しいクロール・アーカイブ・検証・検索・例外: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, check, page_color, search, start, state_color,
+    CrawlPane, Data, Panes, TableActs, archives, check, exemptions, page_color, search, start,
+    state_color,
 };
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -26,7 +27,7 @@ pub fn show(
     // 画面を選ぶタブ。検証は、アーカイブから開くので、アーカイブのタブを灯す。
     Panel::top("table-tabs").show(ui, |ui| {
         ui.horizontal(|ui| {
-            for (name, target, on) in [
+            let mut tabs = vec![
                 (
                     text::tab_crawls(lang),
                     Screen::Crawls,
@@ -50,7 +51,17 @@ pub fn show(
                     Screen::Search,
                     matches!(screen, Screen::Search),
                 ),
-            ] {
+            ];
+            // 例外のタブは、見られる組織が無いと分かった時だけ、隠す（今、その画面を開いていれば、出したまま）。
+            let on_exemptions = matches!(screen, Screen::Exemptions(_));
+            if panes.screens.exemptions.access.tab || on_exemptions {
+                tabs.push((
+                    text::tab_exemptions(lang),
+                    Screen::Exemptions(None),
+                    on_exemptions,
+                ));
+            }
+            for (name, target, on) in tabs {
                 if ui.selectable_label(on, name).clicked() && *screen != target {
                     acts.go = Some(target);
                 }
@@ -79,6 +90,10 @@ pub fn show(
         Screen::Search => {
             let (screens, env) = (panes.screens, (panes.source, panes.offset));
             search::show(ui, lang, palette, &mut screens.search, env, &mut acts);
+        }
+        Screen::Exemptions(_) => {
+            let (screens, env) = (panes.screens, (panes.source, panes.offset));
+            exemptions::show(ui, lang, palette, &mut screens.exemptions, env, &mut acts);
         }
     }
     acts
