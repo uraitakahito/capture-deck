@@ -3,7 +3,7 @@
 //! 本物のクロールではない。host は example の物で、数は、ここで作ったページの並びから数える（画面の数どうしが合う）。
 //! サインインしていて、capture-ledger のクロールの一覧を読めたら、本物に替える（読めるまでは、ここの物を出す）。
 //!
-//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成・変化）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
+//! 表だけが持つ画面のうち、後から足した物（検索・例外・定期実行・リンクの構成・変化・URL の履歴）は、サインインの設定が無い時に、ここの作り物の答え（[`answer`]）を、
 //! capture-ledger の答えと同じ読み方で読む。
 use crate::archives::query_value;
 use crate::crawl::{Crawl, CrawlState, Page, PageState, Tally};
@@ -272,8 +272,83 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/me" => Some(me_answer()),
         "/api/schedules" => Some(schedules_answer()),
         "/api/changes" => Some(changes_answer()),
-        _ => links_answer(path).or_else(|| change_answer(path)),
+        "/api/history" => Some(history_answer(&query_value(query, "url")?)),
+        _ => links_answer(path)
+            .or_else(|| change_answer(path))
+            .or_else(|| pair_answer(path, &query_value(query, "since")?)),
     }
+}
+
+/// 作り物の、同じ URL の取り込み（新しい順に 4 本）の、文字の digest。3 本目で、文字が変わっている。4 本目は、
+/// 比べられない（方針で、文字を伏せた）。
+const HISTORY_TEXTS: [Option<&str>; 4] = [Some("b"), Some("b"), Some("a"), None];
+
+/// 作り物の、URL の履歴（`/api/history?url=`）。どの URL にも、同じ 4 本を返す。続きは、無い。
+fn history_answer(url: &str) -> String {
+    let rows: Vec<serde_json::Value> = HISTORY_TEXTS
+        .iter()
+        .enumerate()
+        .map(|(at, text)| {
+            serde_json::json!({
+                "id": id(321 + at),
+                "capturedAt": format!("2026-12-{:02}T19:03:20.000Z", 29 - at),
+                "objectKey": format!("sample/history-{at}.wacz"),
+                "crawlId": id(103 - at.min(3)),
+                "origin": if at == 2 {
+                    serde_json::json!({ "kind": "manual", "scheduleId": null, "scheduleName": null })
+                } else {
+                    serde_json::json!({ "kind": "schedule", "scheduleId": id(201), "scheduleName": "news.example.jp（毎日）" })
+                },
+                "recipeSha256": if at < 2 { "recipe-2" } else { "recipe-1" },
+                "browserhiveVersion": if at == 0 { "35.1.2" } else { "35.1.1" },
+                "text": text.map(|sha| serde_json::json!({ "stage": null, "sha256": sha, "chars": 1200 })),
+                "notComparable": text.is_none().then_some("withheld"),
+            })
+        })
+        .collect();
+    serde_json::json!({ "url": url, "archives": rows, "next": null }).to_string()
+}
+
+/// 作り物の、2 本の差分（`/api/archives/<今>/changes?since=<前>`）。[`history_answer`] の行どうしだけ。
+fn pair_answer(path: &str, since: &str) -> Option<String> {
+    let after = path
+        .strip_prefix("/api/archives/")?
+        .strip_suffix("/changes")?;
+    let at = |wanted: &str| (0..HISTORY_TEXTS.len()).find(|at| id(321 + at) == wanted);
+    let (after_at, before_at) = (at(after)?, at(since)?);
+    let (now, was) = (HISTORY_TEXTS[after_at]?, HISTORY_TEXTS[before_at]?);
+    let same = now == was;
+    let archive = |at: usize| {
+        serde_json::json!({
+            "archiveId": id(321 + at), "objectKey": format!("sample/history-{at}.wacz"),
+            "sourceUrl": "https://news.example.jp/", "capturedAt": format!("2026-12-{:02}T19:03:20.000Z", 29 - at),
+            "browserhiveVersion": if at == 0 { "35.1.2" } else { "35.1.1" },
+        })
+    };
+    Some(
+        serde_json::json!({
+            "url": "https://news.example.jp/",
+            "state": if same { "same" } else { "diffed" },
+            "reason": null,
+            "sameBy": same.then_some("digest"),
+            "added": if same { 0 } else { 2 },
+            "removed": if same { 0 } else { 1 },
+            "hunks": if same {
+                serde_json::json!([])
+            } else {
+                serde_json::json!([[" 作り物のニュース", "-きのうの見出し", "+きょうの見出し", "+速報: 作り物の出来事"]])
+            },
+            "recipeDiffers": (after_at < 2) != (before_at < 2),
+            "stageDiffers": false,
+            "before": archive(before_at),
+            "after": archive(after_at),
+            "summary": null,
+            "significance": null,
+            "headline": null,
+            "quotes": [],
+        })
+        .to_string(),
+    )
 }
 
 /// 作り物の、変化の一覧の 1 行（回 `n`。`day` は、12 月の日）。

@@ -74,11 +74,18 @@ pub enum Screen {
         crawl: Option<String>,
         page: Option<String>,
     },
+    /// URL の履歴（`/history/<符号にした URL>`。「今」を選ぶと `…/<今の id>`、2 本を選ぶと `…/<前の id>/<今の id>`。
+    /// [`crate::history`]）。`url` は、符号を解いた URL。
+    History {
+        url: String,
+        before: Option<String>,
+        after: Option<String>,
+    },
 }
 
 impl Screen {
     /// 画面の path の頭の語（どの画面も、このどれかで始まる）。
-    pub const HEADS: [&'static str; 9] = [
+    pub const HEADS: [&'static str; 10] = [
         "crawls",
         "start",
         "archives",
@@ -88,6 +95,7 @@ impl Screen {
         "schedules",
         "links",
         "changes",
+        "history",
     ];
 
     /// path（`?` より前）から画面を引く。`/` は入口で、クロールの一覧を開く。知らない path・id の形でない字は `None`。
@@ -136,6 +144,23 @@ impl Screen {
                     page: Some(page),
                 })
             }
+            // URL は、符号にして、1 区切りに書く（`/` を残すと、id との境が分からない）。壊れた符号・空の URL は、
+            // 画面にしない。
+            ["history", url, ids @ ..] if ids.len() <= 2 => {
+                let url = crate::history::decode_component(url)
+                    .filter(|url| crate::history::is_url(url))?;
+                let ids = ids
+                    .iter()
+                    .map(|each| id(each))
+                    .collect::<Option<Vec<_>>>()?;
+                let (before, after) = match ids.as_slice() {
+                    [] => (None, None),
+                    [after] => (None, Some(after.clone())),
+                    [before, after] => (Some(before.clone()), Some(after.clone())),
+                    _ => return None,
+                };
+                Some(Self::History { url, before, after })
+            }
             ["links", crawl] => id(crawl).map(|crawl| Self::Links { crawl, page: None }),
             // ページの id は、capture-ledger の連番の形だけ。
             ["links", crawl, page] => {
@@ -176,6 +201,15 @@ impl Screen {
                 crawl: Some(crawl),
                 page: Some(page),
             } => format!("/changes/{crawl}/{page}"),
+            Self::History { url, before, after } => {
+                let head = format!("/history/{}", crate::history::encode_component(url));
+                // 「前」だけの形は、無い（「今」が無ければ、URL だけ）。
+                match (before, after) {
+                    (_, None) => head,
+                    (None, Some(after)) => format!("{head}/{after}"),
+                    (Some(before), Some(after)) => format!("{head}/{before}/{after}"),
+                }
+            }
             Self::Links { crawl, page: None } => format!("/links/{crawl}"),
             Self::Links {
                 crawl,
@@ -187,6 +221,19 @@ impl Screen {
     /// 表だけが持つ画面か（卓と空間は、クロールを見る画面だけを持つ。ほかの画面は、表で開く）。
     pub fn table_only(&self) -> bool {
         !matches!(self, Self::Crawls | Self::Crawl(_))
+    }
+
+    /// path が長すぎて、サインインの後の戻り先（[`MAX_BACK`] 字まで）に書けない時に、代わりに戻す画面。長い字（URL）を
+    /// path に持つ画面は、それを開いた元の画面。ほかの画面は、その画面のまま（path は、長くならない）。
+    pub fn shorter(&self) -> Self {
+        match self {
+            // URL の履歴は、変化の画面から開く。
+            Self::History { .. } => Self::Changes {
+                crawl: None,
+                page: None,
+            },
+            other => other.clone(),
+        }
     }
 }
 
@@ -269,6 +316,21 @@ mod tests {
                 crawl: Some(ID.to_owned()),
                 page: Some(ID.to_owned()),
             },
+            Screen::History {
+                url: "https://example.com/a b/日本?q=1".to_owned(),
+                before: None,
+                after: None,
+            },
+            Screen::History {
+                url: "https://example.com/".to_owned(),
+                before: None,
+                after: Some(ID.to_owned()),
+            },
+            Screen::History {
+                url: "https://example.com/".to_owned(),
+                before: Some(ID.to_owned()),
+                after: Some(ID.to_owned()),
+            },
         ]
     }
 
@@ -308,6 +370,9 @@ mod tests {
             "/changes",
             "/changes/5b0c0003-6a1e-4000-8000-000000000003",
             "/changes/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004?view=table",
+            "/history/https%3A%2F%2Fexample.com%2Fa%20b%2F%E6%97%A5%E6%9C%AC%3Fq%3D1",
+            "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003?view=table",
+            "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004",
         ] {
             assert!(is_back_path(href), "{href}");
         }
@@ -358,6 +423,13 @@ mod tests {
             "/changes/a.b",
             "/changes/5b0c0003-6a1e-4000-8000-000000000003/a.b",
             "/changes/5b0c0003-6a1e-4000-8000-000000000003/x/y",
+            "/history",
+            "/history/",
+            "/history/%zz",
+            "/history/%E6%97",
+            "/history/https%3A%2F%2Fexample.com%2F/a.b",
+            "/history/https%3A%2F%2Fexample.com%2F/a/b/c",
+            "/history/https://example.com/",
         ] {
             assert!(!is_back_path(href), "{href:?}");
         }
@@ -439,8 +511,22 @@ mod tests {
             table_only,
             [
                 false, false, true, true, true, true, true, true, true, true, true, true, true,
-                true, true, true
+                true, true, true, true, true, true
             ]
         );
+    }
+
+    #[test]
+    fn 長い_path_の画面の_代わりの戻り先は_開いた元の画面() {
+        // URL を path に持つ画面だけが、代わりの画面を持つ。ほかの画面は、その画面のまま。
+        for screen in every() {
+            let shorter = screen.shorter();
+            match screen {
+                Screen::History { .. } => assert_eq!(shorter.path(), "/changes"),
+                other => assert_eq!(shorter, other),
+            }
+            // 代わりの画面は、もう替わらない。
+            assert_eq!(shorter.shorter(), shorter);
+        }
     }
 }

@@ -173,6 +173,9 @@ async fn 画面の_path_には_html_を_csp_付きで返す() {
         "/changes",
         "/changes/5b0c0003-6a1e-4000-8000-000000000003",
         "/changes/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004",
+        "/history/https%3A%2F%2Fexample.com%2Fa%20b%2F%E6%97%A5%E6%9C%AC%3Fq%3D1",
+        "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003",
+        "/history/https%3A%2F%2Fexample.com%2F/5b0c0003-6a1e-4000-8000-000000000003/5b0c0003-6a1e-4000-8000-000000000004",
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -274,6 +277,11 @@ async fn 知らない_path_は_404() {
         "/changes/",
         "/changes/a.b",
         "/changes/5b0c0003-6a1e-4000-8000-000000000003/a/b",
+        "/history",
+        "/history/",
+        "/history/%zz",
+        "/history/https%3A%2F%2Fexample.com%2F/a.b",
+        "/history/https://example.com/",
         "/static/",
         "/static/no.js",
         "/static/../Cargo.toml",

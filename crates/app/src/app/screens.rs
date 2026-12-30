@@ -9,6 +9,7 @@
 //! 画面は、どちらの答えも、同じ読み方で読む。
 pub mod changes;
 pub mod exemptions;
+pub mod history;
 pub mod links;
 pub mod schedules;
 pub mod search;
@@ -40,6 +41,12 @@ pub enum Topic {
     Changes,
     /// 前回からの変化の、回 1 本（`GET /api/crawls/<id>/changes`）。
     Change,
+    /// 同じ URL の取り込みの一覧（`GET /api/history?url=`）。
+    History,
+    /// 選んだ 2 本の差分（`GET /api/archives/<今>/changes?since=<前>`）。
+    HistoryPair,
+    /// その差分を、Claude に要約させる（`POST /api/archives/<今>/changes/summary`）。
+    HistorySummary,
 }
 
 /// 画面が読む先。
@@ -169,6 +176,7 @@ pub struct Screens {
     pub schedules: schedules::Schedules,
     pub links: links::Links,
     pub changes: changes::Changes,
+    pub history: history::History,
 }
 
 #[cfg(test)]

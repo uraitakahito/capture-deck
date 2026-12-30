@@ -267,6 +267,52 @@ pub struct Page {
 }
 
 impl Page {
+    /// 答えの、ページ 1 枚ぶんの欄を読む（回の中のページと、URL の履歴の 2 本の差分が、同じ欄を持つ）。`at` は、
+    /// 読めなかった時に言う、欄の在り処。
+    pub fn read(page: &Value, at: &str) -> Result<Self, Unreadable> {
+        let missing = |name: &str| Unreadable(format!("{at}.{name}"));
+        let text =
+            |value: &Value, name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+        let number = |name: &str| page.get(name).and_then(Value::as_u64).unwrap_or(0);
+        let hunks = page
+            .get("hunks")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|hunk| {
+                hunk.as_array()
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .filter_map(|line| line.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .collect();
+        let quotes = page
+            .get("quotes")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|quote| {
+                Some(Quote {
+                    text: quote.get("text")?.as_str()?.to_owned(),
+                    verified: quote.get("verified").and_then(Value::as_bool) == Some(true),
+                })
+            })
+            .collect();
+        Ok(Page {
+            url: text(page, "url").ok_or_else(|| missing("url"))?,
+            state: text(page, "state").ok_or_else(|| missing("state"))?,
+            significance: text(page, "significance").map(|word| Significance::read(&word)),
+            added: number("added"),
+            removed: number("removed"),
+            hunks,
+            headline: text(page, "headline"),
+            quotes,
+            before: ArchiveRef::read(page.get("before")),
+            after: ArchiveRef::read(page.get("after")),
+        })
+    }
+
     /// 目次と URL で、このページを名指す id（今回の WACZ の id。無ければ、前の WACZ の id）。
     pub fn id(&self) -> Option<&str> {
         self.after
@@ -299,6 +345,24 @@ pub struct Summary {
     pub usd: f64,
 }
 
+impl Summary {
+    /// 答えの `summary` の欄を読む。無い・object でなければ、`None`（要約が無い）。
+    pub fn read(value: Option<&Value>) -> Option<Self> {
+        let summary = value.filter(|summary| summary.is_object())?;
+        // model と版は、字でも数でも、字にして持つ。
+        let word = |name: &str| match summary.get(name) {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Null) | None => String::new(),
+            Some(other) => other.to_string(),
+        };
+        Some(Self {
+            model: word("model"),
+            prompt_version: word("promptVersion"),
+            usd: summary.get("usd").and_then(Value::as_f64).unwrap_or(0.0),
+        })
+    }
+}
+
 /// 回 1 本の変化。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detail {
@@ -324,47 +388,7 @@ pub fn detail(json: &str) -> Result<Detail, Unreadable> {
     let pages = items("pages")
         .iter()
         .enumerate()
-        .map(|(at, page)| {
-            let missing = |name: &str| Unreadable(format!("change.pages[{at}].{name}"));
-            let number = |name: &str| page.get(name).and_then(Value::as_u64).unwrap_or(0);
-            let hunks = page
-                .get("hunks")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .map(|hunk| {
-                    hunk.as_array()
-                        .map_or(&[][..], Vec::as_slice)
-                        .iter()
-                        .filter_map(|line| line.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .collect();
-            let quotes = page
-                .get("quotes")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .filter_map(|quote| {
-                    Some(Quote {
-                        text: quote.get("text")?.as_str()?.to_owned(),
-                        verified: quote.get("verified").and_then(Value::as_bool) == Some(true),
-                    })
-                })
-                .collect();
-            Ok(Page {
-                url: text(page, "url").ok_or_else(|| missing("url"))?,
-                state: text(page, "state").ok_or_else(|| missing("state"))?,
-                significance: text(page, "significance").map(|word| Significance::read(&word)),
-                added: number("added"),
-                removed: number("removed"),
-                hunks,
-                headline: text(page, "headline"),
-                quotes,
-                before: ArchiveRef::read(page.get("before")),
-                after: ArchiveRef::read(page.get("after")),
-            })
-        })
+        .map(|(at, page)| Page::read(page, &format!("change.pages[{at}]")))
         .collect::<Result<Vec<_>, Unreadable>>()?;
     // 同じだったページ（古い capture-ledger には、無い）。URL の無い行は、落とす。
     let unchanged = items("unchanged")
@@ -377,22 +401,7 @@ pub fn detail(json: &str) -> Result<Detail, Unreadable> {
             })
         })
         .collect();
-    let summary = body
-        .get("summary")
-        .filter(|summary| summary.is_object())
-        .map(|summary| {
-            // model と版は、字でも数でも、字にして持つ。
-            let word = |name: &str| match summary.get(name) {
-                Some(Value::String(text)) => text.clone(),
-                Some(Value::Null) | None => String::new(),
-                Some(other) => other.to_string(),
-            };
-            Summary {
-                model: word("model"),
-                prompt_version: word("promptVersion"),
-                usd: summary.get("usd").and_then(Value::as_f64).unwrap_or(0.0),
-            }
-        });
+    let summary = Summary::read(body.get("summary"));
     Ok(Detail {
         run,
         prev_started_ms: body

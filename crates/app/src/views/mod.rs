@@ -4,6 +4,7 @@ pub mod changes;
 pub mod check;
 pub mod deck;
 pub mod exemptions;
+pub mod history;
 pub mod links;
 pub mod schedules;
 pub mod search;

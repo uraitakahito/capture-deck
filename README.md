@@ -1,8 +1,8 @@
 # capture-deck
 
-Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。アーカイブと、その検証・検索・robots.txt の例外・定期実行と、回ごとの前回からの変化・クロールごとのリンクの構成は、表で見る。作っている途中で、今できる事と、まだ無い物は、[CHANGELOG.md](CHANGELOG.md) に書く。
+Web Capture を開発するときに手元で開く画面。Rust と WebAssembly で動き、egui で描く。サインインして、capture-ledger のクロールを、3 つの見せ方（表・卓・空間）で見る。アーカイブと、その検証・検索・robots.txt の例外・定期実行と、回ごとの前回からの変化・同じ URL の取り込みの履歴と、2 本の差分・クロールごとのリンクの構成は、表で見る。作っている途中で、今できる事と、まだ無い物は、[CHANGELOG.md](CHANGELOG.md) に書く。
 
-A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls in three views (table, deck, space); archives, their validation, search, robots.txt exemptions, schedules with each run's changes since the previous run, and each crawl's link structure open in the table view. It is still being built; [CHANGELOG.md](CHANGELOG.md) lists what works so far and what is missing.
+A screen you open locally while developing Web Capture. It runs on Rust and WebAssembly and is drawn with egui. After signing in, it shows capture-ledger's crawls in three views (table, deck, space); archives, their validation, search, robots.txt exemptions, schedules with each run's changes since the previous run, the history of a URL with the diff between two captures, and each crawl's link structure open in the table view. It is still being built; [CHANGELOG.md](CHANGELOG.md) lists what works so far and what is missing.
 
 ## 作り / Layout
 
@@ -45,7 +45,7 @@ ci/check-hygiene.sh                     # 入れてはいけない字（home の
 DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck --test compare
 ```
 
-同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方・検索の語の読み書きと答えの読み方・例外の並べ方と権限の出し分け・予定の帯と読み直しの間・リンクの構成の内訳と木の畳み方・変化の目次と差分の行）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`・`search.js`・`exemptions.js`・`schedules.js`・`links.js`・`changes.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
+同じ変数で、画面の決め（クロールの様子の分けと数の字・新しいクロールの本文と確かめの問い合わせ・アーカイブの絞りの条件・検証の結論と並べ方・検索の語の読み書きと答えの読み方・例外の並べ方と権限の出し分け・予定の帯と読み直しの間・リンクの構成の内訳と木の畳み方・変化の目次と差分の行・URL の履歴の行の印と 2 本の選び）を、capture-workbench の画面の関数（`public/format.js`・`start.js`・`archives.js`・`check.js`・`search.js`・`exemptions.js`・`schedules.js`・`links.js`・`changes.js`・`history.js`）と並べる試験（`crates/core/tests/workbench_parity.rs`）も流れる。
 
 依存を足す・上げる時は、`ci/licenses.sh` で第三者の許しの文の一覧（`licenses/web.third-party.txt`）も作り直す（cargo-about 0.9.3 が要る。CI の `licenses` が、ずれを見張る）。
 

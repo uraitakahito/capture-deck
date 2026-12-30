@@ -580,6 +580,13 @@ impl App {
             Some(Screen::Changes { crawl, page }) => {
                 self.screens.changes.open(crawl.as_deref(), page.clone());
             }
+            Some(Screen::History { url, before, after }) => {
+                let named = capture_deck_core::history::Pair {
+                    before: before.clone(),
+                    after: after.clone(),
+                };
+                self.screens.history.open(url, named);
+            }
             _ => {}
         }
         if screen.as_ref().is_some_and(Screen::table_only) {
@@ -818,6 +825,7 @@ impl App {
         self.ask_search();
         self.ask_exemptions();
         self.ask_changes();
+        self.ask_history();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -833,7 +841,8 @@ impl App {
         let exempted = self.act_exemptions();
         let scheduled = self.act_schedules();
         let linked = self.act_links();
-        searched || exempted || scheduled || linked
+        let compared = self.act_history();
+        searched || exempted || scheduled || linked || compared
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1034,11 +1043,14 @@ impl App {
                 Topic::LinksPage => self.tell_links_page(turn, result),
                 Topic::Changes => self.tell_changes(turn, result),
                 Topic::Change => self.tell_change(turn, result),
+                Topic::History => self.tell_history(turn, result),
+                Topic::HistoryPair => self.tell_history_pair(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
                 | Topic::ScheduleAct
-                | Topic::ScheduleCreate => {}
+                | Topic::ScheduleCreate
+                | Topic::HistorySummary => {}
             },
             Answer::Wrote {
                 topic,
@@ -1049,6 +1061,7 @@ impl App {
                 Topic::ExemptionRevoke => self.tell_exemption_revoked(turn, result),
                 Topic::ScheduleAct => self.tell_schedule_acted(turn, result),
                 Topic::ScheduleCreate => self.tell_schedule_created(turn, result),
+                Topic::HistorySummary => self.tell_history_summary(turn, result),
                 // 読みの名に、書く頼みの答えは来ない。
                 Topic::Search
                 | Topic::Exemptions
@@ -1057,7 +1070,9 @@ impl App {
                 | Topic::Links
                 | Topic::LinksPage
                 | Topic::Changes
-                | Topic::Change => {}
+                | Topic::Change
+                | Topic::History
+                | Topic::HistoryPair => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1667,6 +1682,14 @@ impl App {
         } else {
             here
         };
+        // path そのものが長い画面（URL を path に持つ、URL の履歴）は、それでも越える。その時は、その画面を開いた元の
+        // 画面（変化の一覧）へ戻す。
+        let here = match &self.screen {
+            Some(screen) if here.len() > MAX_BACK => {
+                format!("{}{}", screen.shorter().path(), self.query_with(false))
+            }
+            _ => here,
+        };
         self.effects
             .push(Effect::Go(format!("/login?back={}", percent(&here))));
     }
@@ -1691,6 +1714,7 @@ impl App {
             Some(Screen::Links { .. }) => "links",
             Some(Screen::Changes { crawl: None, .. }) => "changes",
             Some(Screen::Changes { .. }) => "change",
+            Some(Screen::History { .. }) => "history",
             None => "lost",
         };
         let session = match self.session {
@@ -1801,6 +1825,26 @@ impl App {
                         || "none".to_owned(),
                         |detail| detail.pages.len().to_string(),
                     ),
+                },
+            ),
+            (
+                "history",
+                match &self.screens.history {
+                    screen if screen.list.busy() => "asking".to_owned(),
+                    screen if screen.list.said.is_some() => "failed".to_owned(),
+                    screen if screen.loaded => screen.rows.len().to_string(),
+                    _ => "none".to_owned(),
+                },
+            ),
+            (
+                "compared",
+                match &self.screens.history.compared {
+                    reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |compared| compared.page.state.clone()),
                 },
             ),
             (

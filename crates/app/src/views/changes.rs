@@ -19,7 +19,7 @@ const TOC_CHARS: usize = 60;
 /// 画面が要る、周りの物（読む先・その時刻の、端末の暦の UTC からのずれ）。
 pub type Env = (Source, fn(i64) -> i32);
 
-fn color(palette: &Palette, kind: Kind) -> Color32 {
+pub(super) fn color(palette: &Palette, kind: Kind) -> Color32 {
     match kind {
         Kind::Plain => palette.fg,
         Kind::Ok => palette.ok,
@@ -77,16 +77,64 @@ pub fn show(
     }
 }
 
+/// URL の履歴の画面へ移る link（URL が、画面の path に書ける字の時だけ）。
+pub(super) fn history_link(ui: &mut Ui, lang: Lang, url: &str, acts: &mut TableActs) {
+    if capture_deck_core::history::is_url(url)
+        && ui
+            .link(RichText::new(t(lang, "履歴", "History")).small())
+            .on_hover_text(t(
+                lang,
+                "この URL の履歴を開く",
+                "Open the history of this URL",
+            ))
+            .clicked()
+    {
+        acts.go = Some(Screen::History {
+            url: url.to_owned(),
+            before: None,
+            after: None,
+        });
+    }
+}
+
 /// 回の一覧。
 fn list(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
-    screen: &Changes,
+    screen: &mut Changes,
     (source, offset): Env,
     acts: &mut TableActs,
 ) {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
+    // URL を書いて、その URL の履歴（同じ URL の取り込みの一覧と、2 本の差分）を開く。
+    ui.horizontal(|ui| {
+        let name = ui.label(mute(t(
+            lang,
+            "URL の履歴を開く",
+            "Open the history of a URL",
+        )));
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut screen.history_url)
+                    .hint_text("https://example.com/")
+                    .desired_width(420.0),
+            )
+            .labelled_by(name.id);
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let url = screen.history_url.trim();
+        let can = capture_deck_core::history::is_url(url);
+        let pressed = ui
+            .add_enabled(can, egui::Button::new(t(lang, "開く", "Open")).small())
+            .clicked();
+        if can && (pressed || entered) {
+            acts.go = Some(Screen::History {
+                url: url.to_owned(),
+                before: None,
+                after: None,
+            });
+        }
+    });
     if let Some(said) = &screen.list.said {
         ui.label(RichText::new(text::changes_unreadable(lang, said)).color(palette.bad));
     }
@@ -288,6 +336,8 @@ fn one(
                 .strong(),
         );
         ui.label(RichText::new(row.url.as_str()).monospace());
+        // 同じ URL の、ほかの取り込みと比べるなら、URL の履歴へ。
+        history_link(ui, lang, &row.url, acts);
     });
     match row.entry {
         Entry::Same(same) => {
@@ -359,7 +409,7 @@ fn head(ui: &mut Ui, lang: Lang, palette: &Palette, detail: &Detail, offset: fn(
 }
 
 /// 前と今の取り込みへの link（アーカイブの画面へ移る）。
-fn archive_links(
+pub(super) fn archive_links(
     ui: &mut Ui,
     lang: Lang,
     (before, after): (&Option<changes::ArchiveRef>, &Option<changes::ArchiveRef>),
@@ -380,8 +430,8 @@ fn archive_links(
     });
 }
 
-/// 違ったページ 1 枚: 行の数・前と今の取り込み・Claude の 1 行・引用・差分。
-fn page_pane(
+/// 違ったページ 1 枚: 行の数・前と今の取り込み・Claude の 1 行・引用・差分。URL の履歴の、2 本の差分も、これで出す。
+pub(super) fn page_pane(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,

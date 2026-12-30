@@ -22,6 +22,7 @@ pub mod command;
 pub mod crawl;
 pub mod events;
 pub mod exemptions;
+pub mod history;
 pub mod ledger;
 pub mod links;
 pub mod ring;
