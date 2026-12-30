@@ -105,6 +105,9 @@ pub fn show(ui: &mut Ui, lang: Lang, palette: &Palette, pane: StartPane<'_>, act
     }
 }
 
+/// 規則の表の、「当てる物」の欄の幅。
+const PATTERN_WIDTH: f32 = 300.0;
+
 /// 辿る規則の表: 型から埋めるボタン・行（動き・当てる物・確かめの答え・上へ・下へ・消す）・行を足すボタン。
 /// 規則は、上から当て、最初に当たった規則が勝つ。字の検査は、しない（読めるかは、capture-ledger の確かめが、
 /// 行ごとに言う）。
@@ -170,10 +173,13 @@ fn rules_table(ui: &mut Ui, lang: Lang, palette: &Palette, form: &mut Form, chec
                         n,
                         t(lang, "動き", "action"),
                     ));
+                    // 表（Grid）の中の欄は、置ける幅が、前の回の列の幅で決まる。初めの列の幅は狭いので、欄の幅の
+                    // 下限を決めておかないと、数字ぶんの幅のまま、広がらない。
                     ui.add(
                         TextEdit::singleline(&mut rule.pattern)
                             .hint_text("same-site・ads.example.com・https://…/search")
-                            .desired_width(300.0)
+                            .desired_width(PATTERN_WIDTH)
+                            .min_size(egui::vec2(PATTERN_WIDTH, 0.0))
                             .font(egui::TextStyle::Monospace),
                     );
                     let color = if mark.bad() {
