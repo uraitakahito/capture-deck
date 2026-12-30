@@ -1135,6 +1135,32 @@ fn 音は_初めは鳴らさず_入れると_出来事ごとに_1_度だけ鳴�
 }
 
 #[test]
+fn 始めたクロールの画面へ移る時は_始まった音だけを鳴らす() {
+    // 表の「新しいクロール」から始めて、通った: 始めたクロールの画面へ移る。場面は替わるが、替えの音は、重ねない。
+    let mut app = App::new(Lang::Ja, "/start", "?view=table&sound=on");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(crawls_json(1))));
+    app.set_key_seed("seed".to_owned());
+    app.tell(Answer::Me(Ok(
+        r#"{"subject":"alice","canSubmit":true}"#.to_owned()
+    )));
+    app.fill(form_of("https://example.com/", false));
+    app.press_start();
+    let mut shown = fine(app);
+    assert_eq!(sounds(shown.state_mut()), []);
+    shown.state_mut().tell(Answer::Started(Ok(
+        serde_json::json!({ "crawlId": STARTED }).to_string(),
+    )));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["screen"], "crawl");
+    assert_eq!(sounds(shown.state_mut()), [Sound::Started]);
+    // その後に、人が画面を替えれば、替えの音は鳴る（印は、答えの回だけ効く）。
+    shown.get_by_label("アーカイブ").click();
+    shown.run_steps(3);
+    assert_eq!(sounds(shown.state_mut()), [Sound::Switch]);
+}
+
+#[test]
 fn 音の切り替えは_決めた時だけ_url_に書く() {
     let mut shown = fine(App::new(Lang::Ja, "/crawls", "?view=space"));
     taken(shown.state_mut());

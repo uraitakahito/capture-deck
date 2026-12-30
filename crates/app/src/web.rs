@@ -61,10 +61,8 @@ struct Shell {
     moved: Rc<Cell<bool>>,
     /// 描きにかかった時間（秒）の、溜めている合計と回数。
     spent: (f32, u32),
-    /// 音を鳴らす所（初めて要る時に作る）。
+    /// 音を鳴らす所（初めて押した時か、初めて鳴らす時に作る）。
     audio: Rc<RefCell<Option<web_sys::AudioContext>>>,
-    /// 人が、音を入れているか（押した時に、鳴らせるようにするかを、ここで見る）。
-    wants_sound: Rc<Cell<bool>>,
 }
 
 /// 描きにかかった時間の平均を、何回ごとに書くか。
@@ -108,10 +106,9 @@ impl Shell {
             moved: Rc::default(),
             spent: (0.0, 0),
             audio: Rc::default(),
-            wants_sound: Rc::default(),
         };
-        // 音を入れている間は、押した時に、鳴らせるようにする。画面が在る間、聞き続ける。
-        hear_unlock(&shell.audio, &shell.wants_sound).forget();
+        // 押した時に、音を鳴らせるようにする。画面が在る間、聞き続ける。
+        hear_unlock(&shell.audio).forget();
         // ブラウザの「戻る」「進む」で URL が替わったら、その画面を開く（受け皿に印を置き、次に描く時に読む）。
         let (moved, ctx) = (shell.moved.clone(), shell.ctx.clone());
         let on_move = Closure::<dyn FnMut()>::new(move || {
@@ -338,6 +335,19 @@ impl Shell {
         }
     }
 
+    /// 音を入れていない間は、音を鳴らす所を、止めておく（押した時に動かした分。音の出口を、開けたままにしない）。
+    fn rest_audio(&self) {
+        if self.app.sound() {
+            return;
+        }
+        if let Some(audio) = self.audio.borrow().as_ref()
+            && audio.state() == web_sys::AudioContextState::Running
+            && let Err(error) = audio.suspend()
+        {
+            log::warn!("音を鳴らす所を止められない: {error:?}");
+        }
+    }
+
     /// 画面の様子を、`<body>` の `data-` に書く（替わった物だけ）。
     fn report(&self) {
         let Some(body) = document().and_then(|document| document.body()) else {
@@ -370,10 +380,10 @@ impl eframe::App for Shell {
             self.app.tell(answer);
         }
         self.app.ui(ui);
-        self.wants_sound.set(self.app.sound());
         for effect in self.app.take_effects() {
             self.perform(effect);
         }
+        self.rest_audio();
         self.report();
     }
 }
@@ -425,18 +435,38 @@ fn audio_of(
     }
 }
 
-/// `sound` の音符（[`capture_deck_core::sound::Sound::notes`]）を、sine の音として、今から鳴らす。鳴らす所が、まだ
-/// 動いていない時（ブラウザが、人の操作を待っている）は、動かすよう頼むだけで、この音は鳴らさない。
+/// `sound` を鳴らす。鳴らす所が、まだ動いていない時（ブラウザが、人の操作を待っている）は、動かすよう頼み、**動いて
+/// から鳴らす**（音を入れた押しの、確かめの音など）。[`SOUND_PATIENCE`] の内に動かなければ、この音は鳴らさない
+/// （後の操作で動いた時に、古い音を鳴らさない）。
 fn play(
     audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
     sound: capture_deck_core::sound::Sound,
 ) -> Result<(), JsValue> {
     let audio = audio_of(audio)?;
-    if audio.state() != web_sys::AudioContextState::Running {
-        // 答え（Promise）は、待たない。動けば、次の音から鳴る。
-        let _ = audio.resume()?;
-        return Ok(());
+    if audio.state() == web_sys::AudioContextState::Running {
+        return schedule(&audio, sound);
     }
+    let asked = js_sys::Date::now();
+    let resumed = JsFuture::from(audio.resume()?);
+    wasm_bindgen_futures::spawn_local(async move {
+        let running = resumed.await.is_ok()
+            && audio.state() == web_sys::AudioContextState::Running
+            && js_sys::Date::now() - asked <= SOUND_PATIENCE;
+        if running && let Err(error) = schedule(&audio, sound) {
+            log::warn!("音を鳴らせない: {error:?}");
+        }
+    });
+    Ok(())
+}
+
+/// 鳴らす所が動くのを、待つ長さ（ミリ秒）。これより後に動いても、その音は、もう鳴らさない。
+const SOUND_PATIENCE: f64 = 1000.0;
+
+/// `sound` の音符（[`capture_deck_core::sound::Sound::notes`]）を、sine の音として、今から鳴らす。
+fn schedule(
+    audio: &web_sys::AudioContext,
+    sound: capture_deck_core::sound::Sound,
+) -> Result<(), JsValue> {
     let now = audio.current_time();
     for note in sound.notes() {
         let start = now + note.at;
@@ -457,17 +487,15 @@ fn play(
     Ok(())
 }
 
-/// 音を入れている間、押した時（`pointerdown`・`keydown`）に、音を鳴らす所を作り、動かすよう頼む。ブラウザ（とくに
-/// Safari）は、押した時の扱いの中で頼まないと、鳴らさせない事が在るので、次の描きを待たずに、ここで頼む。
-fn hear_unlock(
-    audio: &Rc<RefCell<Option<web_sys::AudioContext>>>,
-    wants_sound: &Rc<Cell<bool>>,
-) -> Closure<dyn FnMut()> {
-    let (audio, wants_sound) = (audio.clone(), wants_sound.clone());
+/// 押した時（`pointerdown`・`keydown`）に、音を鳴らす所を作り、動かすよう頼む。ブラウザ（とくに Safari）は、押した
+/// 時の扱いの中で頼まないと、鳴らさせない事が在るので、次の描きを待たずに、ここで頼む。
+///
+/// **音を入れているかに依らず、頼む**: 「音」を入れる押しの時、殻は、まだ「入れていない」と言う（入れるのは、その
+/// 押しを描く回）。入れていない間に動いた分は、描いた後に、止める（[`Shell::rest_audio`]）。1 度、押した時に動かした
+/// 所は、後からは、押した時でなくても、動かせる。
+fn hear_unlock(audio: &Rc<RefCell<Option<web_sys::AudioContext>>>) -> Closure<dyn FnMut()> {
+    let audio = audio.clone();
     let listener = Closure::<dyn FnMut()>::new(move || {
-        if !wants_sound.get() {
-            return;
-        }
         let resumed = audio_of(&audio).and_then(|audio| {
             if audio.state() == web_sys::AudioContextState::Running {
                 Ok(())

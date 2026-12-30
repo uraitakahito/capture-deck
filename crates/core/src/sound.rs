@@ -77,9 +77,11 @@ pub fn from_search(search: &str) -> Option<bool> {
 
 /// クロールの一覧の前と後を比べて、鳴らす音を決める: **前に走っていて、後で終わっているクロール**が在れば、その音
 /// （1 つでも、失敗か、取れなかったページを残した物が在れば [`Sound::Failed`]。無ければ [`Sound::Ended`]）。
+/// 取れなかったページを残したかは、様子（[`CrawlState::CompletedWithFailures`]）と、取れなかった数の両方で見る
+/// （深さやページの数の上限で打ち切ったクロールは、様子が言わない）。
 /// 前に無かったクロール（開いた時にもう終わっていた物・一覧に後から現れた物）では、鳴らさない。
 pub fn finished(before: &[Crawl], after: &[Crawl]) -> Option<Sound> {
-    let ended: Vec<CrawlState> = after
+    let mut ended = after
         .iter()
         .filter(|crawl| crawl.state != CrawlState::Running)
         .filter(|crawl| {
@@ -87,18 +89,16 @@ pub fn finished(before: &[Crawl], after: &[Crawl]) -> Option<Sound> {
                 .iter()
                 .any(|old| old.key == crawl.key && old.state == CrawlState::Running)
         })
-        .map(|crawl| crawl.state)
-        .collect();
-    if ended.is_empty() {
-        return None;
-    }
-    let bad = |state: &CrawlState| {
-        matches!(
-            state,
-            CrawlState::Failed | CrawlState::CompletedWithFailures
-        )
+        .peekable();
+    ended.peek()?;
+    let bad = |crawl: &Crawl| {
+        crawl.failed > 0
+            || matches!(
+                crawl.state,
+                CrawlState::Failed | CrawlState::CompletedWithFailures
+            )
     };
-    Some(if ended.iter().any(bad) {
+    Some(if ended.any(bad) {
         Sound::Failed
     } else {
         Sound::Ended
@@ -185,6 +185,10 @@ mod tests {
             finished(&before, &[crawl("a", CrawlState::Failed)]),
             Some(Sound::Failed)
         );
+        // 上限で打ち切ったクロールも、取れなかったページを残していれば、悪い終わり（様子は、それを言わない）。
+        let mut cut = crawl("a", CrawlState::MaxPages);
+        cut.failed = 2;
+        assert_eq!(finished(&before, &[cut]), Some(Sound::Failed));
         // 前に無かったクロール（もう終わっている）と、前から終わっていたクロールでは、鳴らさない。
         let appeared = [
             crawl("new", CrawlState::Completed),

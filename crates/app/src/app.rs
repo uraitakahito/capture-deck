@@ -385,6 +385,8 @@ pub struct App {
     motion_set: Option<bool>,
     /// 音を鳴らすかを、人が決めた値（URL の `sound=`・上の帯の切り替え）。決めていなければ、鳴らさない。
     sound_set: Option<bool>,
+    /// 次に描く時の、場面の替えの音を、鳴らさない（答えが、画面を移した時。その答えの音と、重ねない）。
+    hush_switch: bool,
     /// 空間のカメラの様子。
     space: views::space::SpaceState,
     view: View,
@@ -475,6 +477,7 @@ impl App {
             reduced: false,
             motion_set: motion_from_search(search),
             sound_set: sound::from_search(search),
+            hush_switch: false,
             space: views::space::SpaceState::default(),
             view: View::from_search(search).unwrap_or_default(),
             styled: None,
@@ -1742,11 +1745,13 @@ impl App {
             id.as_deref()
                 .map(|id| id.chars().take(8).collect::<String>())
         };
-        // 始まった・断られた（届いたか分からない時も）を、音でも言う。
+        // 始まった・断られた（届いたか分からない時も）を、音でも言う。始まった時は、始めたクロールの画面へ移る事が
+        // 在る: その時の、場面の替えの音は、鳴らさない（出来事ごとに 1 度）。
         self.chime(match status {
             Some(200..=299) => Sound::Started,
             _ => Sound::Refused,
         });
+        self.hush_switch = true;
         match status {
             Some(200..=299) => {
                 let id = ledger::crawl_id(&body);
@@ -2345,12 +2350,16 @@ impl App {
         let booting = self.boot_through(now);
         // 見せ方か、画面が替わった: 移りを始める（初めの描きと、動きを切っている時は、始めない）。
         let scene = self.scene();
+        // 答えが画面を移した回は、替えの音を鳴らさない（印は、この回だけ効く）。
+        let hushed = std::mem::take(&mut self.hush_switch);
         if self.scene != Some(scene) {
             if self.scene.is_some() {
                 if self.motion() {
                     self.swept = Some(now);
                 }
-                self.chime(Sound::Switch);
+                if !hushed {
+                    self.chime(Sound::Switch);
+                }
             }
             self.scene = Some(scene);
         }
