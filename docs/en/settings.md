@@ -4,6 +4,8 @@ Settings are decided with the switches in the top bar and with the `?…` part o
 
 ## The top bar
 
+On the left: the name and the view switch (in the table view, followed by the screen tabs). At the right end: Motion, Sound and, when signed in, the name menu (it opens to the groups, Licenses and Sign out), or the Licenses link when not signed in.
+
 | Switch | What it decides | At first |
 |---|---|---|
 | Table, Deck, Space | The view | Deck |
