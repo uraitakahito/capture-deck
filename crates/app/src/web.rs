@@ -433,7 +433,8 @@ async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
     }
     init.set_headers(&headers);
     // 待つ長さの上限（頼みごと。`capture_deck_core::patience`）: 過ぎたら、頼みを切る。切られた fetch は、届かなかった
-    // 時と同じく、誤りで終わる（答えの本文を読んでいる途中でも）。
+    // 時と同じく、誤りで終わる。上限は、答えの本文を読み終えるまでに掛ける（頭が届いた時に、止めない）: 相手は、同じ
+    // 機械の server で、本文は小さく、頭の後に長く待つ事は無い。止めると、本文の途中で固まった時に、いつまでも待つ。
     let limit = capture_deck_core::patience::of(posts, url);
     let abort = web_sys::AbortController::new().map_err(unreachable)?;
     init.set_signal(Some(&abort.signal()));

@@ -6391,13 +6391,21 @@ fn アーカイブ_検索の当たり_撮れたページの行から_url_の履�
     let mut shown = harness(app);
     assert!(press_history(&mut shown, 1).contains(&visit("archived-0")));
 
-    // 検索の当たり: 行ごと。
+    // 検索の当たり: 履歴は、取り込んだ URL で引く。写しの行（`url` が、`urn:` で始まる写しの URI）は、取り込んだ URL が
+    // 在れば、それで（1 行目）。無ければ、link を出さない（3 行目）。文書の行は、その行の URL で（2 行目）。
+    let mut hits: serde_json::Value = serde_json::from_str(&search_json(3)).unwrap();
+    for at in [0, 2] {
+        hits["hits"][at]["url"] = serde_json::json!(format!(
+            "urn:browserhive:snapshot:after-load:https://example.com/found-{at}"
+        ));
+    }
+    hits["hits"][0]["sourceUrl"] = serde_json::json!("https://example.com/taken-0");
     let mut app = search_open("?view=table&q=mark+0");
     app.tick(1.0);
     let asks = search_asks(&mut app);
-    app.tell(search_answer(asks[0].0, Ok(search_json(2))));
+    app.tell(search_answer(asks[0].0, Ok(hits.to_string())));
     let mut shown = harness(app);
-    assert!(press_history(&mut shown, 2).contains(&visit("found-0")));
+    assert!(press_history(&mut shown, 2).contains(&visit("taken-0")));
 }
 
 /// Capture scripts の一覧の答え: 既定で走る autoscroll（v2）・サイト用の consent（v1）・既定では走らない off（v9）。

@@ -117,8 +117,16 @@ pub fn show(
                             });
                         }
                     }
-                    // 同じ URL の、ほかの取り込みへ（URL の履歴の画面）。
-                    super::changes::history_link(ui, lang, &hit.url, acts);
+                    // 同じ URL の、ほかの取り込みへ（URL の履歴の画面）。履歴は、取り込んだ URL で引く。写しの行の
+                    // `url` は、`urn:` で始まる写しの URI なので、使わない（取り込んだ URL が無ければ、link を出さない）。
+                    let taken = match (&hit.source, &hit.stage) {
+                        (Some(source), _) => Some(source),
+                        (None, None) => Some(&hit.url),
+                        (None, Some(_)) => None,
+                    };
+                    if let Some(url) = taken {
+                        super::changes::history_link(ui, lang, url, acts);
+                    }
                 });
                 ui.label(RichText::new(&hit.url).monospace().small());
                 for fragment in &hit.highlight {

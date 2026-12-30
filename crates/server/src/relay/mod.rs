@@ -45,6 +45,20 @@ pub const WRITE_LIMIT: usize = 1024 * 1024;
 /// 本文は、流して返すので、ここでは待たない。
 pub const LEDGER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(300);
 
+// 画面が、書く頼みに待つ長さの上限（[`capture_deck_core::patience`]）は、中継が 1 つの頼みに掛けうる、いちばん長い時間
+// より長い（画面が先に諦めると、「届いたか分からない」と言った後に、ここが書いてしまう）。いちばん長いのは、
+// [`to_ledger`] の: capture-ledger へ 1 度 ＋ 401 の後の token の取り直し（IdP へ、行き先の読みと、取り直しの 2 度）＋
+// 送り直し。検証（[`crate::wacz`]）は、その後に、daemon を待つ。
+const _: () = {
+    let ledger =
+        2.0 * LEDGER_PATIENCE.as_secs_f64() + 2.0 * crate::auth::idp::PATIENCE.as_secs_f64();
+    assert!(capture_deck_core::patience::WRITE > ledger);
+    assert!(
+        capture_deck_core::patience::VALIDATE
+            > ledger + crate::wacz::VALIDATOR_PATIENCE.as_secs_f64()
+    );
+};
+
 /// 字の答えの道で、上流の答えから通す見出し。この道の答えには、いつも `Cache-Control: no-store` を付ける（[`pass_text`]）。
 pub const PASS_TEXT: [HeaderName; 2] = [header::CONTENT_TYPE, header::X_CONTENT_TYPE_OPTIONS];
 
