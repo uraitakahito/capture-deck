@@ -543,8 +543,14 @@ impl App {
     /// - アーカイブの一覧・アーカイブ 1 つなら、開くたびに、読み直す。
     fn show(&mut self, screen: Option<Screen>) {
         match &screen {
-            Some(Screen::Crawl(id)) => self.data.follow(id.clone()),
-            Some(Screen::Crawls) => self.data.unfollow(),
+            Some(Screen::Crawl(id)) => {
+                self.data.follow(id.clone());
+                self.screens.decided.open();
+            }
+            Some(Screen::Crawls) => {
+                self.data.unfollow();
+                self.screens.decided.open();
+            }
             Some(Screen::Archives) => self.shelf.stale = true,
             Some(Screen::Archive(id)) => {
                 if self.viewing.id != *id {
@@ -846,6 +852,7 @@ impl App {
         self.ask_scripts();
         self.ask_wacz();
         self.ask_trace();
+        self.ask_decided();
         // 間を置く読みが 2 つ（予定・リンクの構成）。早い方の時刻に、起こしてもらう。
         let links = self.ask_links_screen();
         match (self.ask_schedules(), links) {
@@ -865,7 +872,8 @@ impl App {
         let read = self.act_scripts();
         let dug = self.act_wacz();
         let traced = self.act_trace();
-        searched || exempted || scheduled || linked || compared || read || dug || traced
+        let decided = self.act_decided();
+        searched || exempted || scheduled || linked || compared || read || dug || traced || decided
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1093,6 +1101,8 @@ impl App {
                 Topic::TraceIndex => self.tell_trace_index(turn, result),
                 Topic::TraceIndexLine => self.tell_trace_index_line(turn, result),
                 Topic::TraceFailure => self.tell_trace_failure(turn, result),
+                Topic::Decided => self.tell_decided(turn, result),
+                Topic::RobotsTxt => self.tell_robots_txt(turn, result),
                 // 書く頼みの名に、読みの答えは来ない。
                 Topic::ExemptionRegister
                 | Topic::ExemptionRevoke
@@ -1132,7 +1142,9 @@ impl App {
                 | Topic::Trace
                 | Topic::TraceIndex
                 | Topic::TraceIndexLine
-                | Topic::TraceFailure => {}
+                | Topic::TraceFailure
+                | Topic::Decided
+                | Topic::RobotsTxt => {}
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1916,6 +1928,18 @@ impl App {
                     ),
                 },
             ),
+            // クロールの詳細の「規則と robots.txt」: 読めた判断の、束の数。
+            (
+                "decided",
+                match &self.screens.decided.decided {
+                    reading if reading.got.is_none() && reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading.got.as_ref().map_or_else(
+                        || "none".to_owned(),
+                        |decided| decided.decisions.len().to_string(),
+                    ),
+                },
+            ),
             // 経緯: 読めた答えの、ログの行の数と、要求の行の数（`ログ/要求`）。
             (
                 "trace",
@@ -2084,11 +2108,13 @@ impl App {
         let mut pressed = None;
         let mut entered = false;
         let mut wanted = None;
+        let mut log_trouble = false;
         let mut more = false;
         let mut start = false;
         // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
         let mut shelved = (false, false, false, false);
         let mut shot = None;
+        let mut pack = None;
         // 検証の画面で押した物（検証し直す・新しいタブで開く link）。
         let mut recheck = false;
         let mut link = None;
@@ -2170,10 +2196,12 @@ impl App {
                         views::table::show(ui, self.lang, palette, &self.data, screen, panes);
                     pressed = acts.chosen;
                     wanted = acts.go;
+                    log_trouble = acts.log_trouble;
                     more = acts.more;
                     start = acts.start;
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
                     shot = acts.shot;
+                    pack = acts.pack;
                     recheck = acts.recheck;
                     link = acts.open;
                 }
@@ -2259,6 +2287,10 @@ impl App {
         if filter || clear || reload || more_archives {
             ui.ctx().request_repaint();
         }
+        // 包んだ WACZ は、新しいタブで開いて、落とす（行き先は、view が、id と版の形を見て組んだ物）。
+        if let Some(target) = pack {
+            self.effects.push(Effect::Open(target));
+        }
         if let Some(id) = shot {
             self.effects.push(Effect::Open(format!(
                 "/api/archives/{id}/screenshots/after-load"
@@ -2286,6 +2318,10 @@ impl App {
         }
         if let Some(screen) = wanted {
             self.go(screen);
+            // ページの表の、ログの数から移った時は、経緯の画面のログを、気を付ける行と、誤りの行だけに絞る。
+            if log_trouble && matches!(self.screen, Some(Screen::Trace { .. })) {
+                self.screens.trace.log_trouble = true;
+            }
             ui.ctx().request_repaint();
         }
         if chosen != view {

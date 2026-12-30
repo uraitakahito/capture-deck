@@ -7914,3 +7914,350 @@ fn 作り物のデータでは_作り物の経緯を出し_ページの表から
     );
     assert_eq!(shown.state().status()["screen"], "trace");
 }
+
+/// クロールの詳細の、規則の判断の答え（規則 3 つ・落とした物・robots.txt の束と当たった行・外して撮った物・読んだ結果）。
+fn decided_json() -> String {
+    let sha = "a".repeat(64);
+    serde_json::json!({
+        "crawlId": crawl_key(0),
+        "rules": [{ "follow": "https://example.com/**" }, { "skip": "**/private/**" }, { "capture": "**.pdf" }],
+        "decisions": [
+            { "depth": 0, "rule": 1, "action": "follow", "hostname": "example.com", "links": 5, "samples": ["https://example.com/a"] },
+            { "depth": 1, "rule": 1, "action": "follow", "hostname": "example.com", "links": 7, "samples": [] },
+            { "depth": 1, "rule": 2, "action": "skip", "hostname": "example.com", "links": 3, "samples": ["https://example.com/private/x"] },
+            { "depth": 1, "rule": 0, "action": "skip", "hostname": "other.example", "links": 4, "samples": [] },
+        ],
+        "robots": [{
+            "hostname": "example.com", "pages": 6, "limited": 2, "samples": ["https://example.com/admin/"],
+            "lines": [{
+                "line": 4, "rule": "Disallow: /admin/", "groupLine": 1, "agents": "User-agent: *\nUser-agent: bot",
+                "token": "*", "bodySha256": sha, "pages": 6, "samples": ["https://example.com/admin/1"],
+            }],
+        }],
+        "robotsOverridden": [{ "exemptionId": "7", "hostname": "example.com", "pages": 2, "failed": 1, "samples": [], "lines": [] }],
+        "robotsFetches": [
+            { "depth": 0, "hostname": "example.com", "origin": "https://example.com", "outcome": "fetched", "httpStatus": 200,
+              "fetchedAt": "2026-12-01T00:00:00.000Z", "userAgent": "ua", "token": "*", "bodySha256": sha, "bodyBytes": 60, "truncated": false },
+            { "depth": 1, "hostname": "other.example", "origin": "https://other.example", "outcome": "server-error", "httpStatus": 503,
+              "fetchedAt": null, "userAgent": "ua", "token": "*", "bodySha256": null, "bodyBytes": null, "truncated": null },
+        ],
+    })
+    .to_string()
+}
+
+#[test]
+fn 同じ本文の_robots_txt_は_押した読みの物として開き_戻ると判断を読み直す() {
+    let crawl = crawl_key(0);
+    let sha = "a".repeat(64);
+    // 同じ本文（sha256）を、別の段の、別のホストも読んでいる。本文は、数百行。
+    let mut decided: serde_json::Value = serde_json::from_str(&decided_json()).expect("JSON");
+    decided["robotsFetches"][1] = serde_json::json!({
+        "depth": 1, "hostname": "other.example", "origin": "https://other.example", "outcome": "fetched", "httpStatus": 200,
+        "fetchedAt": "2026-12-02T03:04:00.000Z", "userAgent": "ua", "token": "bot", "bodySha256": sha, "bodyBytes": 60, "truncated": false,
+    });
+    decided["robots"][0]["lines"][0]["line"] = 300.into();
+    decided["robots"][0]["lines"][0]["groupLine"] = 1.into();
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
+    let mut shown = harness(app);
+    shown.get_by_label("規則と robots.txt").click();
+    shown.run_steps(3);
+    let asked = decided_reads(shown.state_mut());
+    shown.state_mut().tell(read_answer(
+        Topic::Decided,
+        asked[0].1,
+        Ok(decided.to_string()),
+    ));
+    shown.run_steps(3);
+    // 2 つ目の読みの「全文」: 頭の 1 行は、押した読み（段 1 の other.example）の物。
+    press(&mut shown, "段 1 other.example の全文");
+    let asked = decided_reads(shown.state_mut());
+    assert_eq!(asked.len(), 1);
+    let mut body = String::from("User-agent: *\n");
+    for n in 2..300 {
+        body.push_str(&format!("Disallow: /p{n}/\n"));
+    }
+    body.push_str("Disallow: /admin/\nSitemap: https://example.com/sitemap.xml\n");
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::RobotsTxt, asked[0].1, Ok(body)));
+    shown.run_steps(3);
+    shown.get_by_label(
+        "https://other.example/robots.txt — 段 1・12-02 03:04Z に取った・HTTP 200・照らした名 bot",
+    );
+    // 本文は、見えている行だけを組む（頭の行は在り、終わりの行は、まだ無い）。
+    shown.get_by_label("Disallow: /p2/");
+    assert!(shown.query_by_label("Disallow: /p299/").is_none());
+    // 1 つ目の読みの「全文」: 同じ本文なので、読み直さない。頭の 1 行だけが、替わる。
+    press(&mut shown, "段 0 example.com の全文");
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label(
+        "https://example.com/robots.txt — 段 0・12-01 00:00Z に取った・HTTP 200・照らした名 *",
+    );
+    // 当たった行から開く: 当たった行（300 行目）まで、巻く。
+    press(&mut shown, "robots.txt を開く");
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label("この URL はこの行で断られた");
+    assert!(shown.query_by_label("Disallow: /p2/").is_none());
+    // 欄を開いたまま、ほかの画面へ移って、クロールの画面へ戻る: 判断を、読み直す（前に読めた物は、出したまま）。
+    shown.state_mut().open("/archives", "?view=table");
+    shown.run_steps(3);
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.state_mut().open("/crawls", "?view=table");
+    shown.run_steps(3);
+    let again = decided_reads(shown.state_mut());
+    assert_eq!(
+        again
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::Decided,
+            format!("/api/crawls/{crawl}/decisions").as_str()
+        )]
+    );
+    shown.get_by_label("規則 2");
+}
+
+/// 部品まで巻いてから、押す（巻く枠の外に在る部品は、押しても届かない）。
+fn press(shown: &mut Harness<'static, App>, label: &str) {
+    shown.get_by_label(label).scroll_to_me();
+    shown.run_steps(3);
+    shown.get_by_label(label).click();
+    shown.run_steps(3);
+}
+
+/// 積んだ頼みのうち、「規則と robots.txt」の読み（何の読みか・番号・行き先）。
+fn decided_reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    reads(app)
+        .into_iter()
+        .filter(|(topic, _, _)| matches!(topic, Topic::Decided | Topic::RobotsTxt))
+        .collect()
+}
+
+#[test]
+fn クロールの詳細は_規則と_robots_の判断を出し_撮った時の_robots_txt_を開ける() {
+    let crawl = crawl_key(0);
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 3, None)));
+    let mut shown = harness(app);
+    // 欄を開くまでは、訊かない。
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label("規則と robots.txt").click();
+    shown.run_steps(3);
+    let asked = decided_reads(shown.state_mut());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::Decided,
+            format!("/api/crawls/{crawl}/decisions").as_str()
+        )]
+    );
+    assert_eq!(shown.state().status()["decided"], "asking");
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::Decided, asked[0].1, Ok(decided_json())));
+    shown.run_steps(3);
+    assert_eq!(shown.state().status()["decided"], "4");
+    // 規則ごとの数（段を跨いで足す。当たらない規則に、印）・落とした物・外して撮った物・読んだ結果。
+    for said in [
+        "規則ごと（別々の URL を段ごとに数えて足した数）",
+        "1. 撮って辿る",
+        "12 本",
+        "3. 撮るだけ",
+        "当たっていません",
+        "どれにも当たらない（落とす）",
+        "落とした物（規則と robots.txt・ホスト名ごと）",
+        "規則 2",
+        "どれにも当たらない",
+        "うち上限で止まった 2",
+        "4 行目 Disallow: /admin/（組 1 行目 User-agent: * / User-agent: bot・照らした名 *）",
+        "robots.txt を例外で外して撮った物（例外・ホスト名ごと）",
+        "例外 #7",
+        "撮れなかった 1",
+        "robots.txt を読んだ結果（段・ホストごと）",
+        "取れた（200）",
+        "規則のとおり",
+        "読めなかった（HTTP 503）",
+        "制限なしとして撮った",
+    ] {
+        shown.get_by_label(said);
+    }
+    // 当たった行から、撮った時の robots.txt を開く。当たった行と、組の行に、印。段は、出さない。
+    press(&mut shown, "robots.txt を開く");
+    let asked = decided_reads(shown.state_mut());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Topic::RobotsTxt,
+            format!("/api/crawls/{crawl}/robots-txt/{}", "a".repeat(64)).as_str()
+        )]
+    );
+    shown.state_mut().tell(read_answer(
+        Topic::RobotsTxt,
+        asked[0].1,
+        Ok("User-agent: *\nUser-agent: bot\nCrawl-delay: 1\nDisallow: /admin/\n".to_owned()),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label(
+        "https://example.com/robots.txt — 12-01 00:00Z に取った・HTTP 200・照らした名 *",
+    );
+    shown.get_by_label("Disallow: /admin/");
+    shown.get_by_label("この URL はこの行で断られた");
+    shown.get_by_label("Crawl-delay: 1");
+    // 全文: 同じ本文なので、読み直さない。印は付けず、段を出す。
+    press(&mut shown, "段 0 example.com の全文");
+    assert_eq!(decided_reads(shown.state_mut()), []);
+    shown.get_by_label(
+        "https://example.com/robots.txt — 段 0・12-01 00:00Z に取った・HTTP 200・照らした名 *",
+    );
+    assert!(
+        shown
+            .query_by_label("この URL はこの行で断られた")
+            .is_none()
+    );
+    press(&mut shown, "robots.txt を閉じる");
+    assert!(shown.query_by_label("Crawl-delay: 1").is_none());
+    // 「読み直す」: 読めなかった時は、訳を言い、前に読めた物を、残す。
+    press(&mut shown, "読み直す");
+    let asked = decided_reads(shown.state_mut());
+    assert_eq!(asked.len(), 1);
+    shown.state_mut().tell(read_answer(
+        Topic::Decided,
+        asked[0].1,
+        refused_with(404, r#"{"error":"not found"}"#),
+    ));
+    shown.run_steps(3);
+    shown.get_by_label("規則の判断を読めません: 404 — not found");
+    shown.get_by_label("規則 2");
+    // 例外の番号から、例外の画面へ。
+    taken(shown.state_mut());
+    press(&mut shown, "例外 #7");
+    assert!(
+        taken(shown.state_mut()).contains(&Effect::Visit("/exemptions/7?view=table".to_owned()))
+    );
+}
+
+#[test]
+fn クロールの様子は_段の送り直しを言い_1_つの_wacz_に包んで落とせる() {
+    // 一覧の答えに、合本の版と、WACZ の本数を載せる。
+    let open = |wacz: u32| {
+        let mut list: serde_json::Value = serde_json::from_str(&crawls_json(1)).expect("JSON");
+        list["crawls"][0]["replayBundle"] =
+            serde_json::json!({ "key": "replay/a.json", "rev": 12 });
+        list["crawls"][0]["waczCount"] = wacz.into();
+        let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(list.to_string())));
+        taken(&mut app);
+        app.tick(1.0);
+        taken(&mut app);
+        app
+    };
+    let mut app = open(120);
+    // 詳細の答えに、いちばん新しい段を、Windmill に投げた様子。
+    let mut detail: serde_json::Value = serde_json::from_str(&detail_json(0)).expect("JSON");
+    detail["dispatch"] = serde_json::json!({ "depth": 2, "attempts": 3, "state": "abandoned", "lastError": "503 from windmill" });
+    tell_crawl(&mut app, 0, Ok(detail.to_string()));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 1, None)));
+    let mut shown = harness(app);
+    shown.get_by_label(
+        "段 2 を Windmill に渡せず諦めた（3 回送った）。最後の誤り: 503 from windmill",
+    );
+    // 100 本を越えるクロールは、開くのに時間がかかる、と添える。押すと、今の版を名指して、新しいタブで落とす。
+    taken(shown.state_mut());
+    shown
+        .get_by_label("1 つの WACZ に包んで落とす（開くのに時間がかかる）")
+        .click();
+    shown.run_steps(3);
+    assert!(taken(shown.state_mut()).contains(&Effect::Open(format!(
+        "/api/crawls/{}/replay-bundle/wacz?rev=12",
+        crawl_key(0)
+    ))));
+    // 上限（300 本）を越えるクロールには、link の代わりに、訳を出す。
+    let shown = harness(open(301));
+    shown.get_by_label("1 つの WACZ: 301 本で落とせない（上限 300 本）");
+    assert!(shown.query_by_label_contains("包んで落とす").is_none());
+    // 100 本までは、添えない。合本の無いクロールには、出さない。送り直しの無い段には、何も言わない。
+    harness(open(100)).get_by_label("1 つの WACZ に包んで落とす");
+    let mut app = table_live(1);
+    app.tick(1.0);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    let shown = harness(app);
+    assert!(shown.query_by_label_contains("包んで落とす").is_none());
+    assert!(shown.query_by_label_contains("Windmill").is_none());
+}
+
+#[test]
+fn ページの表の_ログの数から_経緯のログを_絞って開く() {
+    let crawl = crawl_key(0);
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    let pages = serde_json::json!({ "pages": [
+        { "id": "41", "url": "https://example.com/", "depth": 0, "state": "captured", "taskId": "t1", "logCounts": { "warn": 2, "error": 1 } },
+        { "id": "42", "url": "https://example.com/b", "depth": 1, "state": "captured", "logCounts": { "warn": 1, "error": 0 } },
+    ], "next": null });
+    tell_rows(&mut app, 0, Ok(pages.to_string()));
+    let mut shown = harness(app);
+    taken(shown.state_mut());
+    // 取り込みを頼んでいないページ（経緯を持たない）の数は、link にしない。
+    shown.get_by_label("error 0 · warn 1").click();
+    shown.run_steps(3);
+    assert_ne!(shown.state().status()["screen"], "trace");
+    // 数を押すと、そのページの経緯へ移る。
+    shown.get_by_label("error 1 · warn 2").click();
+    shown.run_steps(3);
+    // 描く回が、その場で、経緯も訊く（URL を進める頼みと、読みの頼みが、同じ束に在る）。
+    let effects = taken(shown.state_mut());
+    assert!(effects.contains(&Effect::Visit(format!("/trace/{crawl}/41?view=table"))));
+    let turn = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic: Topic::Trace,
+                turn,
+                ..
+            }) => Some(*turn),
+            _ => None,
+        })
+        .expect("経緯を訊いている");
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::Trace, turn, Ok(trace_json())));
+    shown.run_steps(3);
+    // ログは、気を付ける行と、誤りの行だけに絞ってある（段に入った info の行は、出ない）。
+    shown.get_by_label("ログ 6");
+    assert!(shown.query_by_label_contains("step navigate").is_none());
+    assert!(shown.query_all_by_label_contains("console text").count() >= 2);
+    // 「経緯」の link から移った時は、絞らない。
+    let mut app = table_live(1);
+    app.tick(1.0);
+    taken(&mut app);
+    tell_rows(&mut app, 0, Ok(pages.to_string()));
+    let mut shown = harness(app);
+    shown.get_by_label("経緯").click();
+    shown.run_steps(3);
+    shown.state_mut().tick(2.0);
+    let asked = trace_reads(shown.state_mut());
+    let Some((_, turn, _)) = asked.iter().find(|(topic, _, _)| *topic == Topic::Trace) else {
+        panic!("経緯を訊いていない: {asked:?}");
+    };
+    shown
+        .state_mut()
+        .tell(read_answer(Topic::Trace, *turn, Ok(trace_json())));
+    shown.run_steps(3);
+    assert!(shown.query_by_label_contains("step navigate").is_some());
+}

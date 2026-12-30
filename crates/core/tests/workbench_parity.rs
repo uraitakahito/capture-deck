@@ -18,6 +18,9 @@
 //! 経緯の画面の決め（軸・段と細部とスクリプトの帯・待ち・要求の形と数と並べ方・内訳・目盛り・絵の項目と索引の行・
 //! 乱数・行き先）も、`public/timeline.js` と並べる。
 //!
+//! クロールの詳細の、規則の判断の決め（規則ごとの数・落とした物・robots.txt の当たった行と、本文の行の印・行き先）
+//! も、`public/decisions.js`・`public/robots.js` と並べる。
+//!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
 //! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
@@ -29,6 +32,7 @@ use capture_deck_core::changes;
 use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{self, Form, Preset, Rule};
 use capture_deck_core::crawl::StateKind;
+use capture_deck_core::decisions;
 use capture_deck_core::exemptions;
 use capture_deck_core::history;
 use capture_deck_core::ledger;
@@ -2838,4 +2842,223 @@ fn 経緯の_軸_帯_待ち_要求_目盛り_絵_行き先は_capture_workbench_
     for (name, value) in ours.as_object().expect("欄") {
         assert_eq!(floats(value), floats(&said[name]), "{name}");
     }
+}
+
+#[test]
+fn 規則の判断の_数_落とした物_robots_の行と印は_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let sha = "a".repeat(64);
+    let line = |line: Value, pages: u32, samples: Value| {
+        json!({
+            "line": line, "rule": "Disallow: /admin/", "groupLine": 2, "agents": "User-agent: *\nUser-agent: bot",
+            "token": "*", "bodySha256": sha, "pages": pages, "samples": samples,
+        })
+    };
+    let answers = json!([
+        {
+            "crawlId": "c",
+            "rules": [{ "follow": "https://example.com/**" }, { "skip": "**/private/**" }, { "capture": "**.pdf" }],
+            "decisions": [
+                { "depth": 0, "rule": 1, "action": "follow", "hostname": "example.com", "links": 5, "samples": ["https://example.com/a"] },
+                { "depth": 1, "rule": 1, "action": "follow", "hostname": "example.com", "links": 7, "samples": [] },
+                { "depth": 0, "rule": 2, "action": "skip", "hostname": "example.com", "links": 2, "samples": ["https://example.com/private/x"] },
+                { "depth": 1, "rule": 2, "action": "skip", "hostname": "example.com", "links": 3, "samples": ["https://example.com/private/y"] },
+                { "depth": 1, "rule": 2, "action": "skip", "hostname": "b.example", "links": 1, "samples": [] },
+                { "depth": 1, "rule": 0, "action": "skip", "hostname": "other.example", "links": 4, "samples": [] },
+                { "depth": 2, "rule": 3, "action": "capture", "hostname": "example.com", "links": 9, "samples": ["https://example.com/a.pdf"] },
+            ],
+            "robots": [
+                { "hostname": "example.com", "pages": 6, "limited": 2, "samples": ["https://example.com/admin/"],
+                  "lines": [line(json!(4), 5, json!(["https://example.com/admin/1", "https://example.com/admin/2"])), line(json!(-1), 1, json!([])), line(Value::Null, 0, json!([]))] },
+                { "hostname": "old.example", "pages": 1, "limited": 0, "samples": [] },
+            ],
+            "robotsOverridden": [
+                { "exemptionId": "7", "hostname": "example.com", "pages": 3, "failed": 1, "samples": ["https://example.com/admin/ok"], "lines": [line(json!(4), 3, json!([]))] },
+                { "exemptionId": "8", "hostname": "b.example", "pages": 2, "samples": [] },
+            ],
+            "robotsFetches": [
+                { "depth": 0, "hostname": "example.com", "origin": "https://example.com", "outcome": "fetched", "httpStatus": 200,
+                  "fetchedAt": "2026-12-01T00:00:00.000Z", "userAgent": "ua", "token": "*", "bodySha256": sha, "bodyBytes": 120, "truncated": false },
+                { "depth": 1, "hostname": "other.example", "origin": "https://other.example", "outcome": "server-error", "httpStatus": 503,
+                  "fetchedAt": null, "userAgent": "ua", "token": "*", "bodySha256": null, "bodyBytes": null, "truncated": null },
+            ],
+        },
+        // 当たらなかった物が無い・欄の無い答え（古い capture-ledger）。
+        { "crawlId": "c", "rules": [{ "follow": "**" }], "decisions": [{ "depth": 0, "rule": 1, "action": "follow", "hostname": "example.com", "links": 1, "samples": [] }] },
+        { "crawlId": "c", "rules": [], "decisions": [] },
+    ]);
+    // robots.txt の本文と、当たった行（番号・組の頭・組の User-agent の行）。
+    let bodies = json!([
+        "# comment\r\nUser-agent: *\rUser-agent: bot\nCrawl-delay: 1\n  User-agent: *  \nDisallow: /admin/\nAllow: /\n",
+        "User-agent: *\nDisallow: /\n\n",
+        "",
+        "one line",
+    ]);
+    let matches = json!([
+        { "line": 6, "groupLine": 2, "agents": "User-agent: *\nUser-agent: bot" },
+        { "line": 2, "groupLine": 1, "agents": "User-agent: *" },
+        { "line": -1, "groupLine": null, "agents": null },
+        { "line": null },
+        { "line": 2, "groupLine": null, "agents": "User-agent: *" },
+        null,
+    ]);
+    let script = r#"
+        const [decisionsFile, robotsFile, input] = process.argv.slice(1);
+        const d = await import(decisionsFile);
+        const r = await import(robotsFile);
+        const { answers, bodies, matches, sha } = JSON.parse(input);
+        const or = (value) => value ?? null;
+        const unrecorded = r.robotsLineText({ line: null }).head;
+        const none = r.robotsLineText({ line: -1 }).head;
+        const lineOf = (at) => {
+          const said = r.robotsLineText(at);
+          const head = said.head === unrecorded ? "unrecorded" : said.head === none ? "none" : "hit";
+          const joined = String(at.agents ?? "").split("\n").join(" / ");
+          return [or(at.line), or(at.rule), or(at.groupLine), or(at.agents), or(at.token), or(at.bodySha256), at.pages, at.sample,
+            head, said.note !== "", said.note === "" || said.note.includes(joined)];
+        };
+        console.log(JSON.stringify({
+          answers: answers.map((answer) => ({
+            tallies: d.ruleTallies(answer.rules, answer.decisions).map((t) => [t.rule, t.action, t.pattern, t.links]),
+            drops: d.dropsOf(answer.decisions, answer.robots ?? []).map((row) => [
+              row.why === "robots" ? "robots" : row.why, row.hostname, row.links, row.sample, or(row.limited), (row.lines ?? []).map(lineOf),
+            ]),
+            overridden: d.overriddenOf(answer.robotsOverridden).map((row) => [row.exemptionId, row.hostname, row.pages, row.failed, row.sample, row.lines.map(lineOf)]),
+            fetches: d.fetchesOf(answer.robotsFetches).map((read) => [
+              read.depth, read.hostname, read.origin, read.outcome, or(read.httpStatus), or(read.fetchedAt), or(read.token),
+              or(read.bodySha256), or(read.bodyBytes), or(read.truncated), or(r.robotsFetchText(read).kind),
+            ]),
+          })),
+          lines: bodies.map((body) => matches.map((match) => r.robotsTxtLines(body, match ?? undefined).map((line) => [line.n, line.text, or(line.kind)]))),
+          path: r.robotsTxtPath("c-1", sha),
+          kinds: ["fetched", "missing", "server-error", "unreachable", "not-read", "odd"].map((outcome) => or(r.robotsFetchText({ outcome }).kind)),
+        }));
+    "#;
+    let input = json!({ "answers": answers, "bodies": bodies, "matches": matches, "sha": sha });
+    let file = |name: &str| format!("file://{}", dir.join(name).display());
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", script, "--"])
+        .arg(file("public/decisions.js"))
+        .arg(file("public/robots.js"))
+        .arg(input.to_string())
+        .output()
+        .expect("node を起こせる");
+    assert!(
+        output.status.success(),
+        "node が誤りで終わった: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let said: Value = serde_json::from_slice(&output.stdout).expect("node の答えを読める");
+
+    let list = |value: &Value| value.as_array().expect("並び").clone();
+    let line_of = |at: &decisions::RobotsLine| {
+        let (head, note) = decisions::line_text(at);
+        let head = match head {
+            decisions::LineHead::Unrecorded => "unrecorded",
+            decisions::LineHead::None => "none",
+            decisions::LineHead::Hit { .. } => "hit",
+        };
+        let joined = at
+            .agents
+            .as_deref()
+            .unwrap_or("")
+            .split('\n')
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let joins = note.as_ref().is_none_or(|(_, agents, _)| *agents == joined);
+        json!([
+            at.line,
+            at.rule,
+            at.group_line,
+            at.agents,
+            at.token,
+            at.body_sha256,
+            at.pages,
+            at.sample,
+            head,
+            note.is_some(),
+            joins
+        ])
+    };
+    let lines_of =
+        |lines: &[decisions::RobotsLine]| -> Vec<Value> { lines.iter().map(line_of).collect() };
+    for (at, (answer, theirs)) in list(&answers)
+        .iter()
+        .zip(list(&said["answers"]))
+        .enumerate()
+    {
+        let read = decisions::decided(&answer.to_string()).expect("答えを読める");
+        let ours = json!({
+            "tallies": decisions::rule_tallies(&read).iter().map(|t| json!([t.rule, t.action, t.pattern, t.links])).collect::<Vec<_>>(),
+            "drops": decisions::drops(&read).iter().map(|row| json!([
+                match row.why { decisions::Why::Robots => json!("robots"), decisions::Why::Rule(rule) => json!(rule) },
+                row.hostname, row.links, row.sample, row.limited, lines_of(&row.lines),
+            ])).collect::<Vec<_>>(),
+            "overridden": read.overridden.iter().map(|row| json!([row.exemption_id, row.hostname, row.pages, row.failed, row.sample, lines_of(&row.lines)])).collect::<Vec<_>>(),
+            "fetches": read.fetches.iter().map(|read| json!([
+                read.depth, read.hostname, read.origin, read.outcome, read.http_status, read.fetched_at, read.token,
+                read.body_sha256, read.body_bytes, read.truncated, decisions::fetch_tone(&read.outcome),
+            ])).collect::<Vec<_>>(),
+        });
+        for (name, value) in ours.as_object().expect("欄") {
+            assert_eq!(floats(value), floats(&theirs[name]), "答え {at} の {name}");
+        }
+    }
+    let hit_of = |value: &Value| -> Option<decisions::RobotsLine> {
+        value.is_object().then(|| decisions::RobotsLine {
+            line: value["line"].as_f64(),
+            rule: None,
+            group_line: value["groupLine"].as_f64(),
+            agents: value["agents"].as_str().map(str::to_owned),
+            token: None,
+            body_sha256: None,
+            pages: 0.0,
+            sample: String::new(),
+        })
+    };
+    let ours_lines: Vec<Value> = list(&bodies)
+        .iter()
+        .map(|body| {
+            let body = body.as_str().expect("字");
+            json!(
+                list(&matches)
+                    .iter()
+                    .map(|hit| {
+                        let hit = hit_of(hit);
+                        decisions::robots_txt_lines(body, hit.as_ref())
+                            .into_iter()
+                            .map(|(n, text, mark)| {
+                                json!([
+                                    n,
+                                    text,
+                                    match mark {
+                                        decisions::Mark::Plain => Value::Null,
+                                        decisions::Mark::Hit => json!("hit"),
+                                        decisions::Mark::Group => json!("group"),
+                                    }
+                                ])
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            )
+        })
+        .collect();
+    assert_eq!(
+        floats(&json!(ours_lines)),
+        floats(&said["lines"]),
+        "本文の行"
+    );
+    assert_eq!(json!(decisions::robots_txt_path("c-1", &sha)), said["path"]);
+    let kinds: Vec<Option<&str>> = [
+        "fetched",
+        "missing",
+        "server-error",
+        "unreachable",
+        "not-read",
+        "odd",
+    ]
+    .map(decisions::fetch_tone)
+    .to_vec();
+    assert_eq!(json!(kinds), said["kinds"]);
 }

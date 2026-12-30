@@ -2455,6 +2455,181 @@ pub fn trace_notes(lang: Lang) -> [&'static str; 3] {
     ]
 }
 
+/// クロールの詳細: リンクの数（`12 本`）。
+pub fn decided_urls(lang: Lang, n: f64) -> String {
+    let n = grouped(n as u64);
+    match lang {
+        Lang::Ja => format!("{n} 本"),
+        Lang::En => format!("{n} links"),
+    }
+}
+
+/// クロールの詳細: 落とした訳（規則の番号・どれにも当たらない・robots.txt）。
+pub fn decided_why(lang: Lang, why: capture_deck_core::decisions::Why) -> String {
+    use capture_deck_core::decisions::Why;
+    match (why, lang) {
+        (Why::Robots, _) => "robots.txt".to_owned(),
+        (Why::Rule(0.0), _) => t(lang, "どれにも当たらない", "Matched no rule").to_owned(),
+        (Why::Rule(rule), Lang::Ja) => format!("規則 {rule}"),
+        (Why::Rule(rule), Lang::En) => format!("Rule {rule}"),
+    }
+}
+
+/// クロールの詳細: robots.txt の、当たった行の字（頭と、組の注）。robots.txt の字は、相手の site の物なので、訳さない。
+pub fn robots_line(lang: Lang, line: &capture_deck_core::decisions::RobotsLine) -> String {
+    use capture_deck_core::decisions::LineHead;
+    let (head, group) = capture_deck_core::decisions::line_text(line);
+    let head = match (head, lang) {
+        (LineHead::Unrecorded, _) => t(
+            lang,
+            "記録なし（この版より前）",
+            "not recorded (before this version)",
+        )
+        .to_owned(),
+        (LineHead::None, _) => t(
+            lang,
+            "当たった行なし（robots.txt と scheme の違う URL）",
+            "no matching line (a URL whose scheme differs from the robots.txt)",
+        )
+        .to_owned(),
+        (LineHead::Hit { line, rule }, Lang::Ja) => format!("{line} 行目 {rule}"),
+        (LineHead::Hit { line, rule }, Lang::En) => format!("line {line} {rule}"),
+    };
+    match (group, lang) {
+        (None, _) => head,
+        (Some((group, agents, token)), Lang::Ja) => {
+            format!("{head}（組 {group} 行目 {agents}・照らした名 {token}）")
+        }
+        (Some((group, agents, token)), Lang::En) => {
+            format!("{head} (group at line {group} {agents}; matched as {token})")
+        }
+    }
+}
+
+/// クロールの詳細: robots.txt を読んだ結果の字（何が起きたか・どう撮ったか）。知らない結果は、届いた字のまま。
+pub fn robots_read(
+    lang: Lang,
+    read: &capture_deck_core::decisions::Fetch,
+) -> (String, &'static str) {
+    let status = read
+        .http_status
+        .map(|status| status.to_string())
+        .unwrap_or_default();
+    let anyway = t(lang, "制限なしとして撮った", "captured as if unrestricted");
+    match (read.outcome.as_str(), lang) {
+        ("fetched", Lang::Ja) => (format!("取れた（{status}）"), "規則のとおり"),
+        ("fetched", Lang::En) => (format!("fetched ({status})"), "obeyed the rules"),
+        ("missing", Lang::Ja) => (
+            format!("無かった（HTTP {status}）"),
+            "制限なし（RFC 9309 のとおり）",
+        ),
+        ("missing", Lang::En) => (
+            format!("not there (HTTP {status})"),
+            "unrestricted (as RFC 9309 says)",
+        ),
+        ("server-error", Lang::Ja) => (format!("読めなかった（HTTP {status}）"), anyway),
+        ("server-error", Lang::En) => (format!("could not be read (HTTP {status})"), anyway),
+        ("unreachable", _) => (
+            t(
+                lang,
+                "届かなかった（時間切れ・接続の失敗）",
+                "unreachable (timeout or connection failure)",
+            )
+            .to_owned(),
+            anyway,
+        ),
+        ("not-read", _) => (
+            t(lang, "読まなかった（設定）", "not read (by configuration)").to_owned(),
+            t(
+                lang,
+                "robots.txt を見ずに撮った",
+                "captured without looking at robots.txt",
+            ),
+        ),
+        (other, _) => (other.to_owned(), ""),
+    }
+}
+
+/// クロールの詳細: robots.txt を読んだ結果の行の、「全文」のボタンの名（どの段の・どのホストの読みか）。
+pub fn robots_full(lang: Lang, read: &capture_deck_core::decisions::Fetch) -> String {
+    let (depth, host) = (read.depth, &read.hostname);
+    match lang {
+        Lang::Ja => format!("段 {depth} {host} の全文"),
+        Lang::En => format!("Full text for level {depth} {host}"),
+    }
+}
+
+/// クロールの詳細: robots.txt の全文の、頭の 1 行（どの robots.txt を、いつ・何で照らしたか）。`depth` が偽なら、段を
+/// 出さない（当たった行の束は、段を跨ぐ）。`at` は、取った時刻の字（端末の暦）。
+pub fn robots_head(
+    lang: Lang,
+    read: &capture_deck_core::decisions::Fetch,
+    depth: bool,
+    at: &str,
+) -> String {
+    let url = format!("{}/robots.txt", read.origin);
+    let status = read
+        .http_status
+        .map(|status| status.to_string())
+        .unwrap_or_default();
+    let token = read.token.as_deref().unwrap_or("");
+    let level = match (depth, lang) {
+        (true, Lang::Ja) => format!("段 {}・", read.depth),
+        (true, Lang::En) => format!("level {}, ", read.depth),
+        (false, _) => String::new(),
+    };
+    let mut head = match lang {
+        Lang::Ja => format!("{url} — {level}{at} に取った・HTTP {status}・照らした名 {token}"),
+        Lang::En => format!("{url} — {level}fetched {at}, HTTP {status}, matched as {token}"),
+    };
+    if read.truncated == Some(true) {
+        let bytes = grouped(read.body_bytes.unwrap_or(0.0) as u64);
+        head.push_str(&match lang {
+            Lang::Ja => format!("・500 KiB で切った（元は {bytes} バイト）"),
+            Lang::En => format!(", cut at 500 KiB ({bytes} bytes originally)"),
+        });
+    }
+    head
+}
+
+/// クロールの詳細: いちばん新しい段を、Windmill に送り直した様子（諦めた段は、送った回数）。最後の誤りを添える。
+pub fn resend(lang: Lang, resend: &capture_deck_core::ledger::Resend) -> String {
+    let (depth, count) = (resend.depth, resend.count);
+    let said = match (resend.abandoned, lang) {
+        (true, Lang::Ja) => format!("段 {depth} を Windmill に渡せず諦めた（{count} 回送った）"),
+        (true, Lang::En) => {
+            format!("gave up handing level {depth} to Windmill (sent {count} times)")
+        }
+        (false, Lang::Ja) => format!("段 {depth} を Windmill に送り直し {count} 回"),
+        (false, Lang::En) => format!("level {depth} re-sent to Windmill {count} times"),
+    };
+    match (&resend.error, lang) {
+        (None, _) => said,
+        (Some(error), Lang::Ja) => format!("{said}。最後の誤り: {error}"),
+        (Some(error), Lang::En) => format!("{said}. Last error: {error}"),
+    }
+}
+
+/// クロールの様子: 1 つの WACZ に包んで落とす link の説明。
+pub fn pack_about(lang: Lang, count: u32) -> String {
+    match lang {
+        Lang::Ja => format!(
+            "クロールの WACZ {count} 本を、バイトのまま包んだ 1 つの file（.multi.wacz）に落とします。開けるのは Web Capture（capture-player・Mac のアプリ）です。外は署名していません（中の WACZ の署名は、1 本ずつ確かめます）。"
+        ),
+        Lang::En => format!(
+            "Downloads the crawl's {count} WACZ files, byte for byte, wrapped in one file (.multi.wacz). Web Capture (capture-player, the Mac app) opens it. The wrapper is not signed (the signature of each WACZ inside is checked one by one)."
+        ),
+    }
+}
+
+/// クロールの様子: 本数が多くて、1 つの WACZ に包めない。
+pub fn pack_too_many(lang: Lang, count: u32, limit: u32) -> String {
+    match lang {
+        Lang::Ja => format!("1 つの WACZ: {count} 本で落とせない（上限 {limit} 本）"),
+        Lang::En => format!("One WACZ: {count} files is too many to download (limit {limit})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

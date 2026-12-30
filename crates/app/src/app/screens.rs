@@ -8,6 +8,7 @@
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
 pub mod changes;
+pub mod decided;
 pub mod exemptions;
 pub mod history;
 pub mod links;
@@ -74,6 +75,10 @@ pub enum Topic {
     TraceIndexLine,
     /// 失敗の時点の絵（`GET /api/crawls/<id>/pages/<page>/trace/failure-screenshot`）。
     TraceFailure,
+    /// クロール 1 本の、規則の判断（`GET /api/crawls/<id>/decisions`）。
+    Decided,
+    /// 撮った時の robots.txt の本文（`GET /api/crawls/<id>/robots-txt/<sha256>`。字のまま）。
+    RobotsTxt,
 }
 
 /// 画面が読む先。
@@ -207,6 +212,7 @@ pub struct Screens {
     pub scripts: scripts::Scripts,
     pub wacz: wacz::Wacz,
     pub trace: trace::Trace,
+    pub decided: decided::Decided,
 }
 
 #[cfg(test)]

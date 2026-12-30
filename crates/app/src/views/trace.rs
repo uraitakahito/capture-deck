@@ -922,7 +922,11 @@ fn log(
                             .color(palette.mute)
                             .small(),
                     );
-                    ui.label(mute(&line.source));
+                    // スクリプトの行には、どの capture script かを添える。
+                    match &line.by {
+                        Some(by) => ui.label(mute(&format!("{} {by}", line.source))),
+                        None => ui.label(mute(&line.source)),
+                    };
                     let level = RichText::new(line.level.as_str()).small();
                     ui.label(level.color(level_color(palette, &line.level)));
                     let mut said = line.msg.clone();

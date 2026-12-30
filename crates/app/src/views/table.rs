@@ -11,6 +11,7 @@ use super::{
     CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
     page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
+use crate::app::screens::decided::{Decided, Pick, Tab};
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
 
@@ -119,15 +120,9 @@ pub fn show(
     }
     match screen {
         Screen::Crawls | Screen::Crawl(_) => {
-            crawls(
-                ui,
-                lang,
-                palette,
-                data,
-                panes.crawl,
-                panes.offset,
-                &mut acts,
-            );
+            let (pane, screens) = (panes.crawl, panes.screens);
+            let more = (pane, &mut screens.decided);
+            crawls(ui, lang, palette, data, more, panes.offset, &mut acts);
         }
         Screen::Start => {
             let has_seeds = !panes.start.form.seed_list().is_empty();
@@ -213,7 +208,7 @@ fn crawls(
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    pane: CrawlPane<'_>,
+    (pane, decided): (CrawlPane<'_>, &mut Decided),
     offset: fn(i64) -> i32,
     acts: &mut TableActs,
 ) {
@@ -229,7 +224,7 @@ fn crawls(
                     .resizable(false)
                     .exact_size(SUMMARY_WIDTH)
                     .show(ui, |ui| summary(ui, lang, palette, crawl, acts));
-                detail(ui, lang, palette, data, pane, acts);
+                detail(ui, lang, palette, data, (pane, decided, offset), acts);
             }
         });
     ui.label(RichText::new(data.note(lang)).color(palette.mute).small());
@@ -386,6 +381,45 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
             page: None,
         });
     }
+    pack(ui, lang, palette, crawl, acts);
+}
+
+/// クロールの WACZ を、1 つの file（`.multi.wacz`）に包んで落とす link。合本の書けた版が在るクロールだけ。本数が
+/// 上限を越えるクロールには、link の代わりに、訳を出す（越える版は、capture-ledger が断る）。
+fn pack(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut TableActs) {
+    use capture_deck_core::ledger::{PACK_LIMIT, PACK_SLOW, pack_path};
+    let Some(target) = crawl
+        .listing
+        .pack_rev
+        .and_then(|rev| pack_path(&crawl.key, rev))
+    else {
+        return;
+    };
+    let count = crawl.listing.wacz;
+    if count > PACK_LIMIT {
+        ui.label(
+            RichText::new(text::pack_too_many(lang, count, PACK_LIMIT))
+                .color(palette.mute)
+                .small(),
+        );
+        return;
+    }
+    let name = if count > PACK_SLOW {
+        t(
+            lang,
+            "1 つの WACZ に包んで落とす（開くのに時間がかかる）",
+            "Download as one WACZ (slow to open)",
+        )
+    } else {
+        t(lang, "1 つの WACZ に包んで落とす", "Download as one WACZ")
+    };
+    if ui
+        .link(name)
+        .on_hover_text(text::pack_about(lang, count))
+        .clicked()
+    {
+        acts.pack = Some(target);
+    }
 }
 
 /// 選んだクロールの詳細。本物のデータでは、capture-ledger から読めた詳細（`pane`）と、ページの表を出す。作り物の
@@ -395,12 +429,12 @@ fn detail(
     lang: Lang,
     palette: &Palette,
     data: &Data,
-    pane: CrawlPane<'_>,
+    (pane, decided, offset): (CrawlPane<'_>, &mut Decided, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     if data.live {
         let crawl = data.watched().map(|crawl| crawl.key.as_str());
-        live_detail(ui, lang, palette, (crawl, pane), acts);
+        live_detail(ui, lang, palette, (crawl, pane), (decided, offset), acts);
         return;
     }
     if !data.pages_loaded() {
@@ -424,11 +458,29 @@ fn live_detail(
     lang: Lang,
     palette: &Palette,
     (crawl, pane): (Option<&str>, CrawlPane<'_>),
+    (decided, offset): (&mut Decided, fn(i64) -> i32),
     acts: &mut TableActs,
 ) {
     if let Some(detail) = pane.detail {
         if let Some(error) = &detail.error {
             ui.label(RichText::new(error).color(palette.bad));
+        }
+        // いちばん新しい段を、Windmill に送り直した様子（1 回で受け取られた段には、何も言わない）。
+        if let Some(resend) = detail
+            .dispatch
+            .as_ref()
+            .and_then(capture_deck_core::ledger::resend)
+        {
+            let color = if resend.bad {
+                palette.bad
+            } else {
+                palette.warn
+            };
+            ui.label(
+                RichText::new(text::resend(lang, &resend))
+                    .color(color)
+                    .small(),
+            );
         }
         if let Some(max_pages) = detail.max_pages {
             ui.label(
@@ -456,6 +508,29 @@ fn live_detail(
         }
     }
     ui.separator();
+    // 右の欄に出す物を、切り替える: ページの表か、規則と robots.txt の判断。
+    ui.horizontal(|ui| {
+        for (tab, name) in [
+            (Tab::Pages, t(lang, "ページ", "Pages")),
+            (
+                Tab::Decided,
+                t(lang, "規則と robots.txt", "Rules and robots.txt"),
+            ),
+        ] {
+            let on = decided.tab == tab;
+            if ui
+                .selectable_label(on, RichText::new(name).small())
+                .clicked()
+                && !on
+            {
+                decided.pick = Some(Pick::Tab(tab));
+            }
+        }
+    });
+    if decided.tab == Tab::Decided {
+        super::decided::show(ui, lang, palette, decided, offset, acts);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.label(RichText::new(t(lang, "ページの表", "Page rows")).color(palette.mute));
         ui.label(RichText::new(pane.rows.len().to_string()).color(palette.fg));
@@ -507,25 +582,40 @@ fn live_detail(
                         }
                     }
                     // 取り込みを頼んだページは、経緯を持つ（クロールの id と、ページの id が、URL に書ける形の時）。
-                    if let Some(crawl) = crawl.filter(|crawl| {
-                        row.traced
-                            && capture_deck_core::screen::is_id(crawl)
-                            && capture_deck_core::links::is_page(&row.id)
-                    }) {
-                        let trace = RichText::new(t(lang, "経緯", "trace")).small();
-                        if ui.link(trace).clicked() {
-                            acts.go = Some(Screen::Trace {
-                                crawl: crawl.to_owned(),
-                                page: row.id.clone(),
-                            });
+                    let trace = crawl
+                        .filter(|crawl| {
+                            row.traced
+                                && capture_deck_core::screen::is_id(crawl)
+                                && capture_deck_core::links::is_page(&row.id)
+                        })
+                        .map(|crawl| Screen::Trace {
+                            crawl: crawl.to_owned(),
+                            page: row.id.clone(),
+                        });
+                    if let Some(trace) = &trace {
+                        let name = RichText::new(t(lang, "経緯", "trace")).small();
+                        if ui.link(name).clicked() {
+                            acts.go = Some(trace.clone());
                         }
                     }
                     if let Some(reason) = &row.reason {
                         ui.label(RichText::new(reason).color(color).small());
                     }
+                    // ログの、気を付ける行・誤りの行の数。押すと、経緯の画面のログを、その行だけに絞って開く。
                     if row.errors > 0 || row.warnings > 0 {
                         let counts = format!("error {} · warn {}", row.errors, row.warnings);
-                        ui.label(RichText::new(counts).color(palette.warn).small());
+                        let counts = RichText::new(counts).color(palette.warn).small();
+                        match trace {
+                            Some(trace) => {
+                                if ui.link(counts).clicked() {
+                                    acts.go = Some(trace);
+                                    acts.log_trouble = true;
+                                }
+                            }
+                            None => {
+                                ui.label(counts);
+                            }
+                        }
                     }
                     ui.add(egui::Label::new(RichText::new(&row.url).small()).truncate())
                         .on_hover_text(&row.url);

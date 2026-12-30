@@ -131,6 +131,9 @@ pub struct LogLine {
     /// `data` の字（出す時の形。無ければ、無い）。
     pub data: Option<String>,
     pub truncated: bool,
+    /// その行を書いた capture script の名（スクリプトの行に、BrowserHive が付ける。中身をアーカイブに残さなかった
+    /// script は、別名）。
+    pub by: Option<String>,
 }
 
 impl LogLine {
@@ -359,6 +362,7 @@ fn log_line(line: &Value) -> LogLine {
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             }),
         truncated: flag(line, "truncated"),
+        by: text(line, "script"),
     }
 }
 
@@ -1387,6 +1391,16 @@ mod tests {
                 .map(|mark| (mark.ms, mark.source.as_str(), mark.level.as_str()))
                 .collect::<Vec<_>>(),
             [(900.0, "page", "warn"), (1700.0, "script", "log")]
+        );
+        // スクリプトの行は、書いた capture script の名を持つ。
+        let named = read_lines(json!([
+            { "at": "x", "ms": 1, "source": "script", "level": "log", "msg": "m", "script": "hidden-1" },
+            { "at": "x", "ms": 2, "source": "page", "level": "log", "msg": "m" },
+        ]));
+        let named = named.log.expect("ログ");
+        assert_eq!(
+            (named[0].by.as_deref(), named[1].by.as_deref()),
+            (Some("hidden-1"), None)
         );
         // 切られた行の `data`（字）は、欄として読まない。出す字としては、持つ。
         assert_eq!(lines[10].data.as_deref(), Some("cut text"));

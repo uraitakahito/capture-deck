@@ -193,6 +193,18 @@ fn crawl(at: usize, item: &Value) -> Result<Crawl, Unreadable> {
             // 欄の無い古い答えには、但し書きを付けない（capture-workbench の `linksNoteOf` と同じ）。
             links_summed: item.get("linksRecorded").and_then(Value::as_bool) == Some(false)
                 && captured > 0,
+            // 合本の鍵が在る（書けた版が在る）時だけ、版を持つ。
+            pack_rev: item
+                .get("replayBundle")
+                .filter(|bundle| {
+                    bundle
+                        .get("key")
+                        .and_then(Value::as_str)
+                        .is_some_and(|key| !key.is_empty())
+                })
+                .and_then(|bundle| bundle.get("rev"))
+                .and_then(Value::as_u64)
+                .filter(|rev| *rev > 0),
         },
     })
 }
@@ -271,6 +283,60 @@ pub struct Detail {
     pub rules: Vec<(String, String)>,
     /// 起点（みな）。
     pub seeds: Vec<String>,
+    /// いちばん新しい段を、Windmill に投げた様子（欄の無い答えでは、無い）。
+    pub dispatch: Option<Dispatch>,
+}
+
+/// いちばん新しい段を、Windmill に投げた様子。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dispatch {
+    pub depth: u32,
+    /// 送った回数（受け取られた 1 回を含む）。
+    pub attempts: u32,
+    pub state: String,
+    pub last_error: Option<String>,
+}
+
+/// 段を送り直した様子。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resend {
+    pub depth: u32,
+    /// 渡せずに諦めた（送った回数）か、送り直した（その回数）か。
+    pub abandoned: bool,
+    pub count: u32,
+    /// 色（諦めた段は、悪い。送り直しは、気を付ける）。
+    pub bad: bool,
+    pub error: Option<String>,
+}
+
+/// 段を送り直した様子。**1 回で受け取られた段には、何も言わない**。言うのは、送り直した（`attempts` が 2 以上）か、
+/// 最後の誤りが残っている時だけ。諦めた段（`abandoned`）は、送り直しの数より先に、「諦めた」と言う。
+pub fn resend(dispatch: &Dispatch) -> Option<Resend> {
+    let resent = dispatch.attempts.saturating_sub(1);
+    if resent == 0 && dispatch.last_error.is_none() {
+        return None;
+    }
+    let abandoned = dispatch.state == "abandoned";
+    let gave_up = abandoned && dispatch.last_error.is_some();
+    Some(Resend {
+        depth: dispatch.depth,
+        abandoned: gave_up,
+        count: if gave_up { dispatch.attempts } else { resent },
+        bad: abandoned,
+        error: dispatch.last_error.clone(),
+    })
+}
+
+/// 1 つの WACZ に包めるのは、この本数まで（capture-ledger の決め。越える版は、capture-ledger が断る）。
+pub const PACK_LIMIT: u32 = 300;
+/// これを越える本数では、落とした file を開く時に、待つ事を添える。
+pub const PACK_SLOW: u32 = 100;
+
+/// クロールの合本を、1 つの WACZ に包んで落とす行き先（版を、今の版に決める。押した後に版が進んでも、見ていた版を
+/// 落とす）。id の形でなければ、`None`。
+pub fn pack_path(crawl: &str, rev: u64) -> Option<String> {
+    (crate::screen::is_id(crawl) && rev > 0)
+        .then(|| format!("/api/crawls/{crawl}/replay-bundle/wacz?rev={rev}"))
 }
 
 /// `GET /api/crawls/{id}` の答えを読む。
@@ -315,6 +381,31 @@ pub fn detail(json: &str) -> Result<Detail, Unreadable> {
             .map(|number| number as u32),
         rules,
         seeds: strings("seeds"),
+        dispatch: body
+            .get("dispatch")
+            .filter(|dispatch| dispatch.is_object())
+            .map(|dispatch| {
+                let whole = |name: &str| {
+                    dispatch
+                        .get(name)
+                        .and_then(Value::as_u64)
+                        .and_then(|number| u32::try_from(number).ok())
+                        .unwrap_or(0)
+                };
+                Dispatch {
+                    depth: whole("depth"),
+                    attempts: whole("attempts"),
+                    state: dispatch
+                        .get("state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    last_error: dispatch
+                        .get("lastError")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                }
+            }),
     })
 }
 
@@ -786,10 +877,27 @@ mod tests {
                     started_ms: Some(1_798_330_385_123),
                     finished_ms: None,
                     links_summed: true,
+                    pack_rev: None,
                 },
             }]
         );
         assert_eq!(crawls(r#"{"crawls":[]}"#).unwrap(), []);
+        // 合本の版は、合本の鍵が在る（書けた版が在る）時だけ、持つ。
+        let packed = |bundle: Value| {
+            let mut one = item("succeeded", 3, 0, 5, 2);
+            one["replayBundle"] = bundle;
+            crawls(&serde_json::json!({ "crawls": [one] }).to_string()).unwrap()[0]
+                .listing
+                .pack_rev
+        };
+        assert_eq!(
+            packed(serde_json::json!({ "key": "replay/a.json", "rev": 12 })),
+            Some(12)
+        );
+        assert_eq!(packed(serde_json::json!({ "key": null, "rev": 12 })), None);
+        assert_eq!(packed(serde_json::json!({ "key": "", "rev": 12 })), None);
+        assert_eq!(packed(serde_json::json!({ "key": "k", "rev": 0 })), None);
+        assert_eq!(packed(Value::Null), None);
     }
 
     #[test]
@@ -1265,8 +1373,61 @@ mod tests {
                     "https://example.com/".to_owned(),
                     "https://example.org/".to_owned()
                 ],
+                dispatch: None,
             }
         );
+        // 段を、Windmill に投げた様子: 1 回で受け取られた段には、何も言わない。送り直しは、その回数。諦めた段は、
+        // 送った回数。
+        let sent = |dispatch: Value| {
+            detail(&serde_json::json!({ "crawlId": "a", "dispatch": dispatch }).to_string())
+                .unwrap()
+                .dispatch
+                .as_ref()
+                .and_then(resend)
+        };
+        assert_eq!(
+            sent(
+                serde_json::json!({ "depth": 2, "attempts": 1, "state": "accepted", "lastError": null })
+            ),
+            None
+        );
+        assert_eq!(
+            sent(
+                serde_json::json!({ "depth": 2, "attempts": 3, "state": "accepted", "lastError": null })
+            ),
+            Some(Resend {
+                depth: 2,
+                abandoned: false,
+                count: 2,
+                bad: false,
+                error: None
+            })
+        );
+        assert_eq!(
+            sent(
+                serde_json::json!({ "depth": 1, "attempts": 4, "state": "abandoned", "lastError": "503" })
+            ),
+            Some(Resend {
+                depth: 1,
+                abandoned: true,
+                count: 4,
+                bad: true,
+                error: Some("503".to_owned())
+            })
+        );
+        // 1 回目で、誤りだけが残っている段も、言う（送り直しは 0 回）。
+        assert_eq!(
+            sent(serde_json::json!({ "depth": 0, "attempts": 1, "state": "pending", "lastError": "timeout" }))
+                .map(|resend| (resend.count, resend.abandoned, resend.error)),
+            Some((0, false, Some("timeout".to_owned())))
+        );
+        // 1 つの WACZ に包んで落とす行き先。
+        assert_eq!(
+            pack_path("a-1", 12).as_deref(),
+            Some("/api/crawls/a-1/replay-bundle/wacz?rev=12")
+        );
+        assert_eq!(pack_path("a.1", 12), None);
+        assert_eq!(pack_path("a-1", 0), None);
         // 欄が無くても読む（一覧に無い欄は、みな、在れば出す物）。
         assert_eq!(detail(r#"{"crawlId":"a"}"#).unwrap(), Detail::default());
         assert_eq!(detail("{}"), Err(Unreadable("crawl.crawlId".to_owned())));

@@ -2,6 +2,7 @@
 pub mod archives;
 pub mod changes;
 pub mod check;
+pub mod decided;
 pub mod deck;
 pub mod exemptions;
 pub mod history;
@@ -92,6 +93,10 @@ pub struct TableActs {
     pub more_archives: bool,
     /// アーカイブ 1 つの画面で、絵を開くボタンを押した（アーカイブの id）。
     pub shot: Option<String>,
+    /// クロールの様子で、「1 つの WACZ に包んで落とす」を押した（落とす行き先）。
+    pub pack: Option<String>,
+    /// ページの表で、ログの、気を付ける行・誤りの行の数を押した（移る先は、`go` の経緯の画面。ログを、その行だけに絞る）。
+    pub log_trouble: bool,
     /// 検証の画面で、「検証し直す」を押した。
     pub recheck: bool,
     /// 検証の画面で、仕様の節・出典の link を押した（新しいタブで開く URL）。
