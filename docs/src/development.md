@@ -58,7 +58,7 @@ ci/licenses.sh             # cargo-about が要る。CI の job licenses が、�
 章は、日本語を `docs/src/` に、英語を `docs/en/` に、同じ file の名で書きます。片方だけを直さないでください。
 
 ```sh
-ci/docs-build.sh           # mdbook が要る（版は .github/workflows/docs.yml の env）
+ci/docs-build.sh           # mdbook が要る（バージョンは .github/workflows/docs.yml の env）
 ```
 
 この script は、本を作る前と後に、次を見ます。
@@ -69,7 +69,7 @@ ci/docs-build.sh           # mdbook が要る（版は .github/workflows/docs.ym
 - mdbook が、警告を出さないか
 - 英語の本に、日本語が残っていないか
 
-本は、版の tag（`v*`）を push した時に、GitHub Pages に出ます。
+本は、バージョンの tag（`v*`）を push した時に、GitHub Pages に出ます。
 
 ### 画面の写し
 

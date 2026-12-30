@@ -18,7 +18,7 @@ Without sign-in settings, it opens with sample data.
 ## 説明書 / Manual
 
 - 使い方・設定・開発のしかた / Usage, settings and development: [日本語](https://uraitakahito.github.io/capture-deck/) / [English](https://uraitakahito.github.io/capture-deck/en/)
-- 版ごとに変えた事 / Changes: [CHANGELOG.md](CHANGELOG.md)
+- バージョンごとに変えた事 / Changes: [CHANGELOG.md](CHANGELOG.md)
 
 ## License
 
