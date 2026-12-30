@@ -514,6 +514,7 @@ async fn 書く道は_同じ門を通し_上流へ同じ物を運ぶ() {
 
     // ほかの書く道: 鍵は運ばない。
     for target in [
+        "/api/schedules".to_owned(),
         format!("/api/schedules/{ID}/pause"),
         format!("/api/crawls/{ID}/failed"),
         format!("/api/crawls/{ID}/inline/my-script/fix"),

@@ -117,6 +117,8 @@ pub fn show(
                             });
                         }
                     }
+                    // 同じ URL の、ほかの取り込みへ（URL の履歴の画面）。
+                    super::changes::history_link(ui, lang, &hit.url, acts);
                 });
                 ui.label(RichText::new(&hit.url).monospace().small());
                 for fragment in &hit.highlight {
