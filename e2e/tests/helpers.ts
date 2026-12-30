@@ -4,14 +4,14 @@
 // どの見せ方か・カメラの向き・1 回の描きの時間）と、console。
 import { expect, type Page } from '@playwright/test';
 
-/** console の誤り・script の例外・CSP の違反を集める。 */
-export function collectProblems(page: Page): string[] {
+/** console の誤り・script の例外・CSP の違反を集める（ページを開く前に呼ぶ）。 */
+export async function collectProblems(page: Page): Promise<string[]> {
   const problems: string[] = [];
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`console: ${message.text()}`);
   });
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-  void page.addInitScript(() => {
+  await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) => console.error(`csp: ${e.violatedDirective} ${e.blockedURI}`));
   });
   return problems;
@@ -48,15 +48,23 @@ export async function painted(page: Page): Promise<void> {
  * 画面は、変わった時だけ描くので、量る間、pointer を動かして、描かせ続ける。`seconds` の内に書かれなければ null。
  */
 export async function frameMs(page: Page, seconds = 15): Promise<number | null> {
-  await page.evaluate(() => delete document.body.dataset.frameMs);
   const until = Date.now() + seconds * 1000;
-  for (let step = 0; Date.now() < until; step += 1) {
-    await page.mouse.move(200 + (step % 40) * 20, 300 + (step % 7) * 30);
-    await painted(page);
-    const said = await state(page, 'frame-ms');
-    if (said !== null) return Number(said);
-  }
-  return null;
+  let step = 0;
+  /** 欄を消して、次に書かれる数を待つ。 */
+  const next = async (): Promise<number | null> => {
+    await page.evaluate(() => delete document.body.dataset.frameMs);
+    for (; Date.now() < until; step += 1) {
+      await page.mouse.move(200 + (step % 40) * 20, 300 + (step % 7) * 30);
+      await painted(page);
+      const said = await state(page, 'frame-ms');
+      if (said !== null) return Number(said);
+    }
+    return null;
+  };
+  // 画面は、決まった回数の描きを溜めて、平均を書く。欄を消した後の初めの数は、消す前の描き（起きた直後の重い描き）を
+  // 含みうるので、捨てて、その次の数を使う。
+  if ((await next()) === null) return null;
+  return next();
 }
 
 /** 画面の canvas が、どの道で描いているか（WebGPU か WebGL2）と、WebGL2 なら、描き手の名。 */
@@ -65,7 +73,7 @@ export async function renderer(page: Page): Promise<string> {
     const canvas = document.getElementById('screen') as HTMLCanvasElement;
     // もう別の種類の context を持つ canvas は、null を返す（新しく作らない）。
     const gl = canvas.getContext('webgl2');
-    if (!gl) return 'webgpu';
+    if (!gl) return canvas.getContext('webgpu') ? 'webgpu' : 'unknown';
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return `webgl2 (${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)})`;
   });

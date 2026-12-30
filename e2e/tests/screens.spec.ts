@@ -19,7 +19,7 @@ const SCREENS: [string, string][] = [
 ];
 
 test('起きて、3 つの見せ方を描き、描きの時間を言う', async ({ page }, info) => {
-  const problems = collectProblems(page);
+  const problems = await collectProblems(page);
   const measured: Record<string, number | null> = {};
   let drawer = '';
   for (const view of VIEWS) {
@@ -40,7 +40,7 @@ test('起きて、3 つの見せ方を描き、描きの時間を言う', async 
 });
 
 test('ページが多い時（作り物の 1,500 枚）も描き、描きの時間を言う', async ({ page }, info) => {
-  const problems = collectProblems(page);
+  const problems = await collectProblems(page);
   const measured: Record<string, number | null> = {};
   for (const view of ['deck', 'space'] as const) {
     await open(page, `/crawls?view=${view}&sample=1500`, 'crawls', view);
@@ -55,7 +55,7 @@ test('ページが多い時（作り物の 1,500 枚）も描き、描きの時�
 });
 
 test('表の画面を、どれも開ける', async ({ page }) => {
-  const problems = collectProblems(page);
+  const problems = await collectProblems(page);
   for (const [path, screen] of SCREENS) {
     await open(page, `${path}?view=table`, screen, 'table');
     await painted(page);
@@ -64,7 +64,7 @@ test('表の画面を、どれも開ける', async ({ page }) => {
 });
 
 test('キーが届く（空間のカメラを、矢印で回す）', async ({ page }) => {
-  const problems = collectProblems(page);
+  const problems = await collectProblems(page);
   // 動きを切って開く（自動の回りで、カメラが動かないように）。
   await open(page, '/crawls?view=space&motion=off', 'crawls', 'space');
   await expectState(page, 'motion', 'off');

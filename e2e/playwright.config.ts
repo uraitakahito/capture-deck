@@ -6,8 +6,12 @@
 // 何がどう描かれるかは、crates/app の試験（egui_kittest）が見る。
 import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const server = resolve(process.env.DECK_E2E_SERVER ?? '../target/debug/capture-deck-server');
+// 既定の場所は、この file の場所から解く（どの folder から流しても、同じ binary を指す）。
+const server = process.env.DECK_E2E_SERVER
+  ? resolve(process.env.DECK_E2E_SERVER)
+  : fileURLToPath(new URL('../target/debug/capture-deck-server', import.meta.url));
 
 export default defineConfig({
   testDir: 'tests',
@@ -17,6 +21,9 @@ export default defineConfig({
   // やり直さない（時々落ちる試験を隠さない）。
   retries: 0,
   forbidOnly: !!process.env.CI,
+  // 試験 1 本の上限。量る試験は、見せ方ごとに、起きるのを待ち（下の 20 秒まで）、描きの時間を待つ（15 秒まで）ので、
+  // 既定の 30 秒では、遅い runner で、訳の分かる失敗の前に切れる。
+  timeout: 150_000,
   // 画面（wasm が 7 MB ほど）を読んで起きるまでに、CI の runner では数秒かかる（既定は 5 秒）。
   expect: { timeout: 20_000 },
   outputDir: 'test-results',
@@ -46,8 +53,8 @@ export default defineConfig({
   ],
   webServer: {
     // サインインの設定（DECK_OIDC_*）が無ければ、server は capture-ledger に訊かず、画面は作り物のデータを出す。
-    // 試験を流す人の環境に設定が在っても、渡さない。
-    command: `exec env -u DECK_OIDC_ISSUER -u DECK_OIDC_CLIENT_ID -u DECK_SESSION_FILE "${server}"`,
+    // 試験を流す人の環境に、server の設定が在っても、渡さない（上流の場所も。形の違う値が在ると、server が起きない）。
+    command: `exec env -u DECK_OIDC_ISSUER -u DECK_OIDC_CLIENT_ID -u DECK_SESSION_FILE -u DECK_LEDGER_URL -u DECK_VALIDATOR_URL "${server}"`,
     env: { DECK_LISTEN: '127.0.0.1:0' },
     // port は、server が自分で取り、起きた行（listen=127.0.0.1:<port>）で知らせる。wait が、その行から port を読み、
     // 環境変数 E2E_DECK_PORT に置く（試験を流す worker が読む）。port の後に、空白か行の終わりが要る。
