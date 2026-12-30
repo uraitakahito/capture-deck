@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "サインインして使えるまでの、認証と認可",
+    "output": "x.html",
+    "drafted": true
+  },
+  "participants": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "ブラウザ"
+    },
+    {
+      "id": "deck",
+      "type": "backend",
+      "label": "capture-deck"
+    },
+    {
+      "id": "idp",
+      "type": "cloud",
+      "label": "IdP"
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "capture-ledger"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 847,
+      "label": "認証（誰なのか）: IdP が本人を確かめ、capture-deck の server がセッションを作る"
+    },
+    {
+      "from": 873,
+      "to": 1136,
+      "label": "認可（何をしてよいか）: capture-ledger が、token を検証して決める"
+    },
+    {
+      "from": 1162,
+      "to": 1349,
+      "label": "access token の期限が切れた時"
+    }
+  ],
+  "messages": [
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "画面を開く",
+      "y": 200
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "/login へリダイレクト",
+      "y": 244,
+      "variant": "dashed",
+      "note": "セッションの cookie が無い時"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "GET /login",
+      "y": 307
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "IdP へリダイレクト",
+      "y": 351,
+      "variant": "dashed",
+      "note": "state と、PKCE の challenge を付ける。verifier は、server に残す"
+    },
+    {
+      "from": "browser",
+      "to": "idp",
+      "label": "サインインする",
+      "y": 440,
+      "note": "パスワードなどを入れるのは、IdP の画面だけ"
+    },
+    {
+      "from": "idp",
+      "to": "browser",
+      "label": "/callback へリダイレクト",
+      "y": 516,
+      "variant": "dashed",
+      "note": "認可コード（code）と state を付ける"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "GET /callback",
+      "y": 592,
+      "note": "server は、state が自分の発行した物かを確かめる"
+    },
+    {
+      "from": "deck",
+      "to": "idp",
+      "label": "code と verifier",
+      "y": 668
+    },
+    {
+      "from": "idp",
+      "to": "deck",
+      "label": "token",
+      "y": 712,
+      "variant": "dashed",
+      "note": "access token と refresh token。server のセッションに置く"
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "cookie と、元の画面",
+      "y": 801,
+      "variant": "dashed",
+      "note": "cookie の中身は、セッション ID だけ。token は渡さない"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "/api/* ＋ cookie",
+      "y": 913
+    },
+    {
+      "from": "deck",
+      "to": "ledger",
+      "label": "/api/* ＋ access token",
+      "y": 957,
+      "note": "server は、cookie のセッションから、その人の token を付けて中継する"
+    },
+    {
+      "from": "ledger",
+      "to": "deck",
+      "label": "結果、または拒否",
+      "y": 1046,
+      "variant": "dashed",
+      "note": "capture-ledger が、見てよい物と、してよい操作を決める"
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "応答をそのまま返す",
+      "y": 1122,
+      "variant": "dashed"
+    },
+    {
+      "from": "ledger",
+      "to": "deck",
+      "label": "401",
+      "y": 1202,
+      "variant": "security"
+    },
+    {
+      "from": "deck",
+      "to": "idp",
+      "label": "refresh token",
+      "y": 1246
+    },
+    {
+      "from": "idp",
+      "to": "deck",
+      "label": "新しい token",
+      "y": 1290,
+      "variant": "dashed",
+      "note": "同じリクエストを、1 度だけ送り直す。IdP が断ったら、サインインからやり直す"
+    }
+  ]
+}

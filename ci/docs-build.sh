@@ -4,6 +4,7 @@
 #   - 2 冊の章の file の名が揃っているか（片方にだけ在る章を作らない）
 #   - 章の中の相対の link が、同じ冊の中の在る file を指すか（src の外の file は site に写らないので、絶対の URL で書く）
 #   - 本の中の絵（src・en の下の png・webp・jpg・gif）が重すぎないか（1 枚 150 KiB・合わせて 1 MiB まで）
+#   - 図（docs/figures/ の SVG）が、元（.draft と .json）と揃っているか（ci/docs-figures.pl。本に埋めるのも、この script）
 #   - mdbook が警告を出さないか（閉じていない HTML の tag は、site で字が消える）
 #   - 英語の本の本文と目次（en/SUMMARY.md）に、日本語が残っていないか（本文でわざと残す字は <span lang="ja">…</span> で囲む）
 # 要る道具（PATH に）: mdbook・perl。版は .github/workflows/docs.yml の env。
@@ -77,6 +78,9 @@ MDBOOK_BOOK__SRC=en MDBOOK_BOOK__LANGUAGE=en \
   MDBOOK_BOOK__DESCRIPTION="A local screen that shows Web Capture crawls in three views: table, deck and space" \
   MDBOOK_OUTPUT__HTML__SITE_URL=/capture-deck/en/ \
   build -d book/en
+
+# 章の図の印を、SVG に差し替える。英語の図の字も、次の検査で見る。
+perl ../ci/docs-figures.pl
 
 # 英語の本の本文と目次に、日本語が残っていないか。
 if perl -CSD -0777 -ne '

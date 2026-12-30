@@ -1,0 +1,39 @@
+種類: やりとり
+題: Authentication and authorization, from sign-in to use
+相手 browser: Browser | 今
+相手 deck: capture-deck | 新
+相手 idp: IdP | 中
+相手 ledger: capture-ledger | 良
+区切り: Authentication (who you are): the IdP checks the person, the capture-deck server keeps the session
+線 browser -> deck: Open a screen
+線 deck -> browser: Redirect to /login | 戻り
+注: When there is no session cookie
+線 browser -> deck: GET /login
+線 deck -> browser: Redirect to the IdP | 戻り
+注: With state and the PKCE challenge. The verifier stays on the server
+線 browser -> idp: Sign in
+注: Passwords are typed only on the IdP's own screen
+線 idp -> browser: Redirect to /callback | 戻り
+注: With the authorization code and state
+線 browser -> deck: GET /callback
+注: The server checks that it issued this state
+線 deck -> idp: code and verifier
+線 idp -> deck: tokens | 戻り
+注: Access and refresh tokens, kept in the server's session
+線 deck -> browser: cookie, back to the screen | 戻り
+注: The cookie holds only the session ID, never a token
+区切り終わり
+区切り: Authorization (what you may do): capture-ledger verifies the token and decides
+線 browser -> deck: /api/* + cookie
+線 deck -> ledger: /api/* + access token
+注: The server finds the session by its cookie and adds that person's token
+線 ledger -> deck: Result or refusal | 戻り
+注: capture-ledger decides what this person may see and do
+線 deck -> browser: Response passed on as is | 戻り
+区切り終わり
+区切り: When the access token has expired
+線 ledger -> deck: 401 | 誤り
+線 deck -> idp: refresh token
+線 idp -> deck: new tokens | 戻り
+注: The same request is sent once more. If the IdP refuses, the person signs in again
+区切り終わり

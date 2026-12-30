@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Authentication and authorization, from sign-in to use",
+    "output": "x.html",
+    "drafted": true
+  },
+  "participants": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "Browser"
+    },
+    {
+      "id": "deck",
+      "type": "backend",
+      "label": "capture-deck"
+    },
+    {
+      "id": "idp",
+      "type": "cloud",
+      "label": "IdP"
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "capture-ledger"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 860,
+      "label": "Authentication (who you are): the IdP checks the person, the capture-deck server keeps the session"
+    },
+    {
+      "from": 886,
+      "to": 1162,
+      "label": "Authorization (what you may do): capture-ledger verifies the token and decides"
+    },
+    {
+      "from": 1188,
+      "to": 1388,
+      "label": "When the access token has expired"
+    }
+  ],
+  "messages": [
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "Open a screen",
+      "y": 200
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "Redirect to /login",
+      "y": 244,
+      "variant": "dashed",
+      "note": "When there is no session cookie"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "GET /login",
+      "y": 320
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "Redirect to the IdP",
+      "y": 364,
+      "variant": "dashed",
+      "note": "With state and the PKCE challenge. The verifier stays on the server"
+    },
+    {
+      "from": "browser",
+      "to": "idp",
+      "label": "Sign in",
+      "y": 453,
+      "note": "Passwords are typed only on the IdP's own screen"
+    },
+    {
+      "from": "idp",
+      "to": "browser",
+      "label": "Redirect to /callback",
+      "y": 529,
+      "variant": "dashed",
+      "note": "With the authorization code and state"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "GET /callback",
+      "y": 605,
+      "note": "The server checks that it issued this state"
+    },
+    {
+      "from": "deck",
+      "to": "idp",
+      "label": "code and verifier",
+      "y": 681
+    },
+    {
+      "from": "idp",
+      "to": "deck",
+      "label": "tokens",
+      "y": 725,
+      "variant": "dashed",
+      "note": "Access and refresh tokens, kept in the server's session"
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "cookie, back to the screen",
+      "y": 814,
+      "variant": "dashed",
+      "note": "The cookie holds only the session ID, never a token"
+    },
+    {
+      "from": "browser",
+      "to": "deck",
+      "label": "/api/* + cookie",
+      "y": 926
+    },
+    {
+      "from": "deck",
+      "to": "ledger",
+      "label": "/api/* + access token",
+      "y": 970,
+      "note": "The server finds the session by its cookie and adds that person's token"
+    },
+    {
+      "from": "ledger",
+      "to": "deck",
+      "label": "Result or refusal",
+      "y": 1059,
+      "variant": "dashed",
+      "note": "capture-ledger decides what this person may see and do"
+    },
+    {
+      "from": "deck",
+      "to": "browser",
+      "label": "Response passed on as is",
+      "y": 1148,
+      "variant": "dashed"
+    },
+    {
+      "from": "ledger",
+      "to": "deck",
+      "label": "401",
+      "y": 1228,
+      "variant": "security"
+    },
+    {
+      "from": "deck",
+      "to": "idp",
+      "label": "refresh token",
+      "y": 1272
+    },
+    {
+      "from": "idp",
+      "to": "deck",
+      "label": "new tokens",
+      "y": 1316,
+      "variant": "dashed",
+      "note": "The same request is sent once more. If the IdP refuses, the person signs in again"
+    }
+  ]
+}
