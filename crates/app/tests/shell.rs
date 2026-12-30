@@ -3258,6 +3258,17 @@ fn 空間のページは_キーだけでも選べる() {
     // Esc で、選びを解く。選んでいない時の P は、終わりのページ。
     assert_eq!(press(&mut harness, egui::Key::Escape), "");
     assert_eq!(press(&mut harness, egui::Key::P), last);
+    // 修飾キーを押している時（ブラウザの短縮の操作）は、選びを替えない。
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    harness.run_steps(2);
+    assert_eq!(picked(&harness), last);
+
+    // 動きを出している時は、キーで選んだ時も、選びの効果が出る（押して選んだ時と同じ）。
+    let mut harness = fine(App::new(Lang::Ja, "/crawls", "?view=space"));
+    assert_eq!(harness.state().status()["chosen"], "");
+    harness.key_press(egui::Key::N);
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["chosen"], "page");
 }
 
 #[test]

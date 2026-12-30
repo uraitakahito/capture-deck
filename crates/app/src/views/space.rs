@@ -232,9 +232,16 @@ pub fn show(
         state.picked = None;
     }
     // キーだけでも、ページを選べる: `N` で次のページ、`P` で前のページ（ページの並びの順。端で、反対の端へ回る）。
-    // カメラのキーと同じく、字を打つ欄に居る時は、動かさない。
+    // カメラのキーと同じく、字を打つ欄に居る時は、動かさない。修飾キー（Ctrl・⌘ など）を押している時も、動かさない
+    // （ブラウザの短縮の操作 —— 印刷・新しい窓 —— を打った時に、選びを替えない）。
     if response.hovered() || ui.memory(|memory| memory.focused().is_none()) {
-        let (next, back) = ui.input(|input| (input.key_pressed(Key::N), input.key_pressed(Key::P)));
+        let (next, back) = ui.input(|input| {
+            let plain = input.modifiers.is_none();
+            (
+                plain && input.key_pressed(Key::N),
+                plain && input.key_pressed(Key::P),
+            )
+        });
         if next != back {
             let at = state
                 .picked
@@ -242,6 +249,8 @@ pub fn show(
                 .and_then(|key| data.pages.iter().position(|page| page.key == *key));
             if let Some(to) = space::step(at, data.pages.len(), next) {
                 state.picked = Some(data.pages[to].key.clone());
+                // キーで選ぶのも、人の選び: 押して選んだ時と同じく、選びの効果（と、音）を出す。
+                picked_now.clone_from(&state.picked);
             }
         }
     }
