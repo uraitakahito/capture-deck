@@ -229,6 +229,13 @@ pub fn local_clock(at_ms: i64, offset_minutes: i32) -> String {
     )
 }
 
+/// 時刻（UNIX のミリ秒）を、端末の暦で、年も付けて出す（`2027-01-26 23:59+09:00`）。年をまたぎうる時刻（期限など）に使う。
+pub fn local_date_clock(at_ms: i64, offset_minutes: i32) -> String {
+    let minutes = at_ms.div_euclid(60_000) + i64::from(offset_minutes);
+    let (year, _, _) = civil_of(minutes.div_euclid(1440));
+    format!("{year:04}-{}", local_clock(at_ms, offset_minutes))
+}
+
 /// URL の `?…`（頭の `?` は、在っても無くてもよい）から、名 `name` の、初めの対の値を読む。無ければ `None`。
 pub(crate) fn query_value(search: &str, name: &str) -> Option<String> {
     search.trim_start_matches('?').split('&').find_map(|pair| {

@@ -7,6 +7,7 @@
 //! - [`command`] は、クロールを始める頼み（卓のコマンドの行・表の欄・送る本文・二重に始めないための鍵）。
 //! - [`crawl`] は、クロールとページの型。
 //! - [`events`] は、出来事の流れ（読み直しの前と後を比べて、変わった事を出す）。
+//! - [`exemptions`] は、robots.txt の例外（一覧の読み方・並べ方・権限での出し分け）。
 //! - [`ledger`] は、server の答え（JSON）を、その型に読む所。
 //! - [`ring`] は、リンクの構成の置き方（深さの輪）。
 //! - [`search`] は、検索（語の読み書き・答えの読み方）。
@@ -17,6 +18,7 @@ pub mod check;
 pub mod command;
 pub mod crawl;
 pub mod events;
+pub mod exemptions;
 pub mod ledger;
 pub mod ring;
 pub mod sample;

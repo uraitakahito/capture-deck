@@ -22,7 +22,9 @@ use capture_deck_core::archives::{self, Archive, Conditions, Next, utc_midnight}
 use capture_deck_core::check::{self, Band, Verdict};
 use capture_deck_core::command::{Form, Preset};
 use capture_deck_core::crawl::StateKind;
+use capture_deck_core::exemptions;
 use capture_deck_core::ledger;
+use capture_deck_core::screen::Screen;
 use capture_deck_core::search;
 use serde_json::{Value, json};
 
@@ -706,4 +708,164 @@ fn 検索の語の読み書きと_答えの読み方は_capture_workbench_と同
     }
     // 印の付く断片が在る（比べが、空どうしでない）。
     assert!(workbench["parts"].to_string().contains("true"));
+}
+
+#[test]
+fn 例外の並べ方_数の字_権限の出し分けは_capture_workbench_と同じ() {
+    let Some(dir) = workbench_dir() else { return };
+    let row = |id: u32, state: &str, org: &str, name: Value, used: Value| {
+        json!({
+            "id": id.to_string(), "orgId": org, "host": "www.example.com", "pathPattern": "/",
+            "scope": "seeds", "appliesTo": "all", "userAgent": "BrowserHive/1.0", "reason": "r",
+            "dailyLimit": 1000 * id, "linkLimit": id, "createdBy": format!("user:idp/{id}"),
+            "createdByName": name, "createdAt": "2026-12-01T00:00:00.000Z",
+            "expiresAt": "2026-12-31T14:59:59.000Z", "revokedAt": null, "revokedBy": null,
+            "revokedByName": null, "state": state, "usedLast24h": used,
+        })
+    };
+    let rows = json!([
+        row(7, "revoked", "acme", json!("alice"), json!(null)),
+        row(6, "active", "acme", json!(""), json!(1234567)),
+        row(5, "later", "beta", json!(null), json!(0)),
+        row(4, "expired", "acme", json!("bob"), json!(null)),
+        row(3, "active", "beta", json!("carol"), json!(12)),
+    ]);
+    // 名乗りの答え（状態の番号と、本文）。番号が無い組は、まだ読んでいない。組織の鍵は、名の順に書く。
+    let mes = json!([
+        [null, null],
+        [0, { "error": "unreachable" }],
+        [401, { "error": "sign in", "login": "/login" }],
+        [401, { "error": "unauthenticated" }],
+        [500, {}],
+        [200, { "canSubmit": true }],
+        [200, { "robotsExemptions": null }],
+        [200, { "robotsExemptions": { "state": "unavailable" } }],
+        [200, { "robotsExemptions": { "state": "overloaded" } }],
+        [200, { "robotsExemptions": { "state": "unconfigured" } }],
+        [200, { "robotsExemptions": {} }],
+        [200, { "robotsExemptions": { "state": "ok" } }],
+        [200, { "robotsExemptions": { "state": "ok", "organizations": {} } }],
+        [200, { "robotsExemptions": { "state": "ok", "organizations": {
+            "acme": { "view": false, "edit": false, "manage": true, "area": "webcapture/acme/robots-exemptions" } } } }],
+        [200, { "robotsExemptions": { "state": "ok", "organizations": {
+            "acme": { "view": true, "edit": false } } } }],
+        [200, { "robotsExemptions": { "state": "ok", "organizations": {
+            "acme": { "view": true, "edit": true, "manage": true, "area": "webcapture/acme/robots-exemptions" },
+            "beta": { "view": true, "edit": false, "manage": true, "area": "" },
+            "gamma": { "view": false, "edit": true, "manage": false, "area": "x" } } } }],
+    ]);
+    let paths = [
+        "/exemptions",
+        "/exemptions/42",
+        "/exemptions/",
+        "/exemptions/42/x",
+        "/exemption",
+    ];
+    let refusals = json!([
+        [404, { "error": "not found" }],
+        [404, { "message": "Route GET:/api/robots-exemptions not found", "error": "Not Found" }],
+        [404, {}],
+        [500, {}],
+        [200, {}],
+    ]);
+    let script = r#"
+        const [file, input] = process.argv.slice(1);
+        const m = await import(file);
+        const { rows, mes, paths, refusals } = JSON.parse(input);
+        console.log(JSON.stringify({
+          order: m.sortExemptions(rows).map((row) => row.id),
+          used: m.hasUsed(rows),
+          orgs: m.hasOrgs(rows),
+          limits: rows.map(m.limitsText),
+          usedText: rows.map(m.usedText),
+          by: rows.map(m.createdByText),
+          access: mes.map(([status, body]) => {
+            const access = m.exemptionsAccess(status ?? undefined, body ?? undefined);
+            return {
+              tab: access.tab,
+              table: access.table,
+              editOrgs: access.editOrgs ?? null,
+              manage: access.manage.map(({ org, area }) => [org, area]),
+              note: access.note !== undefined,
+              viewOnly: access.formNote !== undefined,
+              revoke: rows.map((row) => m.mayRevoke(access, row)),
+              formOrgs: m.formOrgs(access, ["g1", "g2"]),
+            };
+          }),
+          hrefs: paths.map((path) => {
+            const parsed = m.parseExemptionsHref(path);
+            return parsed === undefined ? null : [parsed.id ?? null, m.exemptionsHref(parsed.id)];
+          }),
+          noRoute: refusals.map(([status, body]) => m.noRoute(status, body)),
+        }));
+    "#;
+    let input = json!({ "rows": rows, "mes": mes, "paths": paths, "refusals": refusals });
+    let workbench = node(&dir, "exemptions.js", script, &input);
+
+    let read = exemptions::list(&json!({ "exemptions": rows }).to_string()).expect("一覧を読める");
+    let groups = ["g1".to_owned(), "g2".to_owned()];
+    let access: Vec<Value> = mes
+        .as_array()
+        .expect("並び")
+        .iter()
+        .map(|pair| {
+            let body = pair[1].to_string();
+            let me = match pair[0].as_u64() {
+                None => exemptions::Me::Pending,
+                Some(401) if pair[1]["login"].is_string() => exemptions::Me::Pending,
+                Some(200) => exemptions::Me::Read(&body),
+                Some(_) => exemptions::Me::Failed,
+            };
+            let access = exemptions::access(me);
+            json!({
+                "tab": access.tab,
+                "table": access.table,
+                "editOrgs": access.edit_orgs,
+                "manage": access.manage.iter().map(|(org, area)| json!([org, area])).collect::<Vec<_>>(),
+                "note": access.note.is_some(),
+                "viewOnly": access.view_only,
+                "revoke": read.iter().map(|row| access.may_revoke(row)).collect::<Vec<_>>(),
+                "formOrgs": access.form_orgs(&groups),
+            })
+        })
+        .collect();
+    let deck = json!({
+        "order": exemptions::sorted(read.clone()).iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        "used": exemptions::has_used(&read),
+        "orgs": exemptions::has_orgs(&read),
+        "limits": read.iter().map(exemptions::Row::limits_text).collect::<Vec<_>>(),
+        "usedText": read.iter().map(exemptions::Row::used_text).collect::<Vec<_>>(),
+        "by": read.iter().map(exemptions::Row::created_by_text).collect::<Vec<_>>(),
+        "access": access,
+        "hrefs": paths.map(|path| match Screen::parse(path) {
+            Some(Screen::Exemptions(number)) => {
+                json!([number, Screen::Exemptions(number.clone()).path()])
+            }
+            _ => Value::Null,
+        }),
+        "noRoute": refusals.as_array().expect("並び").iter().map(|pair| {
+            let status = u16::try_from(pair[0].as_u64().expect("番号")).expect("番号");
+            exemptions::no_route(status, &pair[1].to_string())
+        }).collect::<Vec<_>>(),
+    });
+    for name in [
+        "order", "used", "orgs", "limits", "usedText", "by", "hrefs", "noRoute",
+    ] {
+        assert_eq!(deck[name], workbench[name], "{name}");
+    }
+    let (ours, theirs) = (
+        deck["access"].as_array().expect("並び"),
+        workbench["access"].as_array().expect("並び"),
+    );
+    assert_eq!(ours.len(), theirs.len());
+    for (at, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
+        assert_eq!(ours, theirs, "名乗りの答え {at}: {}", mes[at]);
+    }
+    // 書ける組織の在る答えと、取り消せる行が在る（比べが、空どうしでない）。
+    assert!(
+        workbench["access"]
+            .to_string()
+            .contains(r#""editOrgs":["acme","gamma"]"#)
+    );
+    assert!(workbench["access"].to_string().contains("true"));
 }

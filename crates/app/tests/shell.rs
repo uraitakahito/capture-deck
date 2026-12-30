@@ -3503,3 +3503,340 @@ fn サインインの戻り先が長すぎる時は_語を落として_検索の
         )]
     );
 }
+
+/// capture-ledger の、robots.txt の例外の 1 行（作り物）。
+fn exemption_item(id: u32, state: &str, org: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id.to_string(),
+        "orgId": org,
+        "host": format!("host-{id}.example.com"),
+        "pathPattern": "/",
+        "scope": "seeds",
+        "appliesTo": "human",
+        "userAgent": "BrowserHive/1.0 (+https://bot.example.org/a-long-page-about-this-crawler)",
+        "reason": "相手の許しを得ている",
+        "dailyLimit": 12345,
+        "linkLimit": 20,
+        "createdBy": "user:idp/alice",
+        "createdByName": "alice",
+        "createdAt": "2026-12-01T00:00:00.000Z",
+        "expiresAt": "2027-01-15T14:59:59.000Z",
+        "revokedAt": if state == "revoked" { serde_json::json!("2026-12-22T05:00:00.000Z") } else { serde_json::Value::Null },
+        "revokedBy": serde_json::Value::Null,
+        "revokedByName": serde_json::Value::Null,
+        "state": state,
+    })
+}
+
+fn exemptions_json(rows: &[serde_json::Value]) -> String {
+    serde_json::json!({ "exemptions": rows }).to_string()
+}
+
+/// 名乗りの答え: 組織 acme の例外を、見て、編集できる。
+const ME_EDITOR: &str = r#"{"subject":"alice","canSubmit":true,"robotsExemptions":{"state":"ok","organizations":{"acme":{"view":true,"edit":true}}}}"#;
+/// 名乗りの答え: 見られる組織が無い。
+const ME_DENIED: &str = r#"{"subject":"alice","canSubmit":true,"robotsExemptions":{"state":"ok","organizations":{"acme":{"view":false,"edit":false}}}}"#;
+
+/// `path` の画面を開いた形（サインインしていて、名乗りの答えは `me`）。
+fn signed_in_at(path: &str, me: &str) -> App {
+    let mut app = App::new(Lang::Ja, path, "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tell(Answer::Me(Ok(me.to_owned())));
+    app.take_effects();
+    app
+}
+
+/// 積んだ頼みのうち、後から足した画面の読み（何の読みか・番号・行き先）。
+fn reads(app: &mut App) -> Vec<(Topic, u32, String)> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic,
+                turn,
+                target,
+            }) => Some((topic, turn, target)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `topic` の、`turn` 番の読みへの答え。
+fn read_answer(topic: Topic, turn: u32, result: Result<String, Refusal>) -> Answer {
+    Answer::Read {
+        topic,
+        turn,
+        result,
+    }
+}
+
+/// 例外の画面を開いて、一覧と、名乗りの答えの頼みを取り出す（一覧の番号・名乗りの番号）。
+fn exemptions_asked(app: &mut App, at: f64) -> (u32, u32) {
+    app.tick(at);
+    let asked = reads(app);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(topic, _, target)| (*topic, target.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Topic::Exemptions, "/api/robots-exemptions"),
+            (Topic::ExemptionsMe, "/api/me"),
+        ]
+    );
+    (asked[0].1, asked[1].1)
+}
+
+#[test]
+fn 例外を開くと_一覧と名乗りの答えを訊いて_状態の順に出す() {
+    let mut app = signed_in_at("/exemptions/2", ME_EDITOR);
+    assert_eq!(app.status()["screen"], "exemptions");
+    let (list, me) = exemptions_asked(&mut app, 1.0);
+    assert_eq!(app.status()["exemptions"], "asking");
+    // 待つ間も、間を置いても、訊き直さない（訊くのは、開いた時だけ）。
+    app.tick(1000.0);
+    assert_eq!(reads(&mut app), []);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[
+            exemption_item(5, "revoked", "acme"),
+            exemption_item(4, "active", "acme"),
+            exemption_item(2, "expired", "acme"),
+        ])),
+    ));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_EDITOR.to_owned()),
+    ));
+    assert_eq!(app.status()["exemptions"], "3");
+
+    let mut harness = harness(app);
+    // URL が名指した行には、印を付ける。
+    harness.get_by_label("▶ #2");
+    harness.get_by_label("#4");
+    harness.get_by_label("効いている");
+    harness.get_by_label("期限切れ");
+    harness.get_by_label("取り消し済み");
+    harness.get_by_label("host-4.example.com");
+    assert_eq!(harness.query_all_by_label("12,345 / 20").count(), 3);
+    assert_eq!(harness.query_all_by_label("人が始めた物だけ").count(), 3);
+    // 行の組織が 1 つなら、組織の列は出さない。24 時間の数の無い capture-ledger では、その列も出さない。
+    assert!(harness.query_by_label("組織").is_none());
+    assert!(
+        harness
+            .query_by_label("24 時間で外した数（撮れなかった物も）")
+            .is_none()
+    );
+    // 長い字は、切って出す（全文は、指を寄せると出る）。
+    assert_eq!(
+        harness
+            .query_all_by_label("BrowserHive/1.0 (+https://bo…")
+            .count(),
+        3
+    );
+
+    // ほかの画面へ移って戻ると、開くたびに、読み直す。
+    harness.state_mut().take_effects();
+    harness.get_by_label("検索").click();
+    harness.run_steps(3);
+    harness.state_mut().take_effects();
+    harness.get_by_label("例外").click();
+    harness.run_steps(3);
+    let effects = harness.state_mut().take_effects();
+    assert!(
+        effects.contains(&Effect::Visit("/exemptions?view=table".to_owned())),
+        "{effects:?}"
+    );
+    let again: Vec<Topic> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read { topic, .. }) => Some(*topic),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(again, [Topic::Exemptions, Topic::ExemptionsMe]);
+    // 読み直す間も、前に読めた表は、残す。
+    harness.get_by_label("#4");
+}
+
+#[test]
+fn 例外の_名指した番号が_一覧に無ければ_そう言う() {
+    let mut app = signed_in_at("/exemptions/99", ME_EDITOR);
+    let (list, _) = exemptions_asked(&mut app, 1.0);
+    // 読める前には、言わない。
+    assert!(
+        harness(signed_in_at("/exemptions/99", ME_EDITOR))
+            .query_by_label_contains("一覧に無い")
+            .is_none()
+    );
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[
+            exemption_item(3, "active", "acme"),
+            exemption_item(1, "active", "beta"),
+        ])),
+    ));
+    let harness = harness(app);
+    harness.get_by_label("例外 #99 は、一覧に無い（無い番号か、見られない組織の行）");
+    // 行の組織が 2 つ以上なら、組織の列を出す。
+    harness.get_by_label("組織");
+    harness.get_by_label("beta");
+}
+
+#[test]
+fn 例外は_権限で_タブと表を出し分ける() {
+    // 見られる組織が無いと分かったら、タブを隠す（ほかの画面で）。分かるまでは、出す。
+    assert!(
+        harness(signed_in_at("/crawls", ME_DENIED))
+            .query_by_label("例外")
+            .is_none()
+    );
+    harness(signed_in_at("/crawls", ME_EDITOR)).get_by_label("例外");
+    let mut unknown = App::new(Lang::Ja, "/crawls", "?view=table");
+    unknown.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    harness(unknown).get_by_label("例外");
+    // 権限の欄の無い capture-ledger・読めなかった名乗りの答えでは、隠さない。
+    harness(signed_in_at("/crawls", r#"{"canSubmit":true}"#)).get_by_label("例外");
+
+    // 見られない人が、URL で開いた: 表の代わりに、1 行だけ。
+    let mut app = signed_in_at("/exemptions", ME_DENIED);
+    let (list, me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(1, "active", "acme")])),
+    ));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(ME_DENIED.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("この画面を見る権限が無い（組織の管理者に頼む）");
+    assert!(shown.query_by_label("#1").is_none());
+
+    // 権限を決められなかった: 1 行で言い、表は出す。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (list, me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(1, "active", "acme")])),
+    ));
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Ok(r#"{"robotsExemptions":{"state":"overloaded"}}"#.to_owned()),
+    ));
+    let shown = harness(app);
+    shown.get_by_label("権限のサービスが混んでいる（権限を確かめられない。少し待って、開き直す）");
+    shown.get_by_label("#1");
+
+    // 名乗りの答えを読めなかった: 権限が無いとは言わずに、訳を言う。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (_, me) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::ExemptionsMe,
+        me,
+        Err(Refusal::Status {
+            status: 500,
+            body: r#"{"error":"boom"}"#.to_owned(),
+        }),
+    ));
+    harness(app).get_by_label("権限を確かめられない（500 — boom）");
+}
+
+#[test]
+fn 例外の一覧を読めなければ_訳を言い_前の表は残す() {
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (list, _) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[exemption_item(4, "active", "acme")])),
+    ));
+    // 開き直した時の答えが、権限を決められなかった 503。
+    app.open("/exemptions", "?view=table");
+    let (list, _) = exemptions_asked(&mut app, 2.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Err(Refusal::Status {
+            status: 503,
+            body: r#"{"error":"authorization service overloaded","code":"authzOverloaded"}"#
+                .to_owned(),
+        }),
+    ));
+    assert_eq!(app.status()["exemptions"], "failed");
+    let shown = harness(app);
+    shown.get_by_label(
+        "robots.txt の例外を読めない: 権限のサービスが混んでいる（権限を確かめられない。少し待って、開き直す）",
+    );
+    shown.get_by_label("#4");
+
+    // 道の無い capture-ledger の 404 は、そう言う。「まだ無い」とは、言わない。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (list, _) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Err(Refusal::Status {
+            status: 404,
+            body: r#"{"message":"Route GET:/api/robots-exemptions not found","error":"Not Found"}"#
+                .to_owned(),
+        }),
+    ));
+    let shown = harness(app);
+    shown.get_by_label(
+        "robots.txt の例外を読めない: この capture-ledger は、robots.txt の例外を返さない",
+    );
+    assert!(shown.query_by_label_contains("まだ無い").is_none());
+
+    // 行の無い 200 だけが、「まだ無い」。
+    let mut app = signed_in_at("/exemptions", ME_EDITOR);
+    let (list, _) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Ok(exemptions_json(&[])),
+    ));
+    harness(app).get_by_label("robots.txt の例外は、まだ無い");
+
+    // サインインが切れていたら、サインインへ移り、この画面へ戻る。
+    let mut app = signed_in_at("/exemptions/7", ME_EDITOR);
+    let (list, _) = exemptions_asked(&mut app, 1.0);
+    app.tell(read_answer(
+        Topic::Exemptions,
+        list,
+        Err(Refusal::Status {
+            status: 401,
+            body: r#"{"error":"sign in","login":"/login"}"#.to_owned(),
+        }),
+    ));
+    assert_eq!(
+        app.take_effects(),
+        [Effect::Go(
+            "/login?back=%2Fexemptions%2F7%3Fview%3Dtable".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn サインインの設定が無ければ_例外は_作り物の答えを出す() {
+    let mut app = App::new(Lang::Ja, "/exemptions/2", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    assert_eq!(app.take_effects(), []);
+    assert_eq!(app.status()["exemptions"], "4");
+    let harness = harness(app);
+    harness.get_by_label("作り物のデータ（作り物の例外を出す）");
+    harness.get_by_label("▶ #2");
+    harness.get_by_label("1,234");
+    harness.get_by_label("24 時間で外した数（撮れなかった物も）");
+}

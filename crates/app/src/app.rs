@@ -404,7 +404,7 @@ pub struct App {
     /// 検証の画面と、覚えた答え（アーカイブの id と profile ごと。新しい物が後ろ）。
     checking: Checking,
     checked: Vec<(String, Profile, check::Report)>,
-    /// 後から足した画面（検索）の様子。
+    /// 後から足した画面（検索・例外）の様子。
     screens: Screens,
 }
 
@@ -560,6 +560,7 @@ impl App {
                     };
                 }
             }
+            Some(Screen::Exemptions(spot)) => self.screens.exemptions.open(spot.clone()),
             _ => {}
         }
         if screen.as_ref().is_some_and(Screen::table_only) {
@@ -769,6 +770,7 @@ impl App {
     /// 後から足した画面のうち、今、開いている画面が、読み直しを待っていれば、訊く。
     fn ask_screens(&mut self) {
         self.ask_search();
+        self.ask_exemptions();
     }
 
     /// 後から足した画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
@@ -893,6 +895,8 @@ impl App {
             }
             // 始めてよいかを訊けなかった時は、分からないまま（始める時に、capture-ledger が断れば、その訳を出す）。
             Answer::Me(result) => {
+                // 同じ答えで、例外の画面の権限（タブを出すか・書けるか）も決める。
+                self.learn_exemptions_access(&result);
                 self.can_submit = result.ok().and_then(|body| ledger::can_submit(&body).ok());
                 // 始められない人と分かった: 絞りの条件を付けて訊いていたら、条件を外して、読み直す（付けた答えは、空）。
                 if self.viewer() && self.shelf.conds.any() {
@@ -965,6 +969,8 @@ impl App {
                 result,
             } => match topic {
                 Topic::Search => self.tell_search(turn, result),
+                Topic::Exemptions => self.tell_exemptions(turn, result),
+                Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
             },
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
@@ -1584,6 +1590,7 @@ impl App {
             Some(Screen::Archive(_)) => "archive",
             Some(Screen::Check { .. }) => "check",
             Some(Screen::Search) => "search",
+            Some(Screen::Exemptions(_)) => "exemptions",
             None => "lost",
         };
         let session = match self.session {
@@ -1650,6 +1657,17 @@ impl App {
                         .got
                         .as_ref()
                         .map_or_else(|| "none".to_owned(), |found| found.hits.len().to_string()),
+                },
+            ),
+            (
+                "exemptions",
+                match &self.screens.exemptions.list {
+                    reading if reading.busy() => "asking".to_owned(),
+                    reading if reading.said.is_some() => "failed".to_owned(),
+                    reading => reading
+                        .got
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |rows| rows.len().to_string()),
                 },
             ),
             (
