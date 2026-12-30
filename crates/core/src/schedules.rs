@@ -16,6 +16,9 @@ pub const LIST_PATH: &str = "/api/schedules";
 /// 読み直す間（秒）。待っている物（順番待ち・「いま撮る」の頼み・走っている回）が在る時と、無い時。
 pub const PACE_FAST: f64 = 5.0;
 pub const PACE_SLOW: f64 = 30.0;
+/// 予定の読みの、答えを待つ長さの上限（秒）。越えたら、読めなかった事にする（capture-workbench と同じ 15 秒。答えない
+/// capture-ledger を待ち続けると、「予定を読めない」の帯も出ない）。
+pub const PATIENCE: f64 = 15.0;
 
 /// 予定の状態（capture-ledger が決めた語）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,6 +4,9 @@
 //! 待っている物（順番待ち・「いま撮る」の頼み・走っている回）が在れば 5 秒、無ければ 30 秒。読めなかった時は、訳を
 //! 帯で言い（読めない事を、「何も起きていない」と取り違えない）、最後に読めた予定は、残す。
 //!
+//! 答えを、15 秒（[`schedules::PATIENCE`]）待っても来なければ、読めなかった事にして、いつもの間で訊き直す（server の
+//! 中継は、capture-ledger の答えを、もっと長く待つ。待ち続けると、「予定を読めない」の帯も出ない）。
+//!
 //! サインインの設定が無い時（作り物のデータ）は、この画面を開いた時に、1 度だけ、作り物の予定を読む。
 use capture_deck_core::ledger;
 use capture_deck_core::schedules::{self, Schedule};
@@ -35,7 +38,14 @@ impl App {
         let live = matches!(self.session, Session::In(_));
         let open = self.screen == Some(Screen::Schedules);
         let now = self.now;
+        let lang = self.lang;
         let screen = &mut self.screens.schedules;
+        // 答えを待つ長さの上限を越えたら、読めなかった事にする（帯が、そう言う）。遅れて届いた答えは、受けない。
+        // 次は、いつもの間で、訊き直す。
+        let patience = screen.asked_at.map(|at| at + schedules::PATIENCE);
+        if live && screen.list.waiting() && patience.is_some_and(|until| until <= now) {
+            screen.list.give_up(text::schedules_no_answer(lang));
+        }
         if live {
             // 前に訊いてから、間が過ぎていれば、読み直す（答えを待つ間は、数えない）。
             let due = screen
@@ -55,14 +65,14 @@ impl App {
             screen.asked_at = Some(now);
             self.read(Topic::Schedules, turn, schedules::LIST_PATH.to_owned());
         }
+        // 次に起こしてもらう時刻: 答えを待つ間は、待つ長さの上限。待っていなければ、次に訊く時。
         let screen = &self.screens.schedules;
-        (live && !screen.list.waiting())
-            .then(|| {
-                screen
-                    .asked_at
-                    .map(|at| at + schedules::pace(screen.rows()))
-            })
-            .flatten()
+        let pace = if screen.list.waiting() {
+            schedules::PATIENCE
+        } else {
+            schedules::pace(screen.rows())
+        };
+        live.then(|| screen.asked_at.map(|at| at + pace)).flatten()
     }
 
     /// 予定の一覧の答えを受ける。読めなかった時は、訳を持ち、前に読めた予定は、残す。

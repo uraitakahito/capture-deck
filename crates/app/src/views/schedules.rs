@@ -49,9 +49,7 @@ pub fn show(
             "Sample data (made-up schedules)",
         )));
     }
-    if let Some(said) = &screen.list.said {
-        ui.label(RichText::new(text::schedules_unreadable(lang, said)).color(palette.bad));
-    }
+    // 読めなかった訳は、上の帯が言う（どの表の画面にも出る帯。ここで、同じ文を、もう 1 度出さない）。
     let Some(rows) = &screen.list.got else {
         // 訊く先が、まだ分からない間は、訊いていないので、言わない。
         if screen.list.busy() && env.source != Source::Unknown {

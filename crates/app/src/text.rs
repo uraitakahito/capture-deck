@@ -715,6 +715,15 @@ pub fn schedules_unreadable(lang: Lang, said: &str) -> String {
     }
 }
 
+/// 予定の読みに、答えが来ない（待つ長さの上限を越えた）。
+pub fn schedules_no_answer(lang: Lang) -> String {
+    let seconds = capture_deck_core::schedules::PATIENCE;
+    match lang {
+        Lang::Ja => format!("{seconds} 秒待っても、答えが来ない"),
+        Lang::En => format!("no answer after {seconds} seconds"),
+    }
+}
+
 /// 回の結果の字。
 pub fn run_result(lang: Lang, result: capture_deck_core::schedules::RunResult) -> String {
     use capture_deck_core::schedules::RunResult;

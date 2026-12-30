@@ -100,6 +100,13 @@ impl<T> Reading<T> {
         self.waiting.is_some()
     }
 
+    /// 答えを待つのを、やめる（読めなかった事にする）。訳を持ち、前に読めた物は、残す。待っていた答えが、後から届い
+    /// ても、受けない。
+    pub fn give_up(&mut self, said: String) {
+        self.waiting = None;
+        self.said = Some(said);
+    }
+
     /// 読めた物・訳・待ちを、みな捨てる（待っていた答えが後から届いても、受けない）。
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -175,5 +182,15 @@ mod tests {
         reading.asked(3);
         reading.clear();
         assert!(!reading.take(3));
+        // 待つのをやめた後に届いた答えも、受けない。前に読めた物は、残す。
+        reading.got = Some(7);
+        reading.refresh();
+        reading.asked(4);
+        reading.give_up("答えが来ない".to_owned());
+        assert!(!reading.busy() && !reading.take(4));
+        assert_eq!(
+            (reading.got, reading.said.as_deref()),
+            (Some(7), Some("答えが来ない"))
+        );
     }
 }

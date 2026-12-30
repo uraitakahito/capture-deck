@@ -457,9 +457,11 @@ fn クロールの一覧は_走っている物が在れば_2_秒_無ければ_30
     assert_eq!(app.tick(1.9), Some(CRAWLS_PACE_BUSY - 1.9));
     assert_eq!(taken(&mut app), []);
     // 2 秒たった: 一覧を訊く。答えを待つ間は、重ねて訊かない。
-    assert_eq!(app.tick(2.0), None);
+    // （ここから先の時計の答えには、予定の読みが起こす時（答えを待つ長さの上限）も混ざる。クロールの一覧の時が、
+    // いちばん早い所だけ、時計の答えを比べ、ほかは、訊いた頼みで見る。）
+    app.tick(2.0);
     assert_eq!(taken(&mut app), [Effect::Ask(Ask::Crawls)]);
-    assert_eq!(app.tick(9.0), None);
+    app.tick(9.0);
     assert_eq!(taken(&mut app), []);
 
     // 走っている物が無くなった: 次は、訊いてから 30 秒の後。
@@ -468,18 +470,19 @@ fn クロールの一覧は_走っている物が在れば_2_秒_無ければ_30
         crawl: crawl_key(0),
         result: Ok(links_json(2)),
     });
-    assert_eq!(app.tick(9.0), Some(2.0 + CRAWLS_PACE_IDLE - 9.0));
+    app.tick(9.0);
     // （この時、リンクの構成も、終わりの形を取るために、もう 1 度だけ訊いている。下の試験で見る。）
     assert_eq!(taken(&mut app), [links]);
     assert_eq!(app.tick(31.9), Some(2.0 + CRAWLS_PACE_IDLE - 31.9));
     assert_eq!(taken(&mut app), []);
-    assert_eq!(app.tick(32.0), None);
+    app.tick(32.0);
     assert_eq!(taken(&mut app), [Effect::Ask(Ask::Crawls)]);
 
     // 訊けなかった時も、間を置いて訊き直す（走っている物は無いので、30 秒の後）。
     app.tell(Answer::Crawls(Err(Refusal::Unreachable)));
-    assert_eq!(app.tick(61.0), Some(1.0));
-    assert_eq!(app.tick(62.0), None);
+    app.tick(61.9);
+    assert_eq!(taken(&mut app), []);
+    app.tick(62.0);
     assert_eq!(taken(&mut app), [Effect::Ask(Ask::Crawls)]);
 }
 
@@ -4408,7 +4411,7 @@ fn サインインしている間は_どの画面でも_予定を_間を置い�
     let first = schedule_asks(&mut app);
     assert_eq!(first.len(), 1);
     // 答えを待つ間は、訊き直さない。
-    app.tick(100.0);
+    app.tick(10.0);
     assert!(schedule_asks(&mut app).is_empty());
     app.tell(read_answer(
         Topic::Schedules,
@@ -4539,13 +4542,8 @@ fn 定期実行の帯は_どの画面でも出て_読めない時は_そう言�
         }),
     ));
     shown.run_steps(3);
-    assert_eq!(
-        shown
-            .query_all_by_label("定期実行の状態を読めない（502 — upstream）")
-            .count(),
-        2,
-        "帯と、画面の中"
-    );
+    // 訳は、帯だけが言う（定期実行の画面の中で、同じ文を、もう 1 度出さない）。
+    shown.get_by_label("定期実行の状態を読めない（502 — upstream）");
     shown.get_by_label("news-daily");
 
     // 何も起きていなければ、帯も、数も、出さない。
@@ -4589,4 +4587,47 @@ fn 作り物のデータでは_予定は_画面を開いた時にだけ読む() 
     app.tick(1.0);
     assert_eq!(app.take_effects(), []);
     assert!(harness(app).query_by_label_contains("読んでいる").is_none());
+}
+
+#[test]
+fn 予定の答えが_15_秒来なければ_読めなかった事にして_帯を出し_間を置いて訊き直す() {
+    let mut app = signed_in_at("/crawls", ME_EDITOR);
+    app.tick(1.0);
+    let first = schedule_asks(&mut app);
+    assert_eq!(first.len(), 1);
+    // 待つ間の、時計の答えは、待つ長さの上限まで（訊いたのは、1 秒の時）。
+    let wait = app.tick(2.0).expect("待つ時が在る");
+    assert!(wait <= 14.0 + 1e-9, "{wait}");
+    app.tick(15.9);
+    assert_eq!(app.status()["schedules"], "asking");
+    // 15 秒を越えた: 読めなかった事にする。訊き直すのは、いつもの間（待つ物が無ければ、30 秒）の後。
+    app.tick(16.0);
+    assert_eq!(app.status()["schedules"], "failed");
+    assert!(schedule_asks(&mut app).is_empty());
+    // 遅れて届いた答えは、受けない。
+    app.tell(read_answer(
+        Topic::Schedules,
+        first[0],
+        Ok(schedules_json(&[schedule_item("a", "ok")])),
+    ));
+    assert_eq!(app.status()["schedules"], "failed");
+    app.tick(30.9);
+    assert!(schedule_asks(&mut app).is_empty());
+    app.tick(31.0);
+    let second = schedule_asks(&mut app);
+    assert_eq!(second.len(), 1);
+    // 帯が、そう言う（どの表の画面でも）。読めたら、消える。
+    let mut shown = harness(app);
+    shown.get_by_label("定期実行の状態を読めない（15 秒待っても、答えが来ない）");
+    shown.state_mut().tell(read_answer(
+        Topic::Schedules,
+        second[0],
+        Ok(schedules_json(&[schedule_item("a", "ok")])),
+    ));
+    shown.run_steps(3);
+    assert!(
+        shown
+            .query_by_label_contains("定期実行の状態を読めない")
+            .is_none()
+    );
 }
