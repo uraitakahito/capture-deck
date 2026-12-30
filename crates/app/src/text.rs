@@ -1644,8 +1644,8 @@ pub fn motion(lang: Lang) -> &'static str {
 pub fn motion_about(lang: Lang) -> &'static str {
     t(
         lang,
-        "空間の自動の回りと、卓の掃く線を出す（切ると、変わった時だけ描き直す）",
-        "Show the auto-rotation and the sweep line (when off, redraw only on changes)",
+        "動く絵を出す: 空間の自動の回り・卓の掃く線・灯る効果・脈（切ると、変わった時だけ描き直す）",
+        "Show moving pictures: the auto-rotation, the sweep line, flashes and pulses (when off, redraw only on changes)",
     )
 }
 

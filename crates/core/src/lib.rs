@@ -21,6 +21,7 @@ pub mod check;
 pub mod command;
 pub mod crawl;
 pub mod decisions;
+pub mod effect;
 pub mod events;
 pub mod exemptions;
 pub mod fix;

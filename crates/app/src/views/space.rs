@@ -4,11 +4,11 @@
 //! ゆっくり回る（動きを切る設定の時は、回らない）。初めと「戻す」は、みなの点が枠に収まる離れ。
 //!
 //! egui の線と丸で描き、済んだページの点の下に、にじむ光の粒（[`crate::glow`]）を敷く。
-use capture_deck_core::crawl::{Crawl, PageState};
+use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
 use capture_deck_core::space::{self, Camera, LENS, drawn, pick, reach, tiers};
 use egui::{Align2, Area, Frame, Id, Key, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
-use super::{Data, density, page_color, state_color, tag_state, tag_text};
+use super::{Data, Fx, density, page_color, state_color, tag_state, tag_text};
 use crate::glow::Sparks;
 use crate::text::{self, Lang, t};
 use crate::theme::Palette;
@@ -84,15 +84,16 @@ impl SpaceState {
     }
 }
 
-/// 空間を描く。`state` は、カメラの様子（人が動かすと、ここで書き替える）。`motion` は、動きを出すか。
+/// 空間を描く。`state` は、カメラの様子（人が動かすと、ここで書き替える）。`fx` は、動きを出すかと、効果（灯る・脈）。
 pub fn show(
     ui: &mut Ui,
     lang: Lang,
     palette: &Palette,
     data: &Data,
     state: &mut SpaceState,
-    motion: bool,
+    fx: &Fx,
 ) -> SpaceActs {
+    let motion = fx.motion;
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
     let time = ui.input(|input| input.time);
@@ -290,6 +291,10 @@ pub fn show(
         depth(b).total_cmp(&depth(a))
     });
     // にじむ光（済んだページの点の下に敷く。近い点ほど大きく強い）。
+    let root_pulse = fx.pulse(
+        data.watched()
+            .is_some_and(|crawl| crawl.state == CrawlState::Running),
+    );
     let mut sparks = Sparks::new(rect);
     for index in &order {
         let Some((at, depth)) = seen[*index] else {
@@ -299,13 +304,24 @@ pub fn show(
         let near = (camera.distance / depth).clamp(0.4, 1.8);
         // 起点か（起点が 2 つ以上のクロールでは、いくつも在る）。
         let (reach, color, strength) = match (data.parents[*index].is_none(), page.state) {
-            (true, _) => (52.0, palette.fg, 0.7),
+            // 走っているクロールの起点は、脈を打つ。
+            (true, _) => match root_pulse {
+                Some(pulse) => (52.0 * (1.0 + 0.2 * pulse), palette.fg, 0.55 + 0.35 * pulse),
+                None => (52.0, palette.fg, 0.7),
+            },
             // 取れなかったページは、数が多くても、目立つままにする。
             (_, PageState::Failed) => (34.0 * dense.max(0.7), palette.accent, 0.8),
             (_, PageState::Captured) => (24.0 * dense, palette.ok, 0.5 * dense),
             (_, PageState::Pending | PageState::Skipped) => continue,
         };
-        sparks.add(at, reach * near, color, strength * near.min(1.0));
+        // 結末が決まったばかりのページは、光を、広く強くする。
+        let lit = fx.page(&page.key);
+        sparks.add(
+            at,
+            reach * near * (1.0 + lit),
+            color,
+            ((strength + 0.6 * lit) * near.min(1.0)).min(1.0),
+        );
     }
     sparks.paint(&painter);
     let radius_of = |index: usize, depth: f32| -> f32 {

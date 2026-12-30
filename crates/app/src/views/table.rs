@@ -8,7 +8,7 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Panes, TableActs, archives, changes, check, exemptions, history, links,
+    CrawlPane, Data, Fx, Panes, TableActs, archives, changes, check, exemptions, history, links,
     page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
 use crate::app::screens::decided::{Decided, Pick, Tab};
@@ -127,7 +127,15 @@ pub fn show(
                 fixing: &mut screens.fixing,
             };
             let more = (pane, more);
-            crawls(ui, lang, palette, data, more, panes.offset, &mut acts);
+            crawls(
+                ui,
+                lang,
+                palette,
+                data,
+                more,
+                (panes.offset, panes.fx),
+                &mut acts,
+            );
         }
         Screen::Start => {
             let has_seeds = !panes.start.form.seed_list().is_empty();
@@ -231,7 +239,7 @@ fn crawls(
     palette: &Palette,
     data: &Data,
     (pane, more): (CrawlPane<'_>, More<'_>),
-    offset: fn(i64) -> i32,
+    (offset, fx): (fn(i64) -> i32, Fx<'_>),
     acts: &mut TableActs,
 ) {
     let selected = data.watched_index();
@@ -271,9 +279,13 @@ fn crawls(
                 }
                 ui.end_row();
                 for (index, crawl) in data.crawls.iter().enumerate() {
+                    // 走っているクロールの様子の字は、脈を打ち、動いたクロールは、灯る。
                     ui.label(
-                        RichText::new(text::crawl_state(lang, crawl.state))
-                            .color(state_color(palette, crawl.state)),
+                        RichText::new(text::crawl_state(lang, crawl.state)).color(fx.state(
+                            crawl,
+                            state_color(palette, crawl.state),
+                            palette.fg,
+                        )),
                     );
                     if ui
                         .selectable_label(Some(index) == selected, crawl.id.as_str())
@@ -283,7 +295,14 @@ fn crawls(
                     }
                     ui.label(who_text(crawl));
                     ui.label(crawl.origin.as_str());
-                    ui.label(pages_text(crawl));
+                    // 数が動いた時は、数の字を、見せ方の色へ寄せて灯す。
+                    ui.label(
+                        RichText::new(pages_text(crawl)).color(
+                            palette
+                                .fg
+                                .lerp_to_gamma(palette.accent, fx.crawl(&crawl.key)),
+                        ),
+                    );
                     // リンクの数が、段ごとに足した延べの時は、印を付ける（別の段で同じ URL が出ると、2 度数える）。
                     let links = crawl.links_text();
                     if crawl.listing.links_summed {

@@ -28,6 +28,8 @@ test('起きて、3 つの見せ方を描き、描きの時間を言う', async 
     await expectState(page, 'session', 'off');
     await expectState(page, 'data', 'sample');
     await expectState(page, 'crawls', /^[1-9][0-9]*$/);
+    // 作り物のデータには、走っているクロールが在るので、どの見せ方でも、脈を打つ（動きを出している時）。
+    await expectState(page, 'pulse', 'on');
     measured[view] = await frameMs(page);
     expect(measured[view], `${view}: 描きの時間が書かれない（描けていない）`).not.toBeNull();
     drawer = await renderer(page);
@@ -68,6 +70,8 @@ test('キーが届く（空間のカメラを、矢印で回す）', async ({ pa
   // 動きを切って開く（自動の回りで、カメラが動かないように）。
   await open(page, '/crawls?view=space&motion=off', 'crawls', 'space');
   await expectState(page, 'motion', 'off');
+  // 動きを切っている時は、脈を打たない。
+  await expectState(page, 'pulse', 'off');
   await painted(page);
   const before = await state(page, 'camera');
   expect(before).not.toBeNull();
