@@ -4,7 +4,7 @@
 
 # 使う
 
-- [動かす](run.md)
+- [セットアップと起動](run.md)
 - [3 つの見せ方](views.md)
 - [表の画面](screens.md)
 - [設定](settings.md)
