@@ -817,11 +817,16 @@ async fn サインインの設定だけが無い_server_は_中継しない() {
 }
 
 #[tokio::test]
-async fn byte_の道に_決めた形でない_query_が付いた行き先は_字の道として流さずに断る() {
+async fn byte_の道の_決めた形でない行き先は_字の道として流さずに断る() {
     let desk = Desk::start().await;
     for target in [
         format!("/api/archives/{UUID}/screenshots/after-load?v=1"),
         format!("/api/archives/{UUID}/fidelity/{UUID}/images/diff?v=1"),
+        format!("/api/archives/{UUID}/fidelity/{UUID}/images/heatmap"),
+        format!(
+            "/api/archives/{}/fidelity/{UUID}/images/diff",
+            UUID.to_uppercase()
+        ),
         format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
         format!("/api/crawls/{UUID}/replay-bundle/wacz?x=1"),
     ] {

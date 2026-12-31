@@ -24,6 +24,7 @@
 //! - 字の道の答えに、いつも `Cache-Control: no-store` を付ける（[`pass_text`]。capture-workbench は付けない）。
 //! - byte の道（絵）に、決めた形でない query が付いていたら断る（capture-workbench は、字の道として流す）。
 //! - 再生の確かめで比べた絵の道（[`routes::is_fidelity_picture_route`]）を持つ（capture-workbench には無い）。
+//!   その道の形なのに、id や種類が決めた形でない行き先は、字の道として流さずに断る。
 pub mod routes;
 
 use axum::body::{Body, Bytes};
@@ -283,8 +284,7 @@ pub(crate) async fn api(State(app): State<App>, request: Request<Body>) -> Respo
         tracing::info!(reason = phrase, path = %parts.uri.path(), "refused");
         return told(status, &serde_json::json!({ "error": phrase }));
     }
-    if !write && (!routes::is_read_target(target) || routes::is_bytes_path_with_other_query(target))
-    {
+    if !write && (!routes::is_read_target(target) || routes::is_misshapen_bytes_target(target)) {
         return told(
             StatusCode::BAD_REQUEST,
             &serde_json::json!({ "error": "bad path" }),
