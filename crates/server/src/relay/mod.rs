@@ -23,6 +23,7 @@
 //! - 受けない method を断る時の `Allow` に、その行き先が受ける method を並べる（capture-workbench は、いつも `GET`）。
 //! - 字の道の答えに、いつも `Cache-Control: no-store` を付ける（[`pass_text`]。capture-workbench は付けない）。
 //! - byte の道（絵）に、決めた形でない query が付いていたら断る（capture-workbench は、字の道として流す）。
+//! - 再生の確かめで比べた絵の道（[`routes::is_fidelity_picture_route`]）を持つ（capture-workbench には無い）。
 pub mod routes;
 
 use axum::body::{Body, Bytes};

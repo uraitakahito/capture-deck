@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::crawl::{Crawl, CrawlState, Listing, Page, PageState};
+use crate::fidelity::Fidelity;
 
 /// 読めなかった訳（どの欄か）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -498,6 +499,8 @@ pub struct Row {
     pub errors: u32,
     /// 取り込みを頼んだか（答えの `taskId` が在る）。頼んだページだけが、経緯を持つ。
     pub traced: bool,
+    /// 再生の確かめの印（確かめた・待っているページだけ）。
+    pub fidelity: Option<Fidelity>,
 }
 
 /// ページの表の 1 ページぶんと、続きの印（無ければ、終わり）。
@@ -563,6 +566,7 @@ fn row(at: usize, item: &Value) -> Result<Row, Unreadable> {
         warnings: count("warn"),
         errors: count("error"),
         traced: item.get("taskId").is_some_and(|task| !task.is_null()),
+        fidelity: Fidelity::read(item.get("fidelity")),
     })
 }
 
@@ -1558,7 +1562,7 @@ mod tests {
                     "taskId": "t1", "archiveId": "5b0c0003-6a1e-4000-8000-00000000000a",
                     "capturedAt": "2026-12-27T00:13:05.123Z",
                     "logCounts": { "debug": 1, "info": 2, "warn": 3, "error": 4, "dropped": 0 },
-                    "screenshot": null,
+                    "screenshot": null, "fidelity": { "state": "done", "verdict": "differs" },
                 },
                 {
                     "id": 42, "url": "https://example.com/private/", "depth": 1, "state": "skipped",
@@ -1584,8 +1588,11 @@ mod tests {
                 warnings: 3,
                 errors: 4,
                 traced: true,
+                fidelity: Some(Fidelity::Differs),
             }
         );
+        // 再生の確かめの欄が無い行（この機能を知らない capture-ledger）も、読める。
+        assert!(read.rows[1].fidelity.is_none() && read.rows[2].fidelity.is_none());
         // 取り込みを頼んでいないページ（`taskId` が無い・null）は、経緯を持たない。
         assert!(!read.rows[1].traced && !read.rows[2].traced);
         assert_eq!(

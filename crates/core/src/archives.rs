@@ -10,6 +10,7 @@
 use serde_json::Value;
 
 use crate::command::form_encode;
+use crate::fidelity::Fidelity;
 use crate::ledger::{Unreadable, clock, epoch_ms};
 
 /// URL の字の長さの上限（capture-ledger の `url` と同じ。UTF-16 の単位で数える）。
@@ -317,6 +318,8 @@ pub struct Archive {
     pub object_key: Option<String>,
     /// 読み込みの後の絵。
     pub screenshot: Shot,
+    /// 再生の確かめの印（確かめた・待っている物だけ）。
+    pub fidelity: Option<Fidelity>,
 }
 
 /// 読み込みの後の絵の様子（capture-workbench の `lookOf` と同じ読み方）。
@@ -422,6 +425,7 @@ fn archive(place: &str, item: &Value) -> Result<Archive, Unreadable> {
         task: text("taskId").map(str::to_owned),
         object_key: text("objectKey").map(str::to_owned),
         screenshot: Shot::read(item.get("screenshot")),
+        fidelity: Fidelity::read(item.get("fidelity")),
     })
 }
 
@@ -667,6 +671,7 @@ mod tests {
         let mut second = item(1);
         second["waczComplete"] = Value::Null;
         second["screenshot"] = Value::Null;
+        second["fidelity"] = serde_json::json!({ "state": "waiting", "verdict": null });
         second["labels"] = serde_json::json!([]);
         second.as_object_mut().unwrap().remove("taskId");
         second.as_object_mut().unwrap().remove("objectKey");
@@ -687,11 +692,13 @@ mod tests {
                 task: Some("task-0".to_owned()),
                 object_key: Some("archives/0.wacz".to_owned()),
                 screenshot: Shot::Taken,
+                fidelity: None,
             }
         );
         // 完全かが分からない（null）は、無い。不完全（false）とは別。
         assert_eq!(read.rows[1].complete, None);
         assert_eq!(read.rows[1].screenshot, Shot::None);
+        assert_eq!(read.rows[1].fidelity, Some(Fidelity::Pending));
         assert_eq!(
             (read.rows[1].task.as_ref(), read.rows[1].labels.len()),
             (None, 0)

@@ -620,24 +620,34 @@ async fn byte_の道は_上流の印ごと_byte_のまま返す() {
         ],
         body: image.clone(),
     });
-    let shot = format!("/api/archives/{UUID}/screenshots/after-load");
-    let response = desk
-        .ask(Method::GET, &shot, &[("accept-encoding", "gzip")], "")
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(header_of(&response, "content-type"), Some("image/webp"));
-    assert_eq!(
-        header_of(&response, "content-security-policy"),
-        Some("sandbox")
-    );
-    assert_eq!(
-        header_of(&response, "cache-control"),
-        Some("private, max-age=3600")
-    );
-    assert_eq!(header_of(&response, "content-length"), Some("10"));
-    assert_eq!(header_of(&response, "content-encoding"), None);
-    assert_eq!(header_of(&response, "x-internal"), None);
-    assert_eq!(bytes(response).await, image);
+    // 節目の絵と、再生の確かめで比べた絵。
+    for shot in [
+        format!("/api/archives/{UUID}/screenshots/after-load"),
+        format!("/api/archives/{UUID}/fidelity/{UUID}/images/replay"),
+    ] {
+        let response = desk
+            .ask(Method::GET, &shot, &[("accept-encoding", "gzip")], "")
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "{shot}");
+        assert_eq!(header_of(&response, "content-type"), Some("image/webp"));
+        assert_eq!(
+            header_of(&response, "x-content-type-options"),
+            Some("nosniff")
+        );
+        assert_eq!(
+            header_of(&response, "content-security-policy"),
+            Some("sandbox")
+        );
+        assert_eq!(
+            header_of(&response, "cache-control"),
+            Some("private, max-age=3600")
+        );
+        assert_eq!(header_of(&response, "content-length"), Some("10"));
+        assert_eq!(header_of(&response, "content-encoding"), None);
+        assert_eq!(header_of(&response, "x-internal"), None);
+        assert_eq!(bytes(response).await, image);
+        assert_eq!(desk.last().target, shot);
+    }
 
     // 字の道でも、byte は置き換えない（読み直さない）。印は通さない。
     let response = desk
@@ -811,6 +821,7 @@ async fn byte_の道に_決めた形でない_query_が付いた行き先は_字
     let desk = Desk::start().await;
     for target in [
         format!("/api/archives/{UUID}/screenshots/after-load?v=1"),
+        format!("/api/archives/{UUID}/fidelity/{UUID}/images/diff?v=1"),
         format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
         format!("/api/crawls/{UUID}/replay-bundle/wacz?x=1"),
     ] {
