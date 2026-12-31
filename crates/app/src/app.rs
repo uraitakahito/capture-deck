@@ -1498,6 +1498,7 @@ impl App {
     /// 入れ替える。「続きを読む」の答えなら、後ろに足す。
     fn take_rows(&mut self, page: ledger::Rows) {
         let opened = &mut self.opened;
+        let grown = opened.filling.is_none();
         match opened.filling.take() {
             Some(mut filling) => {
                 filling.extend(page.rows);
@@ -1524,7 +1525,12 @@ impl App {
         }
         opened.waiting_rows = false;
         let marks = Tally::of(opened.rows.iter().map(|row| row.fidelity));
-        opened.patience.seen(marks.count(Fidelity::Pending));
+        let pending = marks.count(Fidelity::Pending);
+        if grown {
+            opened.patience.grown(pending);
+        } else {
+            opened.patience.seen(pending);
+        }
         self.troubles.opened = None;
     }
 

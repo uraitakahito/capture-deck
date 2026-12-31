@@ -9943,15 +9943,20 @@ fn ページの表に_再生の確かめの印と数を出し_印からアーカ
         app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
         app.tick(1.0);
         tell_crawl(&mut app, 0, Ok(detail_json(0)));
+        // 表の枠に見えるのは、上の 6 行。2 行目も取れた行にして、5 つの印を、その中に収める。
+        let mut rows: serde_json::Value =
+            serde_json::from_str(&rows_json(0, ROWS_PAGE, Some("100"))).unwrap();
+        rows["pages"][2] = rows["pages"][0].clone();
+        rows["pages"][2]["id"] = serde_json::json!("2");
         let rows = with_fidelity(
-            &rows_json(0, ROWS_PAGE, Some("100")),
+            &rows.to_string(),
             "pages",
             &[
                 (0, "done", Some("same")),
                 (1, "done", Some("differs")),
                 (3, "done", Some("undetermined")),
                 (4, "waiting", None),
-                (6, "failed", None),
+                (2, "failed", None),
             ],
         );
         tell_rows(&mut app, 0, Ok(rows));
@@ -10049,6 +10054,32 @@ fn 確かめが進まなければ_読み直しをやめて_押せば_また読�
             .query_by_label("確かめが進まないので、自動の読み直しを止めた")
             .is_none()
     );
+}
+
+#[test]
+fn 続きを読んでも_止めた読み直しは_止めたまま() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    let waiting = [(0, "waiting", None)];
+    let head = with_fidelity(&rows_json(0, 100, Some("100")), "pages", &waiting);
+    for round in 0..=FIDELITY_TRIES {
+        app.tick(1.0 + FIDELITY_PACE * f64::from(round));
+        tell_crawl(&mut app, 0, Ok(detail_json(0)));
+        tell_rows(&mut app, 0, Ok(head.clone()));
+    }
+    let stalled = "確かめが進まないので、自動の読み直しを止めた";
+    let mut harness = harness(app);
+    harness.get_by_label(stalled);
+    // 続きにも「まだ」の行が在り、数は増える。訊き直して進んだのではないので、読み直しは、始めない。
+    harness.get_by_label("続きを読む").click();
+    harness.run_steps(3);
+    let more = with_fidelity(&rows_json(100, 150, None), "pages", &waiting);
+    tell_rows(harness.state_mut(), 0, Ok(more));
+    harness.run_steps(3);
+    assert_eq!(harness.state().status()["rows"], "150");
+    harness.get_by_label("まだ 2");
+    harness.get_by_label(stalled);
 }
 
 /// 積んだ頼みのうち、再生の確かめの、待ちの様子の読みの番号。

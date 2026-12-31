@@ -24,13 +24,18 @@ pub struct Patience {
 }
 
 impl Patience {
-    /// 読めた。
+    /// 訊き直して、読めた。
     pub fn seen(&mut self, pending: usize) {
         self.still = if pending == self.pending {
             self.still.saturating_add(1)
         } else {
             0
         };
+        self.pending = pending;
+    }
+
+    /// 読めている行が増えた（人が、続きを読んだ）。訊き直した回ではないので、進んだとも、進まなかったとも、数えない。
+    pub fn grown(&mut self, pending: usize) {
         self.pending = pending;
     }
 
