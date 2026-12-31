@@ -9917,7 +9917,7 @@ fn ページの表に_再生の確かめの印と数を出し_印からアーカ
                 "再生: 失敗",
             ],
             ["同じ 1", "違いあり 1", "判じられない 1", "まだ 1", "失敗 1"],
-            "（読めている 9 行の内）",
+            "（読めている 100 行の内）",
         ),
         (
             Lang::En,
@@ -9935,7 +9935,7 @@ fn ページの表に_再生の確かめの印と数を出し_印からアーカ
                 "Pending 1",
                 "Failed 1",
             ],
-            "(of the 9 rows loaded)",
+            "(of the 100 rows loaded)",
         ),
     ] {
         let mut app = App::new(lang, "/crawls", "?view=table");
@@ -9944,7 +9944,7 @@ fn ページの表に_再生の確かめの印と数を出し_印からアーカ
         app.tick(1.0);
         tell_crawl(&mut app, 0, Ok(detail_json(0)));
         let rows = with_fidelity(
-            &rows_json(0, 9, Some("9")),
+            &rows_json(0, ROWS_PAGE, Some("100")),
             "pages",
             &[
                 (0, "done", Some("same")),
