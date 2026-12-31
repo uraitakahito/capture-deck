@@ -67,10 +67,12 @@ ci/docs-build.sh           # mdbook が要る（バージョンは .github/workf
 - 章の中の相対の link が、同じ冊の中の、在る file を指すか
 - 本の中の絵が、重すぎないか（1 枚 150 KiB・合わせて 1 MiB まで）
 - 図の SVG が、元の file と揃っているか
-- mdbook が、警告を出さないか
+- mdbook が、警告や誤りを出さないか
 - 英語の本に、日本語が残っていないか
 
 本は、バージョンの tag（`v*`）を push した時に、GitHub Pages に出ます。
+
+「CHANGELOG」のページは、本を作る時に、repo の根の `CHANGELOG.md` を取り込みます。変えた事は、そちらにだけ書きます。link は、本でも開けるように、`https://` から書きます。英語のページは、GitHub の `CHANGELOG.md` への link だけです。
 
 ### 図
 

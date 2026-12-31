@@ -12,3 +12,7 @@
 # 作る
 
 - [開発](development.md)
+
+---
+
+[CHANGELOG](changelog.md)

@@ -12,3 +12,7 @@
 # Build
 
 - [Development](development.md)
+
+---
+
+[CHANGELOG](changelog.md)

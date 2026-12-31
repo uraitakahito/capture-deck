@@ -67,10 +67,12 @@ Before and after building, the script checks:
 - that relative links in chapters point to existing files in the same book
 - that images in the book are not too heavy (150 KiB each, 1 MiB in total)
 - that the SVG figures match their source files
-- that mdbook prints no warnings
+- that mdbook prints no warnings or errors
 - that no Japanese is left in the English book
 
 The book is published to GitHub Pages when a version tag (`v*`) is pushed.
+
+The Japanese CHANGELOG page takes in `CHANGELOG.md` from the root of the repository when the book is built, so write changes only there. Write links in it from `https://` so that they also open in the book. The English page only links to `CHANGELOG.md` on GitHub.
 
 ### Figures
 
