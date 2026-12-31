@@ -16,7 +16,6 @@ capture-deck は、Web Capture を開発するときに、手元で開く画面�
 
 - **この機械の中だけで動きます。** server は 127.0.0.1 だけで待ち受け、外からは開けません。
 - **サインインの設定が無ければ、作り物のデータを出します。** capture-ledger には訊かず、example の host の、作り物のクロールを描きます（画面に、そう出ます）。この本の画面の写しは、みな、この作り物のデータです。
-- バージョンごとに変えた事は、[CHANGELOG](https://github.com/uraitakahito/capture-deck/blob/main/CHANGELOG.md) に書きます。
 
 ## 始める
 

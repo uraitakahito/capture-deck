@@ -2,10 +2,10 @@
 # この本（docs/）を作る: 日本語（docs/src/）を docs/book/ に、英語（docs/en/）を docs/book/en/ に。
 # 作る前と後に、次を見る（どれかが外れると 1 で終わる）:
 #   - 2 冊の章の file の名が揃っているか（片方にだけ在る章を作らない）
-#   - 章の中の相対の link が、同じ冊の中の在る file を指すか（src の外の file は site に写らないので、絶対の URL で書く）
+#   - 章の中の相対の link が、同じ冊の中の在る file を指すか（src の外の file は site に写らないので、絶対の URL で書く。本に取り込む ../CHANGELOG.md も見る）
 #   - 本の中の絵（src・en の下の png・webp・jpg・gif）が重すぎないか（1 枚 150 KiB・合わせて 1 MiB まで）
 #   - 図（docs/figures/ の SVG）が、元（.draft と .json）と揃っているか（ci/docs-figures.pl。本に埋めるのも、この script）
-#   - mdbook が警告を出さないか（閉じていない HTML の tag は、site で字が消える）
+#   - mdbook が警告や誤りを出さないか（閉じていない HTML の tag は、site で字が消える。取り込む file を読めないと、印がそのまま残る）
 #   - 英語の本の本文と目次（en/SUMMARY.md）に、日本語が残っていないか（本文でわざと残す字は <span lang="ja">…</span> で囲む）
 # 要る道具（PATH に）: mdbook・perl。版は .github/workflows/docs.yml の env。
 # 使い方: ci/docs-build.sh（CI の docs.yml も同じ）
@@ -33,21 +33,22 @@ if ! perl -CSD -0777 -e '
       my $to = $1;
       next if $to =~ /^[a-z][a-z0-9+.-]*:/i || $to =~ /^#/;
       (my $path = $to) =~ s/#.*//;
-      if ($path =~ m{(^|/)\.\.(/|$)} || !-e "$dir/$path") { print STDERR "$file: $to\n"; $bad = 1 }
+      # CHANGELOG.md は src の外に在るので、相対の link は、repo では開けても本では切れる。
+      if ($file =~ m{^\.\./} || $path =~ m{(^|/)\.\.(/|$)} || !-e "$dir/$path") { print STDERR "$file: $to\n"; $bad = 1 }
     }
   }
-  exit $bad;' src/*.md en/*.md; then
+  exit $bad;' src/*.md en/*.md ../CHANGELOG.md; then
   echo "上の link は、同じ冊の中の在る file を指していない（src の外の file は https://github.com/uraitakahito/capture-deck/blob/main/… の形で書く）。" >&2
   exit 1
 fi
 
-# mdbook を流し、警告（閉じていない HTML の tag など。site では字が消える）が出たら落とす。
+# mdbook を流し、警告（閉じていない HTML の tag など。site では字が消える）や誤り（取り込む file を読めない など。mdbook は 0 で終わる）が出たら落とす。
 build() {
   local log
   log=$(mdbook build "$@" 2>&1) || { printf '%s\n' "$log" >&2; exit 1; }
   printf '%s\n' "$log"
-  if printf '%s\n' "$log" | grep -q ' WARN '; then
-    echo "mdbook が警告を出した（上の WARN の行）。山かっこの字は \`…\` で囲む。" >&2
+  if printf '%s\n' "$log" | grep -qE '(^| )(WARN|ERROR) '; then
+    echo "mdbook が警告か誤りを出した（上の WARN・ERROR の行）。山かっこの字は \`…\` で囲む。" >&2
     exit 1
   fi
 }
