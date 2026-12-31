@@ -16,7 +16,6 @@ After signing in, it shows capture-ledger's crawls in three views.
 
 - **It runs on this machine only.** The server listens on 127.0.0.1 and cannot be opened from outside.
 - **Without sign-in settings, it shows sample data.** It does not ask capture-ledger; it draws made-up crawls of example hosts (the screen says so). Every screenshot in this book shows this sample data.
-- **Moving pictures and sound can be turned off.** The switches are in the top bar, and the choice stays in the URL ([Settings](settings.md)).
 - Changes in each version are listed in the [CHANGELOG](https://github.com/uraitakahito/capture-deck/blob/main/CHANGELOG.md).
 
 ## Getting started
