@@ -25,6 +25,7 @@ use capture_deck_core::view::{View, boot_off_from_search, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
 pub use self::screens::Topic;
+pub use self::screens::compared::{Bitmap, Unopened};
 use self::screens::fidelity::Patience;
 pub use self::screens::fidelity::{FIDELITY_PACE, FIDELITY_TRIES};
 use self::screens::{Screens, Source};
@@ -133,6 +134,8 @@ pub enum Ask {
     Archives(String),
     /// アーカイブ 1 つ（`GET /api/archives/{id}`）。持つのは、アーカイブの id。
     Archive(String),
+    /// 比べた絵 1 枚。持つのは、行き先（path）。答えは [`Answer::Picture`] で受ける。
+    Picture(String),
     /// 後から足した画面の読み（`GET <target>`。[`screens`]）。`topic` は、どの画面の何の読みか。`turn` は、頼みの番号
     /// （答えに、そのまま載せて返す）。`target` は、行き先（path と `?…`）。
     Read {
@@ -255,6 +258,11 @@ pub enum Answer {
     Archives {
         target: String,
         result: Result<String, Refusal>,
+    },
+    /// 比べた絵 1 枚の答え（[`Ask::Picture`]）。`target` は、訊いた行き先。
+    Picture {
+        target: String,
+        result: Result<Bitmap, Unopened>,
     },
     /// [`Ask::Archive`] の答え。`id` は、訊いたアーカイブの id。
     Archive {
@@ -624,6 +632,9 @@ impl App {
     /// - 表だけが持つ画面なら、見せ方を表にする（そこから別の画面へ移っても、表のまま）。
     /// - アーカイブの一覧・アーカイブ 1 つなら、開くたびに、読み直す。
     fn show(&mut self, screen: Option<Screen>) {
+        if !matches!(screen, Some(Screen::Archive(_))) {
+            self.screens.compared.close();
+        }
         match &screen {
             Some(Screen::Crawl(id)) => {
                 self.data.follow(id.clone());
@@ -650,6 +661,7 @@ impl App {
                     };
                 }
                 self.viewing.stale = true;
+                self.screens.compared.open(id);
             }
             Some(Screen::Check { archive, profile }) => {
                 let checking = &self.checking;
@@ -938,9 +950,9 @@ impl App {
     }
 
     /// アーカイブの一覧・アーカイブ 1 つ・検証の画面が、読み直しを待っていれば、訊く（検証は、頼む）。一覧は、頭が先で、
-    /// 押してあった「続き」は、その後。
+    /// 押してあった「続き」は、その後。サインインの設定が無い時は、一覧と 1 つだけ、作り物の答えを読む。
     fn ask_archives(&mut self) {
-        match &self.screen {
+        let ask = match &self.screen {
             Some(Screen::Archives) if self.shelf.stale && self.shelf.waiting.is_none() => {
                 let target = self
                     .sent_conditions()
@@ -948,27 +960,30 @@ impl App {
                 self.shelf.stale = false;
                 self.shelf.asked_at = self.now;
                 self.shelf.waiting = Some((target.clone(), false));
-                self.effects.push(Effect::Ask(Ask::Archives(target)));
+                Ask::Archives(target)
             }
             Some(Screen::Archives) if self.shelf.want_more && self.shelf.waiting.is_none() => {
                 self.shelf.want_more = false;
                 // 続きが在り、始められる人の時だけ。
-                if let Some(next) = self.shelf.next.as_ref().filter(|_| !self.viewer()) {
-                    let target = self
-                        .shelf
-                        .conds
-                        .ledger_path(Some(next), self.calendar.midnight);
-                    self.shelf.waiting = Some((target.clone(), true));
-                    self.effects.push(Effect::Ask(Ask::Archives(target)));
-                }
+                let Some(next) = self.shelf.next.as_ref().filter(|_| !self.viewer()) else {
+                    return;
+                };
+                let target = self
+                    .shelf
+                    .conds
+                    .ledger_path(Some(next), self.calendar.midnight);
+                self.shelf.waiting = Some((target.clone(), true));
+                Ask::Archives(target)
             }
             Some(Screen::Archive(id)) if self.viewing.stale && !self.viewing.waiting => {
                 self.viewing.stale = false;
                 self.viewing.waiting = true;
-                self.effects.push(Effect::Ask(Ask::Archive(id.clone())));
+                Ask::Archive(id.clone())
             }
             Some(Screen::Check { archive, profile })
-                if self.checking.stale && !self.checking.waiting =>
+                if self.checking.stale
+                    && !self.checking.waiting
+                    && self.session != Session::Off =>
             {
                 self.checking.stale = false;
                 self.checking.waiting = true;
@@ -976,6 +991,28 @@ impl App {
                     archive: archive.clone(),
                     profile: *profile,
                 });
+                return;
+            }
+            _ => return,
+        };
+        if self.session != Session::Off {
+            self.effects.push(Effect::Ask(ask));
+            return;
+        }
+        let read = |target: &str| {
+            capture_deck_core::sample::answer(target).ok_or(Refusal::Status {
+                status: 404,
+                body: String::new(),
+            })
+        };
+        match ask {
+            Ask::Archives(target) => {
+                let result = read(&target);
+                self.tell(Answer::Archives { target, result });
+            }
+            Ask::Archive(id) => {
+                let result = read(&format!("/api/archives/{id}"));
+                self.tell(Answer::Archive { id, result });
             }
             _ => {}
         }
@@ -1046,13 +1083,14 @@ impl App {
         self.ask_trace();
         self.ask_decided();
         self.ask_fix();
-        // 時を待つ読みが 4 つ（予定・リンクの構成・書きかけの TypeScript の確かめ・再生の確かめの待ちの様子）。いちばん早い
-        // 時刻に、起こしてもらう。
+        // 時を待つ読みが 5 つ（予定・リンクの構成・書きかけの TypeScript の確かめ・再生の確かめの待ちの様子と、詳細）。
+        // いちばん早い時刻に、起こしてもらう。
         let waits = [
             self.ask_run(),
             self.ask_links_screen(),
             self.ask_schedules(),
             self.ask_fidelity(),
+            self.ask_compared(),
         ];
         waits.into_iter().flatten().reduce(f64::min)
     }
@@ -1071,6 +1109,7 @@ impl App {
         let decided = self.act_decided();
         let ran = self.act_run();
         let fixed = self.act_fix();
+        let looked = self.act_compared();
         searched
             || exempted
             || scheduled
@@ -1082,6 +1121,7 @@ impl App {
             || decided
             || ran
             || fixed
+            || looked
     }
 
     /// 今、描く見せ方。表だけが持つ画面（新しいクロール・アーカイブ・検証）は、選んだ見せ方に依らず、表で開く。
@@ -1307,6 +1347,7 @@ impl App {
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
                 Topic::Schedules => self.tell_schedules(turn, result),
                 Topic::FidelityStatus => self.tell_fidelity_status(turn, result),
+                Topic::Fidelity => self.tell_compared(turn, result),
                 Topic::Links => self.tell_links_screen(turn, result),
                 Topic::LinksPage => self.tell_links_page(turn, result),
                 Topic::Changes => self.tell_changes(turn, result),
@@ -1378,9 +1419,11 @@ impl App {
                 | Topic::TraceIndexLine
                 | Topic::TraceFailure
                 | Topic::FidelityStatus
+                | Topic::Fidelity
                 | Topic::Decided
                 | Topic::RobotsTxt => {}
             },
+            Answer::Picture { target, result } => self.tell_picture(&target, result),
             Answer::Archives { target, result } => {
                 // 条件を替えた後に届いた、前の答えは捨てる。
                 let more = match &self.shelf.waiting {
@@ -1868,7 +1911,8 @@ impl App {
             Session::In(_) => {}
             // サインインの設定が無い: server には訊かない。後から足した画面だけが、作り物の答えを読む。
             Session::Off => {
-                // 作り物の答えは、間を置いて読み直さない。
+                // 作り物の答えは、間を置いて読み直さない。検証は、頼まない（`ask_archives` が、画面で見分ける）。
+                self.ask_archives();
                 let _ = self.ask_screens();
                 return None;
             }
@@ -2107,6 +2151,17 @@ impl App {
                 if self.prompt.busy { "sending" } else { "idle" }.to_owned(),
             ),
             ("archives", self.shelf.rows.len().to_string()),
+            // アーカイブ 1 つの画面: 再生の確かめの印と、描けている絵の数・開けなかった絵の数。
+            (
+                "replay",
+                self.screens
+                    .compared
+                    .shown()
+                    .map_or("", |detail| detail.mark.name())
+                    .to_owned(),
+            ),
+            ("pictures", self.screens.compared.counts().0.to_string()),
+            ("picturesBad", self.screens.compared.counts().1.to_string()),
             (
                 "motion",
                 if self.motion() { "on" } else { "off" }.to_owned(),
@@ -2689,9 +2744,9 @@ impl App {
                         limit: self.write_limit,
                         unread,
                     };
-                    // アーカイブを読むのは、サインインしている時だけ（作り物のデータに、アーカイブは無い）。
+                    // 検証を頼むのは、サインインしている時だけ（作り物のデータに、検証の画面の報告は無い）。
                     let live = matches!(self.session, Session::In(_));
-                    let sample = (!live).then(|| text::archives_sample(self.lang));
+                    let sample = (!live).then(|| text::check_sample(self.lang));
                     let viewer = self.can_submit == Some(false);
                     let shelf = &mut self.shelf;
                     let asking = shelf.stale || shelf.waiting.is_some();
@@ -2705,7 +2760,7 @@ impl App {
                         // 「読んでいる」と出すのは、初めて読む時だけ（間を置いた読み直しのたびには、出さない）。
                         loading: live && asking && shelf.rows.is_empty(),
                         more_busy: shelf.want_more || matches!(shelf.waiting, Some((_, true))),
-                        said: shelf.said.as_deref().or(sample),
+                        said: shelf.said.as_deref(),
                         fidelity: self.screens.fidelity.shown(),
                         viewer,
                         offset: self.calendar.offset,
@@ -2714,7 +2769,7 @@ impl App {
                     let one = ArchivePane {
                         archive: viewing.archive.as_ref(),
                         loading: live && (viewing.stale || viewing.waiting),
-                        said: viewing.said.as_deref().or(sample),
+                        said: viewing.said.as_deref(),
                         offset: self.calendar.offset,
                     };
                     let checking = &self.checking;

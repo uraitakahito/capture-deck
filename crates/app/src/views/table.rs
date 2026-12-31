@@ -9,8 +9,8 @@ use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 use capture_deck_core::screen::{Profile, Screen};
 
 use super::{
-    CrawlPane, Data, Fx, Panes, TableActs, archives, changes, check, exemptions, history, links,
-    page_color, schedules, scripts, search, start, state_color, trace, wacz,
+    CrawlPane, Data, Fx, Panes, TableActs, archives, changes, check, exemptions, fidelity, history,
+    links, page_color, schedules, scripts, search, start, state_color, trace, wacz,
 };
 use crate::app::screens::Screens;
 use crate::app::screens::decided::{Decided, Pick, Tab};
@@ -175,7 +175,17 @@ pub fn show(
                 });
         }
         Screen::Archives => archives::list(ui, lang, palette, panes.archives, &mut acts),
-        Screen::Archive(id) => archives::one(ui, lang, palette, id, panes.archive, &mut acts),
+        Screen::Archive(id) => {
+            let (screens, offset) = (panes.screens, panes.offset);
+            // 絵を 3 枚並べるので、窓が低ければ、巻いて見る。
+            ScrollArea::vertical()
+                .id_salt("archive-one-scroll")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    archives::one(ui, lang, palette, id, panes.archive, &mut acts);
+                    fidelity::compared(ui, lang, palette, &mut screens.compared, offset);
+                });
+        }
         Screen::Check { archive, profile } => {
             let which = (archive.as_str(), *profile);
             check::show(ui, lang, palette, which, panes.check, &mut acts);
@@ -917,7 +927,7 @@ fn live_detail(
     });
     let marks = Tally::of(pane.rows.iter().map(|row| row.fidelity));
     let part = pane.more.then_some(pane.rows.len());
-    if super::fidelity::tally(ui, lang, palette, marks, (part, pane.gave_up)) {
+    if fidelity::tally(ui, lang, palette, marks, (part, pane.gave_up)) {
         acts.again = true;
     }
     // 見えている行だけを描く（続きを読むと、数百行になる）。
@@ -954,7 +964,7 @@ fn live_detail(
                         }
                     }
                     if let Some(archive) = &row.archive {
-                        super::fidelity::mark(ui, lang, palette, (row.fidelity, archive), acts);
+                        fidelity::mark(ui, lang, palette, (row.fidelity, archive), acts);
                     }
                     // 取り込みを頼んだページは、経緯を持つ（クロールの id と、ページの id が、URL に書ける形の時）。
                     let trace = crawl

@@ -1,4 +1,5 @@
-//! 画面を配る道: 画面の path（[`Screen`]）には HTML を、`/static/` の下には HTML が読む物を返す。
+//! 画面を配る道: 画面の path（[`Screen`]）には HTML を、`/static/` の下には HTML が読む物を、`/sample/` の下には作り物の絵を
+//! 返す。
 //!
 //! どれも binary に埋め込む。HTML・CSS・起こす script・tab の印は `web-src/` の物。`capture_deck.js` と
 //! `capture_deck_bg.wasm` は、画面の crate を build した物（`ci/build-web.sh` が `web/` に置く）で、無ければ `build.rs` が
@@ -38,7 +39,7 @@ macro_rules! asset {
     };
 }
 
-static ASSETS: [Asset; 6] = [
+static ASSETS: [Asset; 9] = [
     asset!(
         "/static/app.css",
         "text/css; charset=utf-8",
@@ -66,6 +67,22 @@ static ASSETS: [Asset; 6] = [
         "/static/licenses.txt",
         "text/plain; charset=utf-8",
         "../../../licenses/web.third-party.txt"
+    ),
+    // 作り物の、比べた絵（サインインの設定が無い時に、画面が、中継の絵の代わりに読む）。
+    asset!(
+        "/sample/fidelity/capture.webp",
+        "image/webp",
+        "../web-src/sample/capture.webp"
+    ),
+    asset!(
+        "/sample/fidelity/replay.webp",
+        "image/webp",
+        "../web-src/sample/replay.webp"
+    ),
+    asset!(
+        "/sample/fidelity/diff.webp",
+        "image/webp",
+        "../web-src/sample/diff.webp"
     ),
 ];
 

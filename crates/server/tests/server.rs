@@ -222,6 +222,9 @@ async fn 画面が読む物は_型と_etag_を付けて返す() {
         ("/static/capture_deck.js", "text/javascript; charset=utf-8"),
         ("/static/capture_deck_bg.wasm", "application/wasm"),
         ("/static/licenses.txt", "text/plain; charset=utf-8"),
+        ("/sample/fidelity/capture.webp", "image/webp"),
+        ("/sample/fidelity/replay.webp", "image/webp"),
+        ("/sample/fidelity/diff.webp", "image/webp"),
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");

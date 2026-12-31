@@ -1,5 +1,5 @@
 //! 画面の字（日本語と英語）。字が少ないので、表に直に持つ。
-use capture_deck_core::fidelity::{Fidelity, Status};
+use capture_deck_core::fidelity::{self, Fidelity, Picture, Status};
 use capture_deck_core::number::to_fixed;
 use capture_deck_core::view::View;
 
@@ -1635,12 +1635,146 @@ pub fn fidelity_status(lang: Lang, status: &Status) -> String {
     }
 }
 
-/// アーカイブの画面: サインインしていない（作り物のデータ）。
-pub fn archives_sample(lang: Lang) -> &'static str {
+/// 再生の確かめの、判定の訳。知らない語は、そのまま出す（確かめる側が、語を足す事が在る）。
+pub fn fidelity_reason(lang: Lang, reason: &str) -> String {
+    let said = match reason {
+        "pixels" => t(lang, "絵が違う", "The pictures differ"),
+        "not-found" => t(
+            lang,
+            "再生したら、「記録に無い」と出た",
+            "The replay said the page is not in the archive",
+        ),
+        "no-picture" => t(
+            lang,
+            "撮った時の絵が無い",
+            "There is no picture from capture time",
+        ),
+        "picture-unreadable" => t(
+            lang,
+            "撮った時の絵を取り出せない",
+            "The picture from capture time cannot be read",
+        ),
+        "browser-mismatch" => t(
+            lang,
+            "撮った時と、確かめるブラウザの版が違う",
+            "The checking browser is not the version used for the capture",
+        ),
+        "settle-unknown" => t(
+            lang,
+            "撮った時の待ち方の記録が無い",
+            "The archive does not record how the capture waited",
+        ),
+        "page-date-unreadable" => t(
+            lang,
+            "撮った時刻を読めない",
+            "The capture time cannot be read",
+        ),
+        "replay-failed" => t(lang, "再生できなかった", "The page could not be replayed"),
+        "size-mismatch" => t(
+            lang,
+            "2 枚の絵の大きさが違う",
+            "The two pictures differ in size",
+        ),
+        "too-little-compared" => t(
+            lang,
+            "動く所が広く、比べられた所が狭すぎる",
+            "Too much of the page moves, so too little could be compared",
+        ),
+        other => other,
+    };
+    said.to_owned()
+}
+
+/// 割合（0〜1）を % で。0 でないのに 0.00% になる小ささは、「0.01% 未満」と言う。
+pub fn percent(lang: Lang, ratio: f64) -> String {
+    let said = to_fixed(ratio * 100.0, 2);
+    if ratio > 0.0 && said == "0.00" {
+        return t(lang, "0.01% 未満", "less than 0.01%").to_owned();
+    }
+    format!("{said}%")
+}
+
+/// 確かめの版（ビューアの tag と、判定の決まりの版）。
+pub fn fidelity_version(lang: Lang, viewer: &str, judge: u64) -> String {
+    match lang {
+        Lang::Ja => format!("ビューア {viewer}・判定 {judge}"),
+        Lang::En => format!("viewer {viewer}, rules {judge}"),
+    }
+}
+
+/// 再生で誤りになった要求 1 つ。
+pub fn fidelity_request(lang: Lang, request: &fidelity::Request) -> String {
+    let fidelity::Request {
+        status,
+        url,
+        recorded,
+    } = request;
+    match (lang, recorded) {
+        (_, None) => format!("{status} {url}"),
+        (Lang::Ja, Some(recorded)) => format!("{status}（撮った時は {recorded}） {url}"),
+        (Lang::En, Some(recorded)) => format!("{status} (was {recorded} when captured) {url}"),
+    }
+}
+
+/// 比べた絵の名。
+pub fn picture_name(lang: Lang, picture: Picture) -> &'static str {
+    match picture {
+        Picture::Capture => t(lang, "撮った時", "At capture time"),
+        Picture::Replay => t(lang, "再生", "Replayed"),
+        Picture::Diff => t(lang, "違い", "Difference"),
+    }
+}
+
+/// 比べた絵を押す所の名（読み上げの字）。
+pub fn picture_open(lang: Lang, picture: Picture) -> String {
+    let name = picture_name(lang, picture);
+    match lang {
+        Lang::Ja => format!("絵「{name}」を新しいタブで開く"),
+        Lang::En => format!("Open the picture \"{name}\" in a new tab"),
+    }
+}
+
+/// 比べた絵が無い訳。
+pub fn picture_missing(lang: Lang, mark: Fidelity, picture: Picture) -> &'static str {
+    if mark == Fidelity::Same && picture == Picture::Diff {
+        return t(
+            lang,
+            "無い（同じなので、作らない）",
+            "None (nothing differs)",
+        );
+    }
+    t(lang, "この絵は無い", "Not available")
+}
+
+/// 絵を開けない: このブラウザが、開けなかった。
+pub fn picture_broken(lang: Lang) -> &'static str {
+    t(lang, "この絵を開けない", "This picture cannot be opened")
+}
+
+/// 絵を開けない: WebP でない。
+pub fn picture_foreign(lang: Lang) -> &'static str {
     t(
         lang,
-        "アーカイブと検証は、サインインして、capture-ledger から読む（作り物のデータには無い）",
-        "Archives and validation need signing in (the sample data has none)",
+        "届いた物が WebP でないので、開かない",
+        "Not opened: the data is not WebP",
+    )
+}
+
+/// 絵を開けない: 大きすぎる。
+pub fn picture_too_large(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "絵が 16 MiB を越えるので、開かない",
+        "Not opened: the picture is over 16 MiB",
+    )
+}
+
+/// 検証の画面: サインインしていない（作り物のデータ）。
+pub fn check_sample(lang: Lang) -> &'static str {
+    t(
+        lang,
+        "検証は、サインインすると頼める（作り物のデータには、報告が無い）",
+        "Validation needs signing in (the sample data has no reports)",
     )
 }
 

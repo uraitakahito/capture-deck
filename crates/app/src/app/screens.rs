@@ -8,6 +8,7 @@
 //! サインインの設定が無い時は、殻が、作り物の答え（`capture_deck_core::sample::answer`）を、本物と同じ道で渡す。
 //! 画面は、どちらの答えも、同じ読み方で読む。
 pub mod changes;
+pub mod compared;
 pub mod decided;
 pub mod exemptions;
 pub mod fidelity;
@@ -80,6 +81,8 @@ pub enum Topic {
     TraceFailure,
     /// 再生の確かめの、待ちの様子（`GET /api/fidelity/status`。アーカイブの一覧が読む）。
     FidelityStatus,
+    /// 再生の確かめの、アーカイブ 1 つの詳細（`GET /api/archives/<id>/fidelity`）。
+    Fidelity,
     /// クロール 1 本の、規則の判断（`GET /api/crawls/<id>/decisions`）。
     Decided,
     /// 撮った時の robots.txt の本文（`GET /api/crawls/<id>/robots-txt/<sha256>`。字のまま）。
@@ -231,6 +234,7 @@ pub struct Screens {
     pub run: run::RunForm,
     pub fixing: fix::Fixing,
     pub fidelity: fidelity::Checks,
+    pub compared: compared::Compared,
 }
 
 #[cfg(test)]

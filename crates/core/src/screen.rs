@@ -18,6 +18,21 @@ pub fn is_id(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+/// UUID の形か（8-4-4-4-12 の、16 進の小文字）。server の中継が、この形だけを通す道が在るので、画面の側と、決まりを
+/// 1 つにしてある。
+pub fn is_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    let hex = |part: &str| {
+        part.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(part, len)| part.len() == len && hex(part))
+}
+
 /// 検証の profile（どの決まりで検証するか）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {

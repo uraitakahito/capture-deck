@@ -44,6 +44,12 @@ When capture-ledger replays archives and compares them with the screenshots take
 - The number of pending and failed checks is shown above the archive list (only for people who can start crawls).
 - While a row is pending, the page table reloads every 30 seconds, even after the crawl has ended. If the number does not change 10 times in a row, reloading stops and a Reload button appears.
 
+The screen for one archive shows the details.
+
+- The result and its reason, the number and share of different pixels, the share that could be compared, failed requests, when the check ran, and the version of the check.
+- The pictures that were compared: the one from capture time, the replayed one, and one that marks the differences. Press a picture to open it at full size in a new tab.
+- When a newer version of the check is out, an older result says that a new check is pending.
+
 ## How long the screen waits
 
 The screen puts a limit on how long it waits for each request to the server. Past the limit it cuts the request.

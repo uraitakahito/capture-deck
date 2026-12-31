@@ -30,13 +30,13 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
+use capture_deck_core::screen::is_uuid;
 use http_body_util::Full;
 use percent_encoding::percent_decode_str;
 
 use crate::App;
 use crate::auth::flow::Secret;
 use crate::outbound::Http;
-use crate::relay::routes::is_uuid;
 use crate::relay::{self, Outgoing, PASS_BYTES};
 use crate::signin::session_of;
 

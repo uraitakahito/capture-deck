@@ -7,6 +7,8 @@
 //!
 //! どの関数も、受けるのは **要求の行き先の字そのまま**（path と、付いていれば `?…`。符号は解かない）。
 
+use capture_deck_core::screen::is_uuid;
+
 /// `/api/` より後ろを、`/` で分ける。query を持つ形・`/api/` で始まらない形は `None`。
 fn segments(target: &str) -> Option<Vec<&str>> {
     let rest = target.strip_prefix("/api/")?;
@@ -19,20 +21,6 @@ fn is_id(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
-}
-
-/// UUID の形（8-4-4-4-12 の、16 進の小文字）。
-pub(crate) fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    let hex = |part: &str| {
-        part.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    };
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(part, len)| part.len() == len && hex(part))
 }
 
 /// script の名（英小文字・数字・`-` だけの、空でない字）。

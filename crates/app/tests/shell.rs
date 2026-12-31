@@ -2,8 +2,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use capture_deck_app::{
-    Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
-    FIDELITY_PACE, FIDELITY_TRIES, LINKS_PACE, Lang, ROWS_PAGE, Refusal, Topic, theme,
+    Answer, App, Ask, Bitmap, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
+    FIDELITY_PACE, FIDELITY_TRIES, LINKS_PACE, Lang, ROWS_PAGE, Refusal, Topic, Unopened, theme,
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
@@ -17,8 +17,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 /// 積んだ頼みを、取り出す。**予定の、間を置いた読み（[`Topic::Schedules`]）は、除く**: サインインしている間は、どの画面
 /// でも、時計が、予定を読む（定期実行の帯と、タブの数のため）。ほかの物を見る試験は、それを数えない。予定の読みを見る試験は、
-/// [`schedule_asks`] を使う。アーカイブの一覧が、間を置いて読む、再生の確かめの待ちの様子
-/// （[`Topic::FidelityStatus`]）も、同じ訳で除く（見る試験は [`fidelity_asks`]）。
+/// [`schedule_asks`] を使う。アーカイブの画面が、一緒に読む、再生の確かめ
+/// （[`Topic::FidelityStatus`]・[`Topic::Fidelity`]）も、同じ訳で除く（見る試験は [`fidelity_asks`]・[`compared_asks`]）。
 fn taken(app: &mut App) -> Vec<Effect> {
     app.take_effects()
         .into_iter()
@@ -26,7 +26,7 @@ fn taken(app: &mut App) -> Vec<Effect> {
             !matches!(
                 effect,
                 Effect::Ask(Ask::Read {
-                    topic: Topic::Schedules | Topic::FidelityStatus,
+                    topic: Topic::Schedules | Topic::FidelityStatus | Topic::Fidelity,
                     ..
                 })
             )
@@ -7854,9 +7854,7 @@ fn 作り物のデータでは_作り物の_wacz_を出す() {
             .iter()
             .any(|effect| matches!(effect, Effect::Validate { .. }))
     );
-    shown.get_by_label(
-        "アーカイブと検証は、サインインして、capture-ledger から読む（作り物のデータには無い）",
-    );
+    shown.get_by_label("検証は、サインインすると頼める（作り物のデータには、報告が無い）");
     assert!(shown.query_by_label_contains("rule").is_none());
     assert!(shown.query_by_label_contains("wacz-validator").is_none());
 }
@@ -10189,5 +10187,331 @@ fn 確かめない配備と_この道の無い_capture_ledger_では_待ちの�
         app.open("/archives", "?view=table");
         app.tick(500.0);
         assert_eq!(fidelity_asks(app).len(), 1);
+    }
+}
+
+/// アーカイブ 1 つの画面を開き、一覧の答えまで受けた所（確かめの詳細の頼みは、まだ答えていない）。
+fn archive_one(lang: Lang) -> (App, u32) {
+    let id = archive_key(0);
+    let mut app = App::new(lang, &format!("/archives/{id}"), "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(1.0);
+    let asked = compared_asks(&mut app);
+    app.tell(Answer::Archive {
+        id,
+        result: Ok(serde_json::json!({ "archive": archive_item(0) }).to_string()),
+    });
+    assert_eq!(asked.len(), 1);
+    (app, asked[0])
+}
+
+/// 積んだ頼みのうち、確かめの詳細の読みの番号。
+fn compared_asks(app: &mut App) -> Vec<u32> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic: Topic::Fidelity,
+                turn,
+                target,
+            }) => {
+                assert_eq!(target, format!("/api/archives/{}/fidelity", archive_key(0)));
+                Some(turn)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn tell_compared(app: &mut App, turn: u32, result: Result<String, Refusal>) {
+    app.tell(Answer::Read {
+        topic: Topic::Fidelity,
+        turn,
+        result,
+    });
+}
+
+const ATTEMPT: &str = "0000000a-6a1e-4000-8000-00000000000a";
+const NEXT_ATTEMPT: &str = "0000000b-6a1e-4000-8000-00000000000b";
+
+/// 確かめの詳細（「違いあり」）。
+fn replay_detail(attempt: &str) -> serde_json::Value {
+    serde_json::json!({
+        "current": true, "version": { "viewer": "v0.8.0", "judge": 1 },
+        "state": "done", "verdict": "differs", "reason": "pixels",
+        "attemptId": attempt, "attempts": 0, "error": null,
+        "differentPixels": 12345, "comparedRatio": 0.985, "differentRatio": 0.00004, "failedRequests": 2,
+        "details": { "replay": { "requests": { "failed": [
+            { "status": 404, "url": "https://example.com/hero.jpg", "recordedStatus": 200 },
+            { "status": 404, "url": "https://example.net/pixel" },
+        ] } } },
+        "pictures": ["capture", "replay", "diff"], "checkedAt": "2026-12-27T00:20:00.000Z",
+    })
+}
+
+fn wrapped(detail: &serde_json::Value) -> Result<String, Refusal> {
+    Ok(serde_json::json!({ "fidelity": detail }).to_string())
+}
+
+fn picture_target(attempt: &str, kind: &str) -> String {
+    format!(
+        "/api/archives/{}/fidelity/{attempt}/images/{kind}",
+        archive_key(0)
+    )
+}
+
+/// 積んだ頼みのうち、比べた絵の行き先。
+fn picture_asks(app: &mut App) -> Vec<String> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Picture(target)) => Some(target),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 2×1 の絵の答え。`mark` は、どの絵かを見分ける byte。
+fn tell_picture(app: &mut App, attempt: &str, kind: &str, mark: u8) {
+    app.tell(Answer::Picture {
+        target: picture_target(attempt, kind),
+        result: Ok(Bitmap {
+            size: [2, 1],
+            rgba: vec![mark; 8],
+            bytes: vec![mark],
+        }),
+    });
+}
+
+fn picture_counts(app: &App) -> (String, String) {
+    let status = app.status();
+    (status["pictures"].clone(), status["picturesBad"].clone())
+}
+
+#[test]
+fn アーカイブ_1_つに_確かめの判定と数と絵を出し_絵は新しいタブで開ける() {
+    for (lang, labels, open) in [
+        (
+            Lang::Ja,
+            [
+                "再生の確かめ",
+                "違いあり",
+                "絵が違う",
+                "12345",
+                "0.01% 未満",
+                "98.50%",
+                "ビューア v0.8.0・判定 1",
+                "撮った時",
+                "違い",
+            ],
+            "絵「違い」を新しいタブで開く",
+        ),
+        (
+            Lang::En,
+            [
+                "Replay check",
+                "Differs",
+                "The pictures differ",
+                "12345",
+                "less than 0.01%",
+                "98.50%",
+                "viewer v0.8.0, rules 1",
+                "At capture time",
+                "Difference",
+            ],
+            "Open the picture \"Difference\" in a new tab",
+        ),
+    ] {
+        let (mut app, turn) = archive_one(lang);
+        tell_compared(&mut app, turn, wrapped(&replay_detail(ATTEMPT)));
+        assert_eq!(
+            picture_asks(&mut app),
+            ["capture", "replay", "diff"].map(|kind| picture_target(ATTEMPT, kind))
+        );
+        for (kind, mark) in [("capture", 1), ("replay", 2), ("diff", 3)] {
+            tell_picture(&mut app, ATTEMPT, kind, mark);
+        }
+        assert_eq!(picture_counts(&app), ("3".to_owned(), "0".to_owned()));
+        assert_eq!(app.status()["replay"], "differs");
+        let mut harness = harness(app);
+        for label in labels {
+            harness.get_by_label(label);
+        }
+        // 開くのは、読んだ byte。型は、画面が決めた物。
+        harness.get_by_label(open).click();
+        harness.run_steps(3);
+        assert!(taken(harness.state_mut()).contains(&Effect::OpenBytes {
+            mime: "image/webp",
+            bytes: vec![3],
+        }));
+    }
+}
+
+#[test]
+fn 誤りになった要求は_押すと一覧で出し_link_にしない() {
+    let (mut app, turn) = archive_one(Lang::Ja);
+    tell_compared(&mut app, turn, wrapped(&replay_detail(ATTEMPT)));
+    let mut harness = harness(app);
+    let said = "404（撮った時は 200） https://example.com/hero.jpg";
+    assert!(harness.query_by_label(said).is_none());
+    harness.get_by_label("誤りになった要求の一覧").click();
+    harness.run_steps(12);
+    harness.get_by_label(said);
+    harness.get_by_label("404 https://example.net/pixel");
+}
+
+#[test]
+fn 試行が替わったら_前の絵を捨て_後から届いた前の絵を受けない() {
+    let (mut app, turn) = archive_one(Lang::Ja);
+    // 前の版の結果で、確かめ直しを待っている。
+    let mut old = replay_detail(ATTEMPT);
+    old["current"] = serde_json::json!(false);
+    tell_compared(&mut app, turn, wrapped(&old));
+    picture_asks(&mut app);
+    tell_picture(&mut app, ATTEMPT, "capture", 1);
+    assert_eq!(picture_counts(&app).0, "1");
+    // 待つ間は、間を置いて訊き直す。同じ試行なら、読めた絵も、読んでいる絵も、訊き直さない。
+    app.tick(1.0 + FIDELITY_PACE - 0.1);
+    assert!(compared_asks(&mut app).is_empty());
+    app.tick(1.0 + FIDELITY_PACE);
+    let asked = compared_asks(&mut app);
+    tell_compared(&mut app, asked[0], wrapped(&old));
+    assert!(picture_asks(&mut app).is_empty());
+    assert_eq!(picture_counts(&app).0, "1");
+    // 確かめ直しが済んだ。
+    app.tick(1.0 + FIDELITY_PACE * 2.0);
+    let asked = compared_asks(&mut app);
+    tell_compared(&mut app, asked[0], wrapped(&replay_detail(NEXT_ATTEMPT)));
+    assert_eq!(picture_counts(&app).0, "0");
+    assert_eq!(picture_asks(&mut app).len(), 3);
+    tell_picture(&mut app, ATTEMPT, "replay", 2);
+    assert_eq!(picture_counts(&app).0, "0");
+    tell_picture(&mut app, NEXT_ATTEMPT, "replay", 2);
+    assert_eq!(picture_counts(&app).0, "1");
+    // 判定が付いたので、もう訊き直さない。
+    app.tick(1.0 + FIDELITY_PACE * 9.0);
+    assert!(compared_asks(&mut app).is_empty());
+    // 画面を離れたら、捨てる。
+    app.open("/archives", "?view=table");
+    assert_eq!(picture_counts(&app).0, "0");
+    assert_eq!(app.status()["replay"], "");
+}
+
+#[test]
+fn 開けない絵は_その_1_枚だけ訳を出し_読めた_byte_が在れば新しいタブで開ける() {
+    let (mut app, turn) = archive_one(Lang::Ja);
+    tell_compared(&mut app, turn, wrapped(&replay_detail(ATTEMPT)));
+    tell_picture(&mut app, ATTEMPT, "capture", 1);
+    for (kind, trouble) in [
+        ("replay", Unopened::Broken(vec![7])),
+        ("diff", Unopened::Foreign),
+    ] {
+        app.tell(Answer::Picture {
+            target: picture_target(ATTEMPT, kind),
+            result: Err(trouble),
+        });
+    }
+    assert_eq!(picture_counts(&app), ("1".to_owned(), "2".to_owned()));
+    let mut harness = harness(app);
+    harness.get_by_label("絵「撮った時」を新しいタブで開く");
+    harness.get_by_label("この絵を開けない");
+    harness.get_by_label("届いた物が WebP でないので、開かない");
+    taken(harness.state_mut());
+    // ボタンは、byte を読めた 1 枚にだけ付く。
+    harness.get_by_label("新しいタブで開く").click();
+    harness.run_steps(3);
+    assert!(taken(harness.state_mut()).contains(&Effect::OpenBytes {
+        mime: "image/webp",
+        bytes: vec![7],
+    }));
+}
+
+#[test]
+fn 画素の数が大きさと合わない答えでも_落ちずに_開けないと言う() {
+    let (mut app, turn) = archive_one(Lang::Ja);
+    tell_compared(&mut app, turn, wrapped(&replay_detail(ATTEMPT)));
+    app.tell(Answer::Picture {
+        target: picture_target(ATTEMPT, "capture"),
+        result: Ok(Bitmap {
+            size: [2, 2],
+            rgba: vec![0; 3],
+            bytes: vec![1],
+        }),
+    });
+    assert_eq!(picture_counts(&app), ("0".to_owned(), "1".to_owned()));
+}
+
+#[test]
+fn 確かめないアーカイブと_この道の無い_capture_ledger_では_欄ごと出さない() {
+    for result in [
+        Ok(r#"{"fidelity":null}"#.to_owned()),
+        Err(Refusal::Status {
+            status: 404,
+            body: r#"{"error":"not found"}"#.to_owned(),
+        }),
+    ] {
+        let (mut app, turn) = archive_one(Lang::Ja);
+        tell_compared(&mut app, turn, result);
+        app.tick(1.0 + FIDELITY_PACE * 4.0);
+        assert!(compared_asks(&mut app).is_empty());
+        let harness = harness(app);
+        harness.get_by_label("https://example.com/archived-0");
+        assert!(harness.query_by_label_contains("再生の確かめ").is_none());
+    }
+}
+
+#[test]
+fn 確かめの詳細を読めない時は_訳を出し_押せば読み直す() {
+    let (mut app, turn) = archive_one(Lang::Ja);
+    tell_compared(&mut app, turn, Err(Refusal::Unreachable));
+    let mut harness = harness(app);
+    harness.get_by_label("再生の確かめを読めない: server に届かない（か、答えが来ない）");
+    harness.state_mut().take_effects();
+    harness.get_by_label("読み直す").click();
+    harness.run_steps(3);
+    assert_eq!(compared_asks(harness.state_mut()).len(), 1);
+}
+
+#[test]
+fn サインインの設定が無い_server_では_作り物のアーカイブと絵を出す() {
+    let mut app = App::new(Lang::Ja, "/archives", "?view=table");
+    app.tell(Answer::Health(Ok(
+        r#"{"ok":true,"signIn":"off","signedIn":null}"#.to_owned(),
+    )));
+    app.tick(1.0);
+    assert_eq!(app.status()["archives"], "5");
+    let mut harness = harness(app);
+    harness.get_by_label("再生の確かめ: まだ 1・失敗 1");
+    harness.get_by_label("再生: 違いあり").click();
+    harness.run_steps(3);
+    // server には訊かない。絵だけ、server が配る作り物を読む。
+    let effects = harness.state_mut().take_effects();
+    let asked: Vec<_> = effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Ask(_)))
+        .collect();
+    let sample = |kind: &str| Effect::Ask(Ask::Picture(format!("/sample/fidelity/{kind}.webp")));
+    assert_eq!(
+        asked,
+        [&sample("capture"), &sample("replay"), &sample("diff")]
+    );
+    assert_eq!(harness.state().status()["replay"], "differs");
+}
+
+#[test]
+fn サインインが分かる前に開いても_分かったら_確かめの様子と詳細を訊く() {
+    let one = format!("/archives/{}", archive_key(0));
+    for (path, asks) in [
+        ("/archives", fidelity_asks as fn(&mut App) -> Vec<u32>),
+        (&one, compared_asks),
+    ] {
+        let mut app = App::new(Lang::Ja, path, "?view=table");
+        // server の様子が分からない間は、訊かない（訊いた事にも、しない）。
+        app.tick(1.0);
+        assert!(asks(&mut app).is_empty(), "{path}");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tick(2.0);
+        assert_eq!(asks(&mut app).len(), 1, "{path}");
     }
 }
