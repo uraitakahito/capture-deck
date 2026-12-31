@@ -148,6 +148,16 @@ pub fn is_webp(bytes: &[u8]) -> bool {
     bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
 }
 
+/// WebP の byte が、途中で切れているか（頭に書いてある長さに、足りない）。切れた絵を、読めた所までだけ描いて、開けたと
+/// 言うブラウザ（Safari の engine の WebKit）が在るので、開かせる前に見る。
+pub fn is_cut_short(webp: &[u8]) -> bool {
+    let Some(&[a, b, c, d]) = webp.get(4..8).and_then(|size| size.first_chunk::<4>()) else {
+        return true;
+    };
+    // 書いてあるのは、印（RIFF）と、この長さの欄より後ろの byte の数。
+    (webp.len() as u64) < u64::from(u32::from_le_bytes([a, b, c, d])) + 8
+}
+
 /// `width` × `height` の絵を、比を保って、長い辺が [`PICTURE_MAX_EDGE`] に収まる大きさにする（小さい絵は、そのまま。
 /// 辺は、少なくとも 1）。
 pub fn fit(width: u32, height: u32) -> (u32, u32) {
@@ -552,6 +562,12 @@ mod tests {
         ] {
             assert!(!is_webp(other));
         }
+        // 頭に書いてある長さは、後ろの 8 byte。
+        assert!(!is_cut_short(b"RIFF\x08\0\0\0WEBPVP8 "));
+        assert!(!is_cut_short(b"RIFF\x08\0\0\0WEBPVP8 more"));
+        assert!(is_cut_short(b"RIFF\x08\0\0\0WEBPVP8"));
+        assert!(is_cut_short(b"RIFF\xff\xff\xff\xffWEBPVP8 "));
+        assert!(is_cut_short(b"RIFF"));
         for (from, to) in [
             ((1280, 800), (1280, 800)),
             ((2560, 1600), (1280, 800)),

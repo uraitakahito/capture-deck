@@ -646,7 +646,7 @@ async fn bytes_of(response: web_sys::Response) -> Result<Vec<u8>, Refusal> {
 
 /// 比べた絵を読んで、画素にする。
 ///
-/// 中身は、取り込んだページの絵なので、信じない: WebP の印と、大きさの上限を見てから、ブラウザに開かせる。開けた絵は、
+/// 中身は、取り込んだページの絵なので、信じない: WebP の印と、大きさの上限と、切れていない事を見てから、ブラウザに開かせる。開けた絵は、
 /// 見えない canvas に、縮めて描いて、画素だけを読む（画面の中で、script や外への要求が動く道は、無い）。
 async fn picture(url: &str, lang: Lang) -> Result<Bitmap, Unopened> {
     let bytes = send_as(url, lang, How::Get, bytes_of)
@@ -657,6 +657,9 @@ async fn picture(url: &str, lang: Lang) -> Result<Bitmap, Unopened> {
     }
     if !fidelity::is_webp(&bytes) {
         return Err(Unopened::Foreign);
+    }
+    if fidelity::is_cut_short(&bytes) {
+        return Err(Unopened::Broken(bytes));
     }
     match pixels(&bytes).await {
         Ok((size, rgba)) => Ok(Bitmap { size, rgba, bytes }),

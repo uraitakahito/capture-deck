@@ -185,19 +185,27 @@ test('比べた絵 3 枚を、画面の中に描く', async ({ page }) => {
   await expectState(page, 'replay', 'differs');
   await expectState(page, 'pictures', '3');
   await expectState(page, 'pictures-bad', '0');
+  // 誤りは、写しを撮る前に見る: WebKit の時だけ、Playwright が、撮る前に、空の <style> を page に 1 度入れて（動きを
+  // そろえるため）、それが CSP に断られる。画面の誤りではない。
+  expect(problems).toEqual([]);
   // 違いの絵の、塗った所が、画面に出ている（絵は 1 枚の幅が 400 ほどなので、塗りは 1 万画素を越える）。
   await expect.poll(() => marked(page)).toBeGreaterThan(10_000);
-  expect(problems).toEqual([]);
 });
 
-test('壊れた絵は、その 1 枚だけを、開けないと言う', async ({ page }) => {
+test('壊れた絵だけを、開けないと言い、ほかの絵は出す', async ({ page }) => {
   const problems = await collectProblems(page);
   await page.route('**/sample/fidelity/replay.webp', async (route) => {
+    // 途中で切れた絵（WebKit は、読めた所までだけを描いて、開けたと言う。画面が、開かせる前に見分ける）。
     const whole = await (await route.fetch()).body();
     await route.fulfill({ contentType: 'image/webp', body: whole.subarray(0, 400) });
   });
+  await page.route('**/sample/fidelity/diff.webp', async (route) => {
+    // 頭の印と長さは合っていて、中身の無い絵（ブラウザが、開けないと言う）。
+    const whole = await (await route.fetch()).body();
+    await route.fulfill({ contentType: 'image/webp', body: Buffer.from(whole).fill(0, 12) });
+  });
   await open(page, `${DIFFERS}?view=table&boot=off`, 'archive', 'table');
-  await expectState(page, 'pictures', '2');
-  await expectState(page, 'pictures-bad', '1');
+  await expectState(page, 'pictures', '1');
+  await expectState(page, 'pictures-bad', '2');
   expect(problems).toEqual([]);
 });
