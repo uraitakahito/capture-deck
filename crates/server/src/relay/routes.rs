@@ -100,6 +100,19 @@ pub fn is_screenshot_route(target: &str) -> bool {
     )
 }
 
+/// 再生の確かめで比べた絵の道か（`GET /api/archives/<uuid>/fidelity/<試行の uuid>/images/<種類>`。絵の byte を返す）。
+/// capture-workbench には無い道。
+pub fn is_fidelity_picture_route(target: &str) -> bool {
+    let Some(parts) = segments(target) else {
+        return false;
+    };
+    matches!(
+        parts.as_slice(),
+        ["archives", id, "fidelity", attempt, "images", "capture" | "replay" | "diff"]
+            if is_uuid(id) && is_uuid(attempt)
+    )
+}
+
 /// クロールを 1 つの WACZ に包んで落とす道か（`GET`・`HEAD /api/crawls/<id>/replay-bundle/wacz`。無圧縮の zip で、
 /// 数 GB になりうる）。query は、版（`?rev=<1〜10 桁の数字。頭は 0 でない>`）だけ。
 pub fn is_pack_route(target: &str) -> bool {
@@ -120,18 +133,28 @@ pub fn is_pack_route(target: &str) -> bool {
 
 /// byte の答えを返す道か（絵と、包んだ WACZ）。この道の答えは、上流の見出しを多めに通す（[`super::PASS_BYTES`]）。
 ///
-/// capture-ledger の読む道で、byte を返すのは、この 2 つだけ。取れなかった時の絵（`…/trace/failure-screenshot`）は、
+/// capture-ledger の読む道で、byte を返すのは、節目の絵・再生の確かめの絵・包んだ WACZ だけ。取れなかった時の絵（`…/trace/failure-screenshot`）は、
 /// JSON の中に入って返るので、字の道。
 pub fn is_bytes_route(target: &str) -> bool {
-    is_screenshot_route(target) || is_pack_route(target)
+    is_screenshot_route(target) || is_fidelity_picture_route(target) || is_pack_route(target)
 }
 
-/// path は byte の道の形なのに、query が、その道の決めた形でない行き先か（絵の道に query・包んだ WACZ の道に `rev` の
-/// ほかの query）。字の道として流すと、上流が付けた守りの印（`sandbox`）と、落とす file の名・長さが落ちるので、
-/// 中継は、この形を断る。
-pub fn is_bytes_path_with_other_query(target: &str) -> bool {
+/// byte を返す道を指すのに、その道の決めた形でない行き先か:
+///
+/// - 絵の道に query・包んだ WACZ の道に `rev` のほかの query
+/// - 再生の確かめで比べた絵の道の形なのに、id が UUID の小文字でない・知らない種類（capture-ledger は、大文字の id でも
+///   絵を返す）
+///
+/// 字の道として流すと、上流が付けた守りの印（`sandbox`）と、落とす file の名・長さが落ちるので、中継は、この形を断る。
+pub fn is_misshapen_bytes_target(target: &str) -> bool {
     let path = target.split_once('?').map_or(target, |(path, _)| path);
-    is_bytes_route(path) && !is_bytes_route(target)
+    let picture = segments(path).is_some_and(|parts| {
+        matches!(
+            parts.as_slice(),
+            ["archives", _, "fidelity", _, "images", ..]
+        )
+    });
+    (picture || is_bytes_route(path)) && !is_bytes_route(target)
 }
 
 /// 読む道として、capture-ledger へ渡してよい行き先か。
@@ -176,6 +199,7 @@ mod tests {
     use super::*;
 
     const UUID: &str = "5b0c0003-6a1e-4000-8000-000000000003";
+    const ATTEMPT: &str = "5b0c0003-6a1e-4000-8000-0000000000a1";
 
     #[test]
     fn 書く道の形を受ける() {
@@ -247,6 +271,11 @@ mod tests {
         assert!(is_screenshot_route(&format!(
             "/api/archives/{UUID}/screenshots/after-capture-scripts"
         )));
+        for kind in ["capture", "replay", "diff"] {
+            let target = format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/{kind}");
+            assert!(is_fidelity_picture_route(&target), "{target}");
+            assert!(is_bytes_route(&target), "{target}");
+        }
         assert!(is_pack_route(&format!(
             "/api/crawls/{UUID}/replay-bundle/wacz"
         )));
@@ -261,6 +290,18 @@ mod tests {
             format!("/api/archives/{UUID}/screenshots/after-load?x=1"),
             format!("/api/archives/{UUID}/screenshots/after-load/"),
             "/api/archives/short/screenshots/after-load".to_owned(),
+            format!("/api/archives/{UUID}/fidelity"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/heatmap"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/capture/"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/capture?v=1"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/../capture"),
+            format!("/api/archives/{UUID}/fidelity/x/images/capture"),
+            format!("/api/archives/{UUID}/fidelity/%2e%2e/images/capture"),
+            format!("/api/archives/x/fidelity/{ATTEMPT}/images/capture"),
+            format!(
+                "/api/archives/{}/fidelity/{ATTEMPT}/images/capture",
+                UUID.to_uppercase()
+            ),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=0"),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=12345678901"),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
@@ -273,15 +314,22 @@ mod tests {
     }
 
     #[test]
-    fn byte_の道に_決めた形でない_query_が付いた行き先を見分ける() {
+    fn byte_の道の_決めた形でない行き先を見分ける() {
         for target in [
             format!("/api/archives/{UUID}/screenshots/after-load?v=1"),
             format!("/api/archives/{UUID}/screenshots/after-capture-scripts?"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/diff?v=1"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/heatmap"),
+            format!(
+                "/api/archives/{}/fidelity/{ATTEMPT}/images/diff",
+                UUID.to_uppercase()
+            ),
+            format!("/api/archives/{UUID}/fidelity/x/images/diff"),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=1&x=2"),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=0"),
             format!("/api/crawls/{UUID}/replay-bundle/wacz?x=1"),
         ] {
-            assert!(is_bytes_path_with_other_query(&target), "{target}");
+            assert!(is_misshapen_bytes_target(&target), "{target}");
             // 字の道としては、通る形（だから、中継が、先に断る）。
             assert!(is_read_target(&target) || target.ends_with('?'), "{target}");
         }
@@ -291,8 +339,10 @@ mod tests {
             format!("/api/crawls/{UUID}/replay-bundle/wacz?rev=3"),
             format!("/api/crawls/{UUID}/pages/1/trace/failure-screenshot?x=1"),
             "/api/crawls?limit=1".to_owned(),
+            format!("/api/archives/{UUID}/fidelity"),
+            format!("/api/archives/{UUID}/fidelity/{ATTEMPT}/images/diff"),
         ] {
-            assert!(!is_bytes_path_with_other_query(&target), "{target}");
+            assert!(!is_misshapen_bytes_target(&target), "{target}");
         }
     }
 

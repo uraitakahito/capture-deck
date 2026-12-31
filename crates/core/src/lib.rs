@@ -10,6 +10,7 @@
 //! - [`crawl`] は、クロールとページの型。
 //! - [`events`] は、出来事の流れ（読み直しの前と後を比べて、変わった事を出す）。
 //! - [`exemptions`] は、robots.txt の例外（一覧の読み方・並べ方・権限での出し分け）。
+//! - [`fidelity`] は、再生の確かめの結果（印・詳細・絵の行き先・待ちの様子）。
 //! - [`ledger`] は、server の答え（JSON）を、その型に読む所。
 //! - [`ring`] は、リンクの構成の置き方（深さの輪）。
 //! - [`search`] は、検索（語の読み書き・答えの読み方）。
@@ -25,6 +26,7 @@ pub mod decisions;
 pub mod effect;
 pub mod events;
 pub mod exemptions;
+pub mod fidelity;
 pub mod fix;
 pub mod history;
 pub mod ledger;
