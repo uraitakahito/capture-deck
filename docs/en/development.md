@@ -82,7 +82,7 @@ Figures are SVGs drawn with [Archify](https://github.com/tt-a1i/archify), throug
 | `<name>.json` | The input for Archify, made from the draft |
 | `<name>.svg` | The drawn figure that goes into the book |
 
-In a chapter, write `<figure data-archify="<name>"></figure>` on one line. `ci/docs-build.sh` puts the SVG there. To change a figure, edit both the Japanese and the English draft, redraw each one, and commit all three files.
+In a chapter, write `<figure data-archify="<name>"></figure>` on one line. `ci/docs-build.sh` puts the SVG there. For a sequence figure, it also trims the empty sides, widens the figure to the text column, and widens the section frames past the boxes (`ci/docs-figures.pl`). To change a figure, edit both the Japanese and the English draft, redraw each one, and commit all three files.
 
 ```sh
 roster figure setup                                  # only the first time (downloads Archify)
