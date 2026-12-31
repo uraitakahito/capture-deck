@@ -5,6 +5,7 @@ pub mod check;
 pub mod decided;
 pub mod deck;
 pub mod exemptions;
+pub mod fidelity;
 pub mod history;
 pub mod links;
 pub mod schedules;
@@ -85,6 +86,8 @@ pub struct TableActs {
     pub go: Option<capture_deck_core::screen::Screen>,
     /// ページの表の「続きを読む」を押した。
     pub more: bool,
+    /// ページの表で、再生の確かめの「読み直す」を押した。
+    pub again: bool,
     /// 「新しいクロール」の「クロールを始める」を押した。
     pub start: bool,
     /// アーカイブの一覧で、「絞る」・「条件を消す」・「読み直す」・「続きを読む」を押した。
@@ -331,6 +334,8 @@ pub struct ArchivesPane<'a> {
     pub viewer: bool,
     /// その時刻の、端末の暦の UTC からのずれ（分）。
     pub offset: fn(i64) -> i32,
+    /// 再生の確かめの、待ちの様子（確かめない配備・読めない時は、無い）。
+    pub fidelity: Option<capture_deck_core::fidelity::Status>,
 }
 
 /// 表の、アーカイブ 1 つの画面に渡す物。
@@ -388,6 +393,8 @@ pub struct CrawlPane<'a> {
     pub more: bool,
     /// 読んでいる途中。
     pub loading: bool,
+    /// 再生の確かめが進まないので、訊き直すのをやめた。
+    pub gave_up: bool,
     /// 今の時刻（UNIX のミリ秒。かかった時間の「今まで」に使う）。
     pub now_ms: Option<i64>,
     /// 「欄に戻す」の TypeScript を、読んでいるか。読めなかった訳。
@@ -875,6 +882,7 @@ mod tests {
                         said: None,
                         viewer: false,
                         offset: |_| 0,
+                        fidelity: None,
                     },
                     archive: ArchivePane {
                         archive: None,

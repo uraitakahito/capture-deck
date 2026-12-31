@@ -27,6 +27,23 @@ What appears depends on the rights of the signed-in person.
 - People who cannot start crawls cannot press the start button on New crawl (the screen says why), and cannot use the filters of the archive list.
 - The Exemptions tab is hidden from people once it is known that there is no organisation they may see (until then, it is shown).
 
+## Replay checks
+
+When capture-ledger replays archives and compares them with the screenshots taken at capture time, the screens show the results. capture-ledger does the comparing; these screens only read the results.
+
+| Mark | What it says |
+|---|---|
+| Replay: Same | The replayed picture matches the one taken at capture time |
+| Replay: Differs | Something is different. Pages that look different on every visit get this mark even when the archive is fine |
+| Replay: Undetermined | There is not enough to compare (no picture from capture time, for example) |
+| Replay: Pending | Waiting for its check |
+| Replay: Failed | The check was tried several times and could not finish |
+
+- Marks appear on the rows of the archive list and of a crawl's page table. Pressing one opens that archive. Archives that are not checked have no mark.
+- The number of pages per mark is shown above the page table. It counts the rows the screen has loaded, and says so (for example "(of the 100 rows loaded)") while there are more.
+- The number of pending and failed checks is shown above the archive list (only for people who can start crawls).
+- While a row is pending, the page table reloads every 30 seconds, even after the crawl has ended. If the number does not change 10 times in a row, reloading stops and a Reload button appears.
+
 ## How long the screen waits
 
 The screen puts a limit on how long it waits for each request to the server. Past the limit it cuts the request.

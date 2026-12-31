@@ -133,6 +133,9 @@ pub fn list(
             acts.reload = true;
         }
     });
+    if let Some(status) = pane.fidelity {
+        super::fidelity::status(ui, lang, palette, status);
+    }
     if pane.rows.is_empty() && !pane.loading && pane.said.is_none() {
         ui.label(mute(if pane.filtered {
             t(lang, "条件に当たるアーカイブは無い", "No archives match")
@@ -163,6 +166,7 @@ pub fn list(
                             .color(color)
                             .small(),
                     );
+                    super::fidelity::mark(ui, lang, palette, (archive.fidelity, &archive.id), acts);
                     // id が URL に書ける形の時だけ、画面へ移れる。
                     if is_id(&archive.id) {
                         if ui

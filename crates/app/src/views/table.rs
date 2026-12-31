@@ -3,6 +3,7 @@
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
 //! - 新しいクロール・アーカイブ・検証・WACZ の中身・検索・例外・定期実行: 表だけが持つ画面。
 use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
+use capture_deck_core::fidelity::Tally;
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
 use capture_deck_core::screen::{Profile, Screen};
@@ -914,6 +915,11 @@ fn live_detail(
             acts.more = true;
         }
     });
+    let marks = Tally::of(pane.rows.iter().map(|row| row.fidelity));
+    let part = pane.more.then_some(pane.rows.len());
+    if super::fidelity::tally(ui, lang, palette, marks, (part, pane.gave_up)) {
+        acts.again = true;
+    }
     // 見えている行だけを描く（続きを読むと、数百行になる）。
     ScrollArea::vertical()
         .id_salt("table-pages")
@@ -946,6 +952,9 @@ fn live_detail(
                                 profile: Profile::Spec,
                             });
                         }
+                    }
+                    if let Some(archive) = &row.archive {
+                        super::fidelity::mark(ui, lang, palette, (row.fidelity, archive), acts);
                     }
                     // 取り込みを頼んだページは、経緯を持つ（クロールの id と、ページの id が、URL に書ける形の時）。
                     let trace = crawl

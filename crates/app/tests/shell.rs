@@ -3,7 +3,7 @@
 
 use capture_deck_app::{
     Answer, App, Ask, CHECK_DELAY, CRAWLS_PACE_BUSY, CRAWLS_PACE_IDLE, Calendar, Effect,
-    LINKS_PACE, Lang, ROWS_PAGE, Refusal, Topic, theme,
+    FIDELITY_PACE, FIDELITY_TRIES, LINKS_PACE, Lang, ROWS_PAGE, Refusal, Topic, theme,
 };
 use capture_deck_core::archives::{Complete, Conditions};
 use capture_deck_core::command::{Form, Preset};
@@ -17,7 +17,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 /// 積んだ頼みを、取り出す。**予定の、間を置いた読み（[`Topic::Schedules`]）は、除く**: サインインしている間は、どの画面
 /// でも、時計が、予定を読む（定期実行の帯と、タブの数のため）。ほかの物を見る試験は、それを数えない。予定の読みを見る試験は、
-/// [`schedule_asks`] を使う。
+/// [`schedule_asks`] を使う。アーカイブの一覧が、間を置いて読む、再生の確かめの待ちの様子
+/// （[`Topic::FidelityStatus`]）も、同じ訳で除く（見る試験は [`fidelity_asks`]）。
 fn taken(app: &mut App) -> Vec<Effect> {
     app.take_effects()
         .into_iter()
@@ -25,7 +26,7 @@ fn taken(app: &mut App) -> Vec<Effect> {
             !matches!(
                 effect,
                 Effect::Ask(Ask::Read {
-                    topic: Topic::Schedules,
+                    topic: Topic::Schedules | Topic::FidelityStatus,
                     ..
                 })
             )
@@ -9892,4 +9893,270 @@ fn タブキーを押すと_focus_は_見せ方から_タブへ_左から順に�
         seen,
         ["表", "ダッシュボード", "3D", "クロール", "新しいクロール"]
     );
+}
+
+/// 行に、再生の確かめの欄を付ける（`marks` は、行の番号・状態・判定）。
+fn with_fidelity(body: &str, list: &str, marks: &[(usize, &str, Option<&str>)]) -> String {
+    let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
+    for (at, state, verdict) in marks {
+        body[list][at]["fidelity"] = serde_json::json!({ "state": state, "verdict": verdict });
+    }
+    body.to_string()
+}
+
+#[test]
+fn ページの表に_再生の確かめの印と数を出し_印からアーカイブへ移れる() {
+    for (lang, marks, counts, part) in [
+        (
+            Lang::Ja,
+            [
+                "再生: 同じ",
+                "再生: 違いあり",
+                "再生: 判じられない",
+                "再生: まだ",
+                "再生: 失敗",
+            ],
+            ["同じ 1", "違いあり 1", "判じられない 1", "まだ 1", "失敗 1"],
+            "（読めている 9 行の内）",
+        ),
+        (
+            Lang::En,
+            [
+                "Replay: Same",
+                "Replay: Differs",
+                "Replay: Undetermined",
+                "Replay: Pending",
+                "Replay: Failed",
+            ],
+            [
+                "Same 1",
+                "Differs 1",
+                "Undetermined 1",
+                "Pending 1",
+                "Failed 1",
+            ],
+            "(of the 9 rows loaded)",
+        ),
+    ] {
+        let mut app = App::new(lang, "/crawls", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+        app.tick(1.0);
+        tell_crawl(&mut app, 0, Ok(detail_json(0)));
+        let rows = with_fidelity(
+            &rows_json(0, 9, Some("9")),
+            "pages",
+            &[
+                (0, "done", Some("same")),
+                (1, "done", Some("differs")),
+                (3, "done", Some("undetermined")),
+                (4, "waiting", None),
+                (6, "failed", None),
+            ],
+        );
+        tell_rows(&mut app, 0, Ok(rows));
+        let mut harness = harness(app);
+        for label in marks.into_iter().chain(counts) {
+            harness.get_by_label(label);
+        }
+        // 続きが在る間は、数が、読めている行の物である事を言う。
+        harness.get_by_label(part);
+        harness.get_by_label(marks[1]).click();
+        harness.run_steps(3);
+        let id = "00000001-0a0a-4000-8000-00000000000a";
+        assert!(
+            taken(harness.state_mut())
+                .contains(&Effect::Visit(format!("/archives/{id}?view=table")))
+        );
+    }
+}
+
+#[test]
+fn 再生の確かめを知らない_capture_ledger_では_印も数も出さず_終わったクロールを読み直さない() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(1.0);
+    tell_crawl(&mut app, 0, Ok(detail_json(0)));
+    tell_rows(&mut app, 0, Ok(rows_json(0, 5, None)));
+    taken(&mut app);
+    app.tick(1.0 + FIDELITY_PACE * 4.0);
+    assert_eq!(rows_asks(&mut app), []);
+    let harness = harness(app);
+    harness.get_by_label("https://example.com/page-0");
+    assert!(harness.query_by_label("再生").is_none());
+}
+
+#[test]
+fn 終わったクロールは_確かめを待つ行が在る間だけ_間を置いて読み直す() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    app.tick(1.0);
+    let answer = |app: &mut App, state: &str, verdict: Option<&str>| {
+        tell_crawl(app, 0, Ok(detail_json(0)));
+        let rows = with_fidelity(&rows_json(0, 5, None), "pages", &[(0, state, verdict)]);
+        tell_rows(app, 0, Ok(rows));
+        taken(app);
+    };
+    answer(&mut app, "waiting", None);
+    app.tick(1.0 + FIDELITY_PACE - 0.1);
+    assert_eq!(rows_asks(&mut app), []);
+    app.tick(1.0 + FIDELITY_PACE);
+    assert_eq!(rows_asks(&mut app), [opening(0)[1].clone()]);
+    // 答えを待つ間は、重ねて訊かない。
+    app.tick(1.0 + FIDELITY_PACE * 3.0);
+    assert_eq!(rows_asks(&mut app), []);
+    // 判定が付いたら、もう読み直さない。
+    answer(&mut app, "done", Some("same"));
+    app.tick(1.0 + FIDELITY_PACE * 9.0);
+    assert_eq!(rows_asks(&mut app), []);
+}
+
+#[test]
+fn 確かめが進まなければ_読み直しをやめて_押せば_また読む() {
+    let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+    app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+    app.tell(Answer::Crawls(Ok(ended(&crawls_json(1), 0))));
+    let rows = with_fidelity(&rows_json(0, 5, None), "pages", &[(0, "waiting", None)]);
+    // 1 度目の読みと、数の変わらない読み直しが、上限の回数。
+    for round in 0..=FIDELITY_TRIES {
+        app.tick(1.0 + FIDELITY_PACE * f64::from(round));
+        assert_eq!(rows_asks(&mut app), [opening(0)[1].clone()], "{round} 回目");
+        tell_crawl(&mut app, 0, Ok(detail_json(0)));
+        tell_rows(&mut app, 0, Ok(rows.clone()));
+    }
+    app.tick(1.0 + FIDELITY_PACE * f64::from(FIDELITY_TRIES * 3));
+    assert_eq!(rows_asks(&mut app), []);
+
+    let mut harness = harness(app);
+    harness.get_by_label("確かめが進まないので、自動の読み直しを止めた");
+    harness.get_by_label("読み直す").click();
+    harness.run_steps(3);
+    let app = harness.state_mut();
+    assert_eq!(rows_asks(app), [opening(0)[1].clone()]);
+    // 進んだら、また間を置いて読む。
+    tell_crawl(app, 0, Ok(detail_json(0)));
+    let more = [(0, "waiting", None), (1, "waiting", None)];
+    tell_rows(
+        app,
+        0,
+        Ok(with_fidelity(&rows_json(0, 5, None), "pages", &more)),
+    );
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label("確かめが進まないので、自動の読み直しを止めた")
+            .is_none()
+    );
+}
+
+/// 積んだ頼みのうち、再生の確かめの、待ちの様子の読みの番号。
+fn fidelity_asks(app: &mut App) -> Vec<u32> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Ask(Ask::Read {
+                topic: Topic::FidelityStatus,
+                turn,
+                target,
+            }) => {
+                assert_eq!(target, "/api/fidelity/status");
+                Some(turn)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn tell_fidelity(app: &mut App, turn: u32, result: Result<String, Refusal>) {
+    app.tell(Answer::Read {
+        topic: Topic::FidelityStatus,
+        turn,
+        result,
+    });
+}
+
+fn fidelity_status(waiting: u32, failed: u32, reachable: bool) -> String {
+    serde_json::json!({
+        "enabled": true, "since": "2026-12-27T00:00:00.000Z", "version": { "viewer": "v0.8.0", "judge": 1 },
+        "reachable": reachable, "chromium": reachable, "lastRound": null, "waiting": waiting, "failed": failed,
+    })
+    .to_string()
+}
+
+#[test]
+fn アーカイブの一覧に_印と_確かめの待ちの様子を出し_間を置いて訊き直す() {
+    let mut app = archives_open("?view=table");
+    app.tick(1.0);
+    let asked = fidelity_asks(&mut app);
+    assert_eq!(asked.len(), 1);
+    app.tell(Answer::Archives {
+        target: "/api/archives".to_owned(),
+        result: Ok(with_fidelity(
+            &archives_json(0, 4, None),
+            "archives",
+            &[(0, "done", Some("differs")), (2, "waiting", None)],
+        )),
+    });
+    tell_fidelity(&mut app, asked[0], Ok(fidelity_status(3, 1, true)));
+    app.tick(1.0 + FIDELITY_PACE - 0.1);
+    assert!(fidelity_asks(&mut app).is_empty());
+    let mut harness = harness(app);
+    harness.get_by_label("再生: 違いあり");
+    harness.get_by_label("再生: まだ");
+    harness.get_by_label("再生の確かめ: まだ 3・失敗 1");
+    let unreachable = "確かめるサービスに届かない（届くまで、「まだ」は進まない）";
+    assert!(harness.query_by_label(unreachable).is_none());
+
+    // 訊き直す。届いていなければ、そう言う。
+    let app = harness.state_mut();
+    fidelity_asks(app);
+    app.tick(1.0 + FIDELITY_PACE);
+    let asked = fidelity_asks(app);
+    assert_eq!(asked.len(), 1);
+    tell_fidelity(app, asked[0], Ok(fidelity_status(3, 1, false)));
+    harness.run_steps(3);
+    harness.get_by_label(unreachable);
+
+    // 読めなくなったら、古い数を残さない（一覧の訳とは、混ぜない）。次の間で、また訊く。
+    let app = harness.state_mut();
+    app.tick(1.0 + FIDELITY_PACE * 2.0);
+    let asked = fidelity_asks(app);
+    tell_fidelity(app, asked[0], Err(Refusal::Unreachable));
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label("再生の確かめ: まだ 3・失敗 1")
+            .is_none()
+    );
+    let app = harness.state_mut();
+    app.tick(1.0 + FIDELITY_PACE * 3.0);
+    assert_eq!(fidelity_asks(app).len(), 1);
+}
+
+#[test]
+fn 確かめない配備と_この道の無い_capture_ledger_では_待ちの様子を出さず_訊き続けない() {
+    for result in [
+        Ok(r#"{"enabled":false,"waiting":0,"failed":0}"#.to_owned()),
+        Err(Refusal::Status {
+            status: 404,
+            body: r#"{"error":"not found"}"#.to_owned(),
+        }),
+    ] {
+        let mut app = archives_open("?view=table");
+        app.tick(1.0);
+        let asked = fidelity_asks(&mut app);
+        tell_fidelity(&mut app, asked[0], result);
+        app.tick(1.0 + FIDELITY_PACE * 4.0);
+        assert!(fidelity_asks(&mut app).is_empty());
+        let mut harness = harness(app);
+        assert!(harness.query_by_label_contains("再生の確かめ").is_none());
+        // 開き直せば、また訊く。
+        let app = harness.state_mut();
+        app.open("/crawls", "?view=table");
+        app.open("/archives", "?view=table");
+        app.tick(500.0);
+        assert_eq!(fidelity_asks(app).len(), 1);
+    }
 }
