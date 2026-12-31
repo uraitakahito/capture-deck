@@ -16,6 +16,7 @@ use capture_deck_core::command::{self, Command, Form, Held, MAX_CHECK_TARGET, Mi
 use capture_deck_core::crawl::CrawlState;
 use capture_deck_core::effect::{self, Lights};
 use capture_deck_core::events;
+use capture_deck_core::fidelity::{Fidelity, Tally};
 use capture_deck_core::ledger::{self, Who};
 use capture_deck_core::screen::{MAX_BACK, Profile, Screen, is_id};
 use capture_deck_core::sound::{self, Sound};
@@ -24,6 +25,8 @@ use capture_deck_core::view::{View, boot_off_from_search, motion_from_search};
 use egui::{CentralPanel, Panel, RichText, Ui};
 
 pub use self::screens::Topic;
+use self::screens::fidelity::Patience;
+pub use self::screens::fidelity::{FIDELITY_PACE, FIDELITY_TRIES};
 use self::screens::{Screens, Source};
 use crate::text::{self, Lang};
 use crate::theme;
@@ -364,6 +367,8 @@ struct Opened {
     /// もう数えたか。
     failures: u32,
     failed: bool,
+    /// 終わった後に、再生の確かめを待つ行を、訊き直し続けてよいか。
+    patience: Patience,
 }
 
 /// server に訊けなかった訳。訊いた物ごとに持つ（片方が通っても、もう片方の訳を消さない）。
@@ -630,7 +635,10 @@ impl App {
                 self.screens.decided.open();
                 self.screens.fixing.open();
             }
-            Some(Screen::Archives) => self.shelf.stale = true,
+            Some(Screen::Archives) => {
+                self.shelf.stale = true;
+                self.screens.fidelity.open();
+            }
             Some(Screen::Archive(id)) => {
                 if self.viewing.id != *id {
                     // 一覧で読めている行が在れば、訊いた答えが届くまで、それを出す。
@@ -1038,11 +1046,13 @@ impl App {
         self.ask_trace();
         self.ask_decided();
         self.ask_fix();
-        // 時を待つ読みが 3 つ（予定・リンクの構成・書きかけの TypeScript の確かめ）。いちばん早い時刻に、起こしてもらう。
+        // 時を待つ読みが 4 つ（予定・リンクの構成・書きかけの TypeScript の確かめ・再生の確かめの待ちの様子）。いちばん早い
+        // 時刻に、起こしてもらう。
         let waits = [
             self.ask_run(),
             self.ask_links_screen(),
             self.ask_schedules(),
+            self.ask_fidelity(),
         ];
         waits.into_iter().flatten().reduce(f64::min)
     }
@@ -1296,6 +1306,7 @@ impl App {
                 Topic::Exemptions => self.tell_exemptions(turn, result),
                 Topic::ExemptionsMe => self.tell_exemptions_me(turn, result),
                 Topic::Schedules => self.tell_schedules(turn, result),
+                Topic::FidelityStatus => self.tell_fidelity_status(turn, result),
                 Topic::Links => self.tell_links_screen(turn, result),
                 Topic::LinksPage => self.tell_links_page(turn, result),
                 Topic::Changes => self.tell_changes(turn, result),
@@ -1366,6 +1377,7 @@ impl App {
                 | Topic::TraceIndex
                 | Topic::TraceIndexLine
                 | Topic::TraceFailure
+                | Topic::FidelityStatus
                 | Topic::Decided
                 | Topic::RobotsTxt => {}
             },
@@ -1486,6 +1498,7 @@ impl App {
     /// 入れ替える。「続きを読む」の答えなら、後ろに足す。
     fn take_rows(&mut self, page: ledger::Rows) {
         let opened = &mut self.opened;
+        let grown = opened.filling.is_none();
         match opened.filling.take() {
             Some(mut filling) => {
                 filling.extend(page.rows);
@@ -1511,6 +1524,13 @@ impl App {
             }
         }
         opened.waiting_rows = false;
+        let marks = Tally::of(opened.rows.iter().map(|row| row.fidelity));
+        let pending = marks.count(Fidelity::Pending);
+        if grown {
+            opened.patience.grown(pending);
+        } else {
+            opened.patience.seen(pending);
+        }
         self.troubles.opened = None;
     }
 
@@ -1563,6 +1583,8 @@ impl App {
     /// - 開くクロールが替わった: すぐ（前のクロールの物は捨てる）。
     /// - 走っている・終わった後の形を、まだ読めていない: 前に訊いてから [`LINKS_PACE`] 秒の後（答えを待つ間は、訊かない）。
     ///   終わった後に、続けて読めない時は、間を 2 倍ずつ、80 秒まで延ばす（リンクの構成と、同じ決め）。
+    /// - 終わった後の形を読めたが、再生の確かめを待つ行が在る: 前に訊いてから [`FIDELITY_PACE`] 秒の後（確かめは、
+    ///   クロールが終わった後にも、裏で進む）。進まなければ、やめる（[`Patience`]）。
     fn opened_due(&self) -> Option<f64> {
         let crawl = self.opening()?;
         if self.opened.crawl != crawl.key {
@@ -1572,10 +1594,14 @@ impl App {
         let running = crawl.state == CrawlState::Running;
         let pace = if running {
             LINKS_PACE
-        } else {
+        } else if !self.opened.settled {
             LINKS_PACE * f64::from(1u32 << self.opened.failures.min(LINKS_BACKOFF_STEPS))
+        } else if self.opened.patience.again() {
+            FIDELITY_PACE
+        } else {
+            return None;
         };
-        (!waiting && (running || !self.opened.settled)).then_some(self.opened.asked_at + pace)
+        (!waiting).then_some(self.opened.asked_at + pace)
     }
 
     /// 開いているクロールの詳細と、ページの表を頭から、訊く。
@@ -1600,6 +1626,7 @@ impl App {
         opened.failed = false;
         if running {
             opened.failures = 0;
+            opened.patience = Patience::default();
         }
         // 終わってから訊いた答えを、みな読めたら、終わった後の形が取れた（読めなければ、答えの所で倒す）。
         opened.settled = !running;
@@ -2591,6 +2618,7 @@ impl App {
         let mut wanted = None;
         let mut log_trouble = false;
         let mut more = false;
+        let mut again = false;
         let mut start = false;
         // アーカイブの一覧で押した物（絞る・条件を消す・読み直す・続きを読む）と、絵を開くアーカイブ。
         let mut shelved = (false, false, false, false);
@@ -2631,6 +2659,7 @@ impl App {
                             rows: &opened.rows,
                             more: opened.next.is_some(),
                             loading: opened.waiting_rows,
+                            gave_up: opened.patience.gave_up(),
                             now_ms: self.wall_ms,
                             back_busy,
                             back_said: self.back_said.as_deref(),
@@ -2677,6 +2706,7 @@ impl App {
                         loading: live && asking && shelf.rows.is_empty(),
                         more_busy: shelf.want_more || matches!(shelf.waiting, Some((_, true))),
                         said: shelf.said.as_deref().or(sample),
+                        fidelity: self.screens.fidelity.shown(),
                         viewer,
                         offset: self.calendar.offset,
                     };
@@ -2714,6 +2744,7 @@ impl App {
                     wanted = acts.go;
                     log_trouble = acts.log_trouble;
                     more = acts.more;
+                    again = acts.again;
                     start = acts.start;
                     shelved = (acts.filter, acts.clear, acts.reload, acts.more_archives);
                     shot = acts.shot;
@@ -2812,6 +2843,10 @@ impl App {
         }
         if more {
             self.more_rows();
+        }
+        if again && !self.opened.waiting_rows {
+            self.opened.patience = Patience::default();
+            self.ask_opened();
         }
         if start {
             self.submit_form();

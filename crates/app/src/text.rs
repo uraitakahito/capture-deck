@@ -1,4 +1,5 @@
 //! 画面の字（日本語と英語）。字が少ないので、表に直に持つ。
+use capture_deck_core::fidelity::{Fidelity, Status};
 use capture_deck_core::number::to_fixed;
 use capture_deck_core::view::View;
 
@@ -1592,6 +1593,45 @@ pub fn check_refused(lang: Lang, status: u16, said: Option<&str>) -> String {
         (Lang::Ja, None) => format!("検証できなかった（server が {status} で答えた）"),
         (Lang::En, Some(said)) => format!("Could not validate ({status}): {said}"),
         (Lang::En, None) => format!("Could not validate (the server answered {status})"),
+    }
+}
+
+/// 再生の確かめの、値の字。
+pub fn fidelity_value(lang: Lang, mark: Fidelity) -> &'static str {
+    match mark {
+        Fidelity::Same => t(lang, "同じ", "Same"),
+        Fidelity::Differs => t(lang, "違いあり", "Differs"),
+        Fidelity::Undetermined => t(lang, "判じられない", "Undetermined"),
+        Fidelity::Pending => t(lang, "まだ", "Pending"),
+        Fidelity::Failed => t(lang, "失敗", "Failed"),
+    }
+}
+
+/// 再生の確かめの、行の印（欄の名と、値）。
+pub fn fidelity_mark(lang: Lang, mark: Fidelity) -> String {
+    let value = fidelity_value(lang, mark);
+    match lang {
+        Lang::Ja => format!("再生: {value}"),
+        Lang::En => format!("Replay: {value}"),
+    }
+}
+
+/// 再生の確かめの数が、クロールの全部でない時の添え。
+pub fn fidelity_part(lang: Lang, rows: usize) -> String {
+    match lang {
+        Lang::Ja => format!("（読めている {rows} 行の内）"),
+        Lang::En => format!("(of the {rows} rows loaded)"),
+    }
+}
+
+/// 再生の確かめの、待ちの様子。
+pub fn fidelity_status(lang: Lang, status: &Status) -> String {
+    let Status {
+        waiting, failed, ..
+    } = status;
+    match lang {
+        Lang::Ja => format!("再生の確かめ: まだ {waiting}・失敗 {failed}"),
+        Lang::En => format!("Replay checks: {waiting} pending, {failed} failed"),
     }
 }
 

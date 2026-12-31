@@ -10,6 +10,7 @@
 pub mod changes;
 pub mod decided;
 pub mod exemptions;
+pub mod fidelity;
 pub mod fix;
 pub mod history;
 pub mod links;
@@ -77,6 +78,8 @@ pub enum Topic {
     TraceIndexLine,
     /// 失敗の時点の絵（`GET /api/crawls/<id>/pages/<page>/trace/failure-screenshot`）。
     TraceFailure,
+    /// 再生の確かめの、待ちの様子（`GET /api/fidelity/status`。アーカイブの一覧が読む）。
+    FidelityStatus,
     /// クロール 1 本の、規則の判断（`GET /api/crawls/<id>/decisions`）。
     Decided,
     /// 撮った時の robots.txt の本文（`GET /api/crawls/<id>/robots-txt/<sha256>`。字のまま）。
@@ -227,6 +230,7 @@ pub struct Screens {
     pub decided: decided::Decided,
     pub run: run::RunForm,
     pub fixing: fix::Fixing,
+    pub fidelity: fidelity::Checks,
 }
 
 #[cfg(test)]
