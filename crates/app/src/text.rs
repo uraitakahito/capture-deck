@@ -1773,8 +1773,8 @@ pub fn picture_too_large(lang: Lang) -> &'static str {
 pub fn check_sample(lang: Lang) -> &'static str {
     t(
         lang,
-        "検証は、サインインして、頼む（作り物のデータには無い）",
-        "Validation needs signing in (the sample data has none)",
+        "検証は、サインインすると頼める（作り物のデータには、報告が無い）",
+        "Validation needs signing in (the sample data has no reports)",
     )
 }
 

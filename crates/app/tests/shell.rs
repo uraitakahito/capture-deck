@@ -7854,9 +7854,7 @@ fn 作り物のデータでは_作り物の_wacz_を出す() {
             .iter()
             .any(|effect| matches!(effect, Effect::Validate { .. }))
     );
-    shown.get_by_label(
-        "アーカイブと検証は、サインインして、capture-ledger から読む（作り物のデータには無い）",
-    );
+    shown.get_by_label("検証は、サインインすると頼める（作り物のデータには、報告が無い）");
     assert!(shown.query_by_label_contains("rule").is_none());
     assert!(shown.query_by_label_contains("wacz-validator").is_none());
 }
