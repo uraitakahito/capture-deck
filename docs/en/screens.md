@@ -50,6 +50,8 @@ The screen for one archive shows the details.
 - The pictures that were compared: the one from capture time, the replayed one, and one that marks the differences. Press a picture to open it at full size in a new tab.
 - When a newer version of the check is out, an older result says that a new check is pending.
 
+![The screen for one archive: the result of its replay check and the three pictures that were compared (sample data)](images/replay.webp)
+
 ## How long the screen waits
 
 The screen puts a limit on how long it waits for each request to the server. Past the limit it cuts the request.

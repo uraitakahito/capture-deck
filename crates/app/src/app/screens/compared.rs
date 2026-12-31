@@ -211,9 +211,11 @@ impl App {
         // 同じ行き先の絵は、替わらないので、読めた物を使い続ける。挙がらなくなった絵は、捨てる。
         let mut held = std::mem::take(&mut screen.slots);
         for (picture, target) in wanted {
-            let known = held
-                .iter()
-                .position(|slot| slot.target == target && !matches!(slot.look, Look::Failed(..)));
+            // 種類も見る: 作り物のデータでは、撮った時と再生が、同じ行き先を指す事が在る。
+            let known = held.iter().position(|slot| {
+                (slot.picture, &slot.target) == (picture, &target)
+                    && !matches!(slot.look, Look::Failed(..))
+            });
             let slot = known.map(|at| held.swap_remove(at)).unwrap_or_else(|| {
                 self.effects.push(Effect::Ask(Ask::Picture(target.clone())));
                 Slot {
