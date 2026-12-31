@@ -7,10 +7,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use capture_deck_core::fidelity;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::{Answer, App, Ask, Effect, Lang, Refusal};
+use crate::{Answer, App, Ask, Bitmap, Effect, Lang, Refusal, Unopened};
 
 /// JavaScript から起こす取っ手。
 #[wasm_bindgen]
@@ -181,10 +182,7 @@ impl Shell {
             // 読み終えたかを知れず、早く解くと、絵が出ない。残るのは、押した回数ぶんの絵の byte（1 枚、数百 KiB まで）
             // で、この画面のタブを閉じれば、消える。
             Effect::OpenBytes { mime, bytes } => {
-                let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
-                let options = web_sys::BlobPropertyBag::new();
-                options.set_type(mime);
-                let url = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+                let url = blob_of(mime, &bytes)
                     .and_then(|blob| web_sys::Url::create_object_url_with_blob(&blob));
                 let opened = url.and_then(|url| match web_sys::window() {
                     Some(window) => window
@@ -221,6 +219,15 @@ impl Shell {
             Effect::Ask(Ask::Archive(id)) => {
                 let url = format!("/api/archives/{id}");
                 self.ask(url, move |result| Answer::Archive { id, result });
+            }
+            // 行き先は、画面が組んだ物（作り物のデータでは、server が配る静的な file）。
+            Effect::Ask(Ask::Picture(target)) => {
+                let (inbox, ctx, lang) = (self.inbox.clone(), self.ctx.clone(), self.lang);
+                wasm_bindgen_futures::spawn_local(async move {
+                    let result = picture(&target, lang).await;
+                    inbox.borrow_mut().push(Answer::Picture { target, result });
+                    ctx.request_repaint();
+                });
             }
             Effect::Ask(Ask::Check(target)) => {
                 let url = target.clone();
@@ -539,6 +546,16 @@ fn hear_unlock(audio: &Rc<RefCell<Option<web_sys::AudioContext>>>) -> Closure<dy
 /// 画面の言語を `Accept-Language` に書く（capture-ledger が、誤りの文をその言語で返す）。通った答えでなければ、状態の
 /// 番号と本文を返す（サインインへ移れと言っているかは、画面が読む）。
 async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
+    send_as(url, lang, how, text_of).await
+}
+
+/// [`send`] の、通った答えの本文を、`read` で読む形。
+async fn send_as<T>(
+    url: &str,
+    lang: Lang,
+    how: How<'_>,
+    read: impl AsyncFnOnce(web_sys::Response) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
     let unreachable = |_: JsValue| Refusal::Unreachable;
     let window = web_sys::window().ok_or(Refusal::Unreachable)?;
     let headers = web_sys::Headers::new().map_err(unreachable)?;
@@ -581,14 +598,18 @@ async fn send(url: &str, lang: Lang, how: How<'_>) -> Result<String, Refusal> {
             (limit * 1000.0) as i32,
         )
         .map_err(unreachable)?;
-    let result = exchange(&window, &request).await;
+    let result = exchange(&window, &request, read).await;
     window.clear_timeout_with_handle(timer);
     drop(cut);
     result
 }
 
-/// 頼みを出して、答えの状態と本文を受け取る。
-async fn exchange(window: &web_sys::Window, request: &web_sys::Request) -> Result<String, Refusal> {
+/// 頼みを出して、答えを受け取る。通った答えの本文は `read` で、通らなかった答えの本文は、字で読む。
+async fn exchange<T>(
+    window: &web_sys::Window,
+    request: &web_sys::Request,
+    read: impl AsyncFnOnce(web_sys::Response) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
     let unreachable = |_: JsValue| Refusal::Unreachable;
     let response: web_sys::Response = JsFuture::from(window.fetch_with_request(request))
         .await
@@ -596,16 +617,88 @@ async fn exchange(window: &web_sys::Window, request: &web_sys::Request) -> Resul
         .dyn_into()
         .map_err(unreachable)?;
     let status = response.status();
-    let body = JsFuture::from(response.text().map_err(unreachable)?)
+    if (200..300).contains(&status) {
+        read(response).await
+    } else {
+        let body = text_of(response).await?;
+        Err(Refusal::Status { status, body })
+    }
+}
+
+/// 答えの本文を、字で読む。
+async fn text_of(response: web_sys::Response) -> Result<String, Refusal> {
+    let unreachable = |_: JsValue| Refusal::Unreachable;
+    JsFuture::from(response.text().map_err(unreachable)?)
         .await
         .map_err(unreachable)?
         .as_string()
-        .ok_or(Refusal::Unreachable)?;
-    if (200..300).contains(&status) {
-        Ok(body)
-    } else {
-        Err(Refusal::Status { status, body })
+        .ok_or(Refusal::Unreachable)
+}
+
+/// 答えの本文を、byte で読む。
+async fn bytes_of(response: web_sys::Response) -> Result<Vec<u8>, Refusal> {
+    let unreachable = |_: JsValue| Refusal::Unreachable;
+    let buffer = JsFuture::from(response.array_buffer().map_err(unreachable)?)
+        .await
+        .map_err(unreachable)?;
+    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+/// 比べた絵を読んで、画素にする。
+///
+/// 中身は、取り込んだページの絵なので、信じない: WebP の印と、大きさの上限を見てから、ブラウザに開かせる。開けた絵は、
+/// 見えない canvas に、縮めて描いて、画素だけを読む（画面の中で、script や外への要求が動く道は、無い）。
+async fn picture(url: &str, lang: Lang) -> Result<Bitmap, Unopened> {
+    let bytes = send_as(url, lang, How::Get, bytes_of)
+        .await
+        .map_err(Unopened::Refused)?;
+    if bytes.len() > fidelity::PICTURE_MAX_BYTES {
+        return Err(Unopened::TooLarge);
     }
+    if !fidelity::is_webp(&bytes) {
+        return Err(Unopened::Foreign);
+    }
+    match pixels(&bytes).await {
+        Ok((size, rgba)) => Ok(Bitmap { size, rgba, bytes }),
+        Err(error) => {
+            log::warn!("絵を開けない: {error:?}");
+            Err(Unopened::Broken(bytes))
+        }
+    }
+}
+
+/// WebP の byte を、ブラウザに開かせて、画素（RGBA）と、その大きさを返す。
+async fn pixels(bytes: &[u8]) -> Result<([usize; 2], Vec<u8>), JsValue> {
+    let nothing = || JsValue::from_str("canvas が無い");
+    let window = web_sys::window().ok_or_else(nothing)?;
+    let bitmap: web_sys::ImageBitmap =
+        JsFuture::from(window.create_image_bitmap_with_blob(&blob_of("image/webp", bytes)?)?)
+            .await?
+            .dyn_into()?;
+    let (width, height) = fidelity::fit(bitmap.width(), bitmap.height());
+    let canvas: web_sys::HtmlCanvasElement = document()
+        .ok_or_else(nothing)?
+        .create_element("canvas")?
+        .dyn_into()?;
+    canvas.set_width(width);
+    canvas.set_height(height);
+    let pen: web_sys::CanvasRenderingContext2d =
+        canvas.get_context("2d")?.ok_or_else(nothing)?.dyn_into()?;
+    let (across, down) = (f64::from(width), f64::from(height));
+    let drawn = pen.draw_image_with_image_bitmap_and_dw_and_dh(&bitmap, 0.0, 0.0, across, down);
+    // 開いた絵の memory を、すぐ返す（描けても、描けなくても）。
+    bitmap.close();
+    drawn?;
+    let read = pen.get_image_data(0.0, 0.0, across, down)?;
+    Ok(([width as usize, height as usize], read.data().0))
+}
+
+/// byte を、`mime` の型の Blob にする。
+fn blob_of(mime: &str, bytes: &[u8]) -> Result<web_sys::Blob, JsValue> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime);
+    web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
 }
 
 /// `day`（`YYYY-MM-DD`）の `after` 日後の、端末の暦の 0 時（ISO の字）。ブラウザの `Date` に任せる（夏時間の境も、

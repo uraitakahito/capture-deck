@@ -13,7 +13,7 @@
 use serde_json::Value;
 
 use crate::ledger::{Unreadable, epoch_ms};
-use crate::screen::is_id;
+use crate::screen::{is_id, is_uuid};
 
 /// 待ちの様子を訊く行き先。
 pub const STATUS_PATH: &str = "/api/fidelity/status";
@@ -34,6 +34,17 @@ pub enum Fidelity {
 }
 
 impl Fidelity {
+    /// 様子の書き出しに使う名（英語の小文字）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Differs => "differs",
+            Self::Undetermined => "undetermined",
+            Self::Pending => "pending",
+            Self::Failed => "failed",
+        }
+    }
+
     /// 出す順。
     pub const ALL: [Self; 5] = [
         Self::Same,
@@ -115,14 +126,41 @@ pub fn detail_path(archive: &str) -> Option<String> {
     is_id(archive).then(|| format!("/api/archives/{archive}/fidelity"))
 }
 
-/// 絵 1 枚の行き先。試行の id が入るので、確かめ直した後も、同じ行き先の絵は替わらない。id の形でなければ、`None`。
+/// 絵 1 枚の行き先。試行の id が入るので、確かめ直した後も、同じ行き先の絵は替わらない。id が、中継の
+/// 通す形（UUID の小文字）でなければ、`None`。
 pub fn picture_path(archive: &str, attempt: &str, picture: Picture) -> Option<String> {
-    (is_id(archive) && is_id(attempt)).then(|| {
+    (is_uuid(archive) && is_uuid(attempt)).then(|| {
         format!(
             "/api/archives/{archive}/fidelity/{attempt}/images/{}",
             picture.name()
         )
     })
+}
+
+/// 画面が開く絵の、byte の上限。確かめる側は、絵を 1 枚、数百 KiB で返す。それをはるかに越える物は、開かない。
+pub const PICTURE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// 画面に描く時の、絵の長い辺の上限。3 枚を並べて見る大きさには、これで足りる（元の大きさの絵は、新しいタブで見る）。
+pub const PICTURE_MAX_EDGE: u32 = 1280;
+
+/// WebP の byte か（頭の印だけを見る）。
+pub fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+/// `width` × `height` の絵を、比を保って、長い辺が [`PICTURE_MAX_EDGE`] に収まる大きさにする（小さい絵は、そのまま。
+/// 辺は、少なくとも 1）。
+pub fn fit(width: u32, height: u32) -> (u32, u32) {
+    let long = u64::from(width.max(height)).max(1);
+    let max = u64::from(PICTURE_MAX_EDGE);
+    if long <= max {
+        return (width.max(1), height.max(1));
+    }
+    let shrink = |edge: u32| {
+        let edge = (u64::from(edge) * max + long / 2) / long;
+        u32::try_from(edge).unwrap_or(PICTURE_MAX_EDGE).max(1)
+    };
+    (shrink(width), shrink(height))
 }
 
 /// 再生で、誤りになった要求 1 つ。
@@ -188,7 +226,7 @@ pub fn detail(json: &str) -> Result<Option<Detail>, Unreadable> {
         // 欄が無ければ、今の版の物と見る（「確かめ直しを待っている」と、言い過ぎない）。
         current: item.get("current").and_then(Value::as_bool) != Some(false),
         version: item.get("version").and_then(version),
-        attempt: text("attemptId").filter(|id| is_id(id)),
+        attempt: text("attemptId").filter(|id| is_uuid(id)),
         reason: text("reason"),
         error: text("error"),
         different_pixels: item.get("differentPixels").and_then(whole),
@@ -500,6 +538,30 @@ mod tests {
             (r#"{"enabled":true}"#, "fidelity status.waiting"),
         ] {
             assert_eq!(status(json), Err(Unreadable(field.to_owned())), "{json}");
+        }
+    }
+
+    #[test]
+    fn 絵を開く前に_webp_かと_描く大きさを決める() {
+        assert!(is_webp(b"RIFF\x10\0\0\0WEBPVP8 "));
+        for other in [
+            &b""[..],
+            b"RIFF",
+            b"RIFF\x10\0\0\0WAVEfmt ",
+            b"\x89PNG\r\n\x1a\n.....",
+        ] {
+            assert!(!is_webp(other));
+        }
+        for (from, to) in [
+            ((1280, 800), (1280, 800)),
+            ((2560, 1600), (1280, 800)),
+            ((800, 2560), (400, 1280)),
+            ((640, 1), (640, 1)),
+            // 細長い絵でも、辺が 0 にならない。
+            ((16383, 1), (1280, 1)),
+            ((0, 0), (1, 1)),
+        ] {
+            assert_eq!(fit(from.0, from.1), to, "{from:?}");
         }
     }
 }

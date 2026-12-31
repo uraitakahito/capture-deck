@@ -275,11 +275,14 @@ pub fn answer(target: &str) -> Option<String> {
         "/api/history" => Some(history_answer(&query_value(query, "url")?)),
         "/api/capture-scripts" => Some(scripts_answer()),
         "/api/host-types" => Some(script_doc(None, 7, HOST_TYPES)),
+        "/api/archives" => Some(archives_answer(query)),
+        "/api/fidelity/status" => Some(fidelity_status()),
         _ => links_answer(path)
             .or_else(|| script_answer(path))
             .or_else(|| change_answer(path))
             .or_else(|| wacz_answer(path, query))
             .or_else(|| trace_answer(path))
+            .or_else(|| archive_answer(path))
             .or_else(|| pair_answer(path, &query_value(query, "since")?)),
     }
 }
@@ -668,6 +671,171 @@ fn links_answer(path: &str) -> Option<String> {
         }
     }
     Some(serde_json::json!({ "out": out, "in": ins }).to_string())
+}
+
+/// 作り物のアーカイブ 1 つの、確かめの結果。
+struct Replay {
+    url: &'static str,
+    state: &'static str,
+    verdict: Option<&'static str>,
+    reason: Option<&'static str>,
+    pictures: &'static [&'static str],
+}
+
+/// 作り物のアーカイブ（5 つの印を、1 つずつ）。
+const REPLAYS: [Replay; 5] = [
+    Replay {
+        url: "https://news.example.jp/",
+        state: "done",
+        verdict: Some("differs"),
+        reason: Some("pixels"),
+        pictures: &["capture", "replay", "diff"],
+    },
+    Replay {
+        url: "https://news.example.jp/about",
+        state: "done",
+        verdict: Some("same"),
+        reason: None,
+        pictures: &["capture", "replay"],
+    },
+    Replay {
+        url: "https://shop.example.com/",
+        state: "done",
+        verdict: Some("undetermined"),
+        reason: Some("too-little-compared"),
+        pictures: &["capture", "replay"],
+    },
+    Replay {
+        url: "https://shop.example.com/cart",
+        state: "waiting",
+        verdict: None,
+        reason: None,
+        pictures: &[],
+    },
+    Replay {
+        url: "https://docs.example.org/",
+        state: "failed",
+        verdict: None,
+        reason: None,
+        pictures: &[],
+    },
+];
+
+/// 作り物のアーカイブの id（`at` 番目）。試行の id は、その 100 後ろ。
+fn replay_id(at: usize) -> String {
+    id(401 + at)
+}
+
+/// 作り物のアーカイブ 1 つ（一覧の行・1 つの答えの、中身）。
+fn archive_row(at: usize) -> serde_json::Value {
+    let Replay {
+        url,
+        state,
+        verdict,
+        ..
+    } = REPLAYS[at];
+    serde_json::json!({
+        "id": replay_id(at),
+        "taskId": format!("sample-{at}"),
+        "sourceUrl": url,
+        "labels": ["sample"],
+        "waczComplete": true,
+        "capturedAt": format!("2026-12-29T19:0{}:20.000Z", 5 - at),
+        "objectKey": format!("sample/archive-{at}.wacz"),
+        "screenshot": null,
+        "fidelity": { "state": state, "verdict": verdict },
+    })
+}
+
+/// 作り物の、アーカイブの一覧（`/api/archives`）。条件が在れば、絞る。続きは、無い。
+fn archives_answer(query: &str) -> String {
+    let wanted = |name: &str| query_value(query, name).unwrap_or_default();
+    let (url, since, until) = (wanted("url"), wanted("since"), wanted("until"));
+    // 作り物は、全て、完全な物。
+    let complete = matches!(wanted("complete").as_str(), "" | "yes");
+    let rows: Vec<_> = (0..REPLAYS.len())
+        .map(archive_row)
+        .filter(|row| {
+            let text = |name: &str| row[name].as_str().unwrap_or_default().to_owned();
+            // 時刻は、同じ形（UTC の ISO）の字なので、字のまま比べられる。
+            let at = text("capturedAt");
+            complete
+                && text("sourceUrl").contains(&url)
+                && at >= since
+                && (until.is_empty() || at < until)
+        })
+        .collect();
+    serde_json::json!({ "archives": rows, "next": null }).to_string()
+}
+
+/// 作り物の、アーカイブ 1 つと、その確かめの詳細（`/api/archives/<id>`・`/api/archives/<id>/fidelity`）。
+fn archive_answer(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/api/archives/")?;
+    let (archive, detail) = match rest.strip_suffix("/fidelity") {
+        Some(archive) => (archive, true),
+        None => (rest, false),
+    };
+    let at = (0..REPLAYS.len()).find(|at| replay_id(*at) == archive)?;
+    if !detail {
+        return Some(serde_json::json!({ "archive": archive_row(at) }).to_string());
+    }
+    let Replay {
+        state,
+        verdict,
+        reason,
+        pictures,
+        ..
+    } = REPLAYS[at];
+    let done = state == "done";
+    let differs = verdict == Some("differs");
+    let failed: &[serde_json::Value] = &[
+        serde_json::json!({ "status": 404, "url": "https://cdn.example.jp/hero.jpg", "recordedStatus": 200 }),
+        serde_json::json!({ "status": 404, "url": "https://ads.example.net/pixel" }),
+    ];
+    let failed = if differs { failed } else { &[] };
+    Some(
+        serde_json::json!({ "fidelity": {
+            "current": true,
+            "version": { "viewer": "v0.8.0", "judge": 1 },
+            "state": state,
+            "attemptId": done.then(|| id(501 + at)),
+            "attempts": if state == "failed" { 3 } else { 0 },
+            "error": (state == "failed").then_some("timeout"),
+            "verdict": verdict,
+            "reason": reason,
+            "differentPixels": done.then_some(if differs { 408_000 } else { 0 }),
+            "comparedRatio": done.then_some(if reason == Some("too-little-compared") { 0.21 } else { 0.98 }),
+            "differentRatio": done.then_some(if differs { 0.4066 } else { 0.0 }),
+            "failedRequests": done.then_some(failed.len()),
+            "details": { "replay": { "requests": { "failed": failed } } },
+            "pictures": pictures,
+            "checkedAt": done.then_some("2026-12-29T19:12:40.000Z"),
+        } })
+        .to_string(),
+    )
+}
+
+/// 作り物の、確かめの待ちの様子（`/api/fidelity/status`）。
+fn fidelity_status() -> String {
+    let count = |of: &str| REPLAYS.iter().filter(|replay| replay.state == of).count();
+    serde_json::json!({
+        "enabled": true, "since": "2026-12-01T00:00:00.000Z",
+        "version": { "viewer": "v0.8.0", "judge": 1 },
+        "reachable": true, "chromium": true, "lastRound": null,
+        "waiting": count("waiting"), "failed": count("failed"),
+    })
+    .to_string()
+}
+
+/// 作り物の、比べた絵の行き先（server が配る、静的な file。中継の道とは、分けてある）。再生した絵は、「違いあり」の物
+/// だけが、撮った時の絵と違う。
+pub fn picture_path(attempt: &str, picture: crate::fidelity::Picture) -> &'static str {
+    use crate::fidelity::Picture;
+    match picture {
+        Picture::Replay if attempt == id(501) => "/sample/fidelity/replay.webp",
+        Picture::Capture | Picture::Replay => "/sample/fidelity/capture.webp",
+        Picture::Diff => "/sample/fidelity/diff.webp",
+    }
 }
 
 /// 作り物の id（UUID の形。`n` 番目）。
@@ -1257,6 +1425,46 @@ fn wacz_report() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 作り物のアーカイブは_5_つの印を持ち_詳細も_本物と同じ読み方で読める() {
+        use crate::fidelity::{self, Fidelity, Picture};
+        let ask = |target: &str| answer(target).expect("作り物が在る");
+        let listed = crate::archives::list(&ask("/api/archives")).expect("読める");
+        let marks: Vec<_> = listed.rows.iter().filter_map(|row| row.fidelity).collect();
+        for mark in Fidelity::ALL {
+            assert!(marks.contains(&mark), "{mark:?}");
+        }
+        for row in &listed.rows {
+            let one = crate::archives::one(&ask(&format!("/api/archives/{}", row.id)));
+            assert_eq!(one.expect("読める"), *row);
+            let path = fidelity::detail_path(&row.id).expect("組める");
+            let detail = fidelity::detail(&ask(&path))
+                .expect("読める")
+                .expect("在る");
+            assert_eq!(Some(detail.mark), row.fidelity);
+            // 絵の在る物には、試行の id が在る。
+            assert!(detail.pictures.is_empty() || detail.attempt.is_some());
+            assert_eq!(
+                detail.pictures.contains(&Picture::Diff),
+                detail.mark == Fidelity::Differs
+            );
+        }
+        let status = fidelity::status(&ask("/api/fidelity/status")).expect("読める");
+        assert_eq!(
+            status.map(|status| (status.waiting, status.failed)),
+            Some((1, 1))
+        );
+        // 条件で絞れる。知らない id には、答えない。
+        let count = |query: &str| {
+            let json = ask(&format!("/api/archives?{query}"));
+            crate::archives::list(&json).expect("読める").rows.len()
+        };
+        assert_eq!(count("url=shop.example.com"), 2);
+        assert_eq!(count("complete=no"), 0);
+        assert_eq!(count("until=2026-12-01T00%3A00%3A00.000Z"), 0);
+        assert!(answer(&format!("/api/archives/{}", id(1))).is_none());
+    }
 
     #[test]
     fn 作り物の_wacz_は_本物と同じ読み方で読める() {
