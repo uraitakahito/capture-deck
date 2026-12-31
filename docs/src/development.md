@@ -32,11 +32,11 @@ DECK_COMPARE_WORKBENCH=../capture-workbench cargo test --locked -p capture-deck 
 
 ### ブラウザの試験
 
-`e2e/` の試験は、画面を、Chromium・Firefox・WebKit で起こして、ブラウザごとに違いうる所（起きる・3 つの見せ方を描ける・表の画面を開ける・キーが届く・console に誤りが無い）を見ます。server は、サインインの設定なしで起こすので、capture-ledger は要りません。
+`e2e/` の試験は、画面を、Chromium・Firefox・WebKit で開いて、ブラウザごとに違いうる所（起動する・3 つの見せ方を描ける・表の画面を開ける・キーが届く・console に誤りが無い）を見ます。server は、サインインの設定なしで起動するので、capture-ledger は要りません。
 
 ```sh
 ci/build-web.sh                          # 画面を WebAssembly にする
-cargo build --locked -p capture-deck     # その画面を埋め込んだ server（e2e が起こす）
+cargo build --locked -p capture-deck     # その画面を埋め込んだ server（e2e が起動する）
 cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium firefox webkit
 pnpm test                                # 1 つの engine だけなら pnpm test --project firefox
 ```
@@ -96,9 +96,9 @@ SVG は、元の file の hash を持っています。描き直し忘れると�
 
 ### 画面の写し
 
-**写しは、作り物のデータの画面だけを撮ります。** サインインの設定をしていない server で起こした画面は、capture-ledger に訊かず、example の host の作り物しか出せません。サインインした画面（本物のクロール・人の名・組織の名が出ます）は、撮りません。
+**写しは、作り物のデータの画面だけを撮ります。** サインインの設定をしていない server で開いた画面は、capture-ledger に訊かず、example の host の作り物しか出せません。サインインした画面（本物のクロール・人の名・組織の名が出ます）は、撮りません。
 
-1. サインインの設定（`DECK_OIDC_*`・`DECK_SESSION_FILE`）を外して、server を起こす
+1. サインインの設定（`DECK_OIDC_*`・`DECK_SESSION_FILE`）を外して、server を起動する
 2. 画面に「作り物のデータ」の注が出ている事を見る
 3. 撮った絵を、置く前に、1 枚ずつ見る
 4. WebP に縮めて、`docs/src/images/` と `docs/en/images/` に置く

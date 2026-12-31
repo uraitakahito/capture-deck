@@ -4,7 +4,7 @@ Web Capture を開発するときに手元で開く画面。capture-ledger の�
 
 A screen you open locally while developing Web Capture. It shows capture-ledger's crawls in three views (table, deck, space). It runs on Rust and WebAssembly and is drawn with egui.
 
-## 動かす / Run
+## セットアップと起動 / Run
 
 ```sh
 ci/build-web.sh                         # 画面を WebAssembly にする
