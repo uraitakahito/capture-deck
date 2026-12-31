@@ -10498,3 +10498,20 @@ fn サインインの設定が無い_server_では_作り物のアーカイブ�
     );
     assert_eq!(harness.state().status()["replay"], "differs");
 }
+
+#[test]
+fn サインインが分かる前に開いても_分かったら_確かめの様子と詳細を訊く() {
+    let one = format!("/archives/{}", archive_key(0));
+    for (path, asks) in [
+        ("/archives", fidelity_asks as fn(&mut App) -> Vec<u32>),
+        (&one, compared_asks),
+    ] {
+        let mut app = App::new(Lang::Ja, path, "?view=table");
+        // server の様子が分からない間は、訊かない（訊いた事にも、しない）。
+        app.tick(1.0);
+        assert!(asks(&mut app).is_empty(), "{path}");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        app.tick(2.0);
+        assert_eq!(asks(&mut app).len(), 1, "{path}");
+    }
+}
