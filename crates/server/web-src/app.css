@@ -1,7 +1,7 @@
 /* 画面は canvas 1 枚（egui が、その中に描く）。地と字の色は、卓の色の組（crates/app/src/theme.rs）と同じ。 */
 :root {
-  --bg: #070605;
-  --fg: #fff1d6;
+  --bg: #110e0b;
+  --fg: #eadfcb;
 }
 
 html,

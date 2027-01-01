@@ -1,4 +1,8 @@
 //! 見た目。見せ方ごとに、色の組を 1 つ持つ（表は紺と水色・卓は黒と橙・空間は紫と桃）。暗い画面だけ。
+//!
+//! 長く見ても目が疲れにくいように、字と地の比は 15 以下に抑え（WCAG の AA の 4.5 以上は保つ）、状態と見せ方の色の
+//! 鮮やかさも抑える。状態の色（取れた・気を付ける・落ちた）は、3 つの組で同じ値にし、色覚の型の違いでも分かれやすい
+//! 色相（青みの緑・黄・朱）を選ぶ。
 use capture_deck_core::view::View;
 use egui::{Color32, Context, FontId, Stroke, Style, TextStyle, Theme, ThemePreference, vec2};
 
@@ -9,7 +13,7 @@ pub struct Palette {
     pub bg: Color32,
     /// 帯と枠の中の地。
     pub panel: Color32,
-    /// 枠と区切りの線。
+    /// 枠と区切りの線（待ちのページの点の色でもあるので、地と panel の上で 3:1 以上）。
     pub line: Color32,
     /// 字。
     pub fg: Color32,
@@ -25,43 +29,50 @@ pub struct Palette {
     pub bad: Color32,
 }
 
+/// 取れた・通った（3 つの組で同じ。青みの緑）。
+const OK: Color32 = Color32::from_rgb(0x5c, 0xd6, 0xad);
+/// 走っている・気を付ける（3 つの組で同じ。黄）。
+const WARN: Color32 = Color32::from_rgb(0xe0, 0xbf, 0x52);
+/// 取れなかった・落ちた（3 つの組で同じ。朱）。
+const BAD: Color32 = Color32::from_rgb(0xe4, 0x7c, 0x67);
+
 /// 表: 紺の地に水色。
 pub const TABLE: Palette = Palette {
-    bg: Color32::from_rgb(0x04, 0x09, 0x0f),
-    panel: Color32::from_rgb(0x06, 0x10, 0x19),
-    line: Color32::from_rgb(0x1d, 0x6f, 0x86),
-    fg: Color32::from_rgb(0xe8, 0xfb, 0xff),
-    mute: Color32::from_rgb(0x6f, 0xc2, 0xd8),
-    accent: Color32::from_rgb(0x35, 0xe0, 0xff),
-    ok: Color32::from_rgb(0x5d, 0xff, 0xb0),
-    warn: Color32::from_rgb(0xff, 0xd1, 0x66),
-    bad: Color32::from_rgb(0xff, 0x6b, 0x80),
+    bg: Color32::from_rgb(0x0c, 0x13, 0x1a),
+    panel: Color32::from_rgb(0x11, 0x1b, 0x24),
+    line: Color32::from_rgb(0x40, 0x72, 0x85),
+    fg: Color32::from_rgb(0xd3, 0xdf, 0xe5),
+    mute: Color32::from_rgb(0x8a, 0xa5, 0xb1),
+    accent: Color32::from_rgb(0x63, 0xc4, 0xd9),
+    ok: OK,
+    warn: WARN,
+    bad: BAD,
 };
 
 /// 卓: 黒の地に橙。
 pub const DECK: Palette = Palette {
-    bg: Color32::from_rgb(0x07, 0x06, 0x05),
-    panel: Color32::from_rgb(0x0d, 0x0a, 0x07),
-    line: Color32::from_rgb(0x7a, 0x4a, 0x10),
-    fg: Color32::from_rgb(0xff, 0xf1, 0xd6),
-    mute: Color32::from_rgb(0xc9, 0x8e, 0x3d),
-    accent: Color32::from_rgb(0xff, 0x9a, 0x1f),
-    ok: Color32::from_rgb(0x58, 0xf5, 0xa0),
-    warn: Color32::from_rgb(0xff, 0xd2, 0x3f),
-    bad: Color32::from_rgb(0xff, 0x5c, 0x6c),
+    bg: Color32::from_rgb(0x11, 0x0e, 0x0b),
+    panel: Color32::from_rgb(0x18, 0x13, 0x0e),
+    line: Color32::from_rgb(0x86, 0x60, 0x2f),
+    fg: Color32::from_rgb(0xea, 0xdf, 0xcb),
+    mute: Color32::from_rgb(0xa9, 0x99, 0x8a),
+    accent: Color32::from_rgb(0xe6, 0x9a, 0x4a),
+    ok: OK,
+    warn: WARN,
+    bad: BAD,
 };
 
-/// 空間: 紫の地に桃と水色。
+/// 空間: 紫の地に桃。
 pub const SPACE: Palette = Palette {
-    bg: Color32::from_rgb(0x03, 0x02, 0x0a),
-    panel: Color32::from_rgb(0x08, 0x0a, 0x24),
-    line: Color32::from_rgb(0x3a, 0x4f, 0x9a),
-    fg: Color32::from_rgb(0xea, 0xf6, 0xff),
-    mute: Color32::from_rgb(0x8f, 0xa6, 0xd8),
-    accent: Color32::from_rgb(0xff, 0x5c, 0xf0),
-    ok: Color32::from_rgb(0x4a, 0xd8, 0xff),
-    warn: Color32::from_rgb(0xff, 0xd1, 0x66),
-    bad: Color32::from_rgb(0xff, 0x6b, 0x80),
+    bg: Color32::from_rgb(0x0b, 0x0a, 0x16),
+    panel: Color32::from_rgb(0x11, 0x13, 0x2b),
+    line: Color32::from_rgb(0x52, 0x65, 0xa3),
+    fg: Color32::from_rgb(0xd8, 0xe2, 0xee),
+    mute: Color32::from_rgb(0x9a, 0x9f, 0xbd),
+    accent: Color32::from_rgb(0xe5, 0x8a, 0xd8),
+    ok: OK,
+    warn: WARN,
+    bad: BAD,
 };
 
 /// 見せ方の色の組。
@@ -94,12 +105,13 @@ fn paint(style: &mut Style, palette: &Palette) {
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.3);
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
     // どの字も等幅にする（計器の字。日本語の字は、ブラウザが補う）。
+    // 見出しは、本文との差を 1.3 倍ほどに抑える（大きく明るい字を減らす）。
     for (text_style, size) in [
-        (TextStyle::Small, 11.0),
-        (TextStyle::Body, 13.0),
-        (TextStyle::Button, 13.0),
-        (TextStyle::Monospace, 13.0),
-        (TextStyle::Heading, 20.0),
+        (TextStyle::Small, 12.0),
+        (TextStyle::Body, 14.0),
+        (TextStyle::Button, 14.0),
+        (TextStyle::Monospace, 14.0),
+        (TextStyle::Heading, 18.0),
     ] {
         style
             .text_styles
@@ -148,6 +160,28 @@ mod tests {
                     let ratio = contrast(ink, ground);
                     assert!(ratio >= 4.5, "{view:?} {name}: {ratio}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn 字の色は_地に対して明るすぎない() {
+        // 字と地の比が高すぎると、暗い地の上で字の縁がにじんで見える（WCAG に上の線は無い。この画面の決め）。
+        for view in View::ALL {
+            let palette = of(view);
+            let ratio = contrast(palette.fg, palette.bg);
+            assert!(ratio <= 15.0, "{view:?} fg: {ratio}");
+        }
+    }
+
+    #[test]
+    fn 線の色は_どの地の上でも見分けられる() {
+        // 線の色は、待ちのページの点の色でもある（WCAG の、字でない印の 3:1）。
+        for view in View::ALL {
+            let palette = of(view);
+            for ground in [palette.bg, palette.panel] {
+                let ratio = contrast(palette.line, ground);
+                assert!(ratio >= 3.0, "{view:?} line: {ratio}");
             }
         }
     }

@@ -2,7 +2,7 @@
 //!
 //! - クロール: 上に一覧を表で、下の枠に、選んだクロールの様子（左）と、ページの表（右）を見る。
 //! - 新しいクロール・アーカイブ・検証・WACZ の中身・検索・例外・定期実行: 表だけが持つ画面。
-use capture_deck_core::crawl::{Crawl, CrawlState, PageState};
+use capture_deck_core::crawl::{Crawl, CrawlState, PageState, StateKind};
 use capture_deck_core::fidelity::Tally;
 use egui::{Grid, Panel, ProgressBar, RichText, ScrollArea, Ui};
 
@@ -291,7 +291,7 @@ fn crawls(
         Grid::new("table-crawls")
             .striped(true)
             .num_columns(9)
-            .spacing([18.0, 8.0])
+            .spacing([18.0, 10.0])
             .show(ui, |ui| {
                 for head in [
                     t(lang, "状態", "State"),
@@ -308,13 +308,13 @@ fn crawls(
                 }
                 ui.end_row();
                 for (index, crawl) in data.crawls.iter().enumerate() {
-                    // 走っているクロールの様子の字は、脈を打ち、動いたクロールは、灯る。
-                    ui.label(
-                        RichText::new(text::crawl_state(lang, crawl.state)).color(fx.state(
-                            crawl,
-                            state_color(palette, crawl.state),
-                            palette.fg,
-                        )),
+                    // 走っているクロールの様子の字は、脈を打ち、動いたクロールは、灯る。済んだクロールは、印だけを色にする。
+                    super::state_text(
+                        ui,
+                        palette,
+                        RichText::new(text::crawl_state(lang, crawl.state)),
+                        (crawl.state.kind() == StateKind::Ok).then(|| fx.crawl(&crawl.key)),
+                        fx.state(crawl, state_color(palette, crawl.state), palette.fg),
                     );
                     let row = ui.selectable_label(Some(index) == selected, crawl.id.as_str());
                     // 選んだ時は、枠が、外へ広がりながら消える。
@@ -385,7 +385,7 @@ fn pages_text(crawl: &Crawl) -> String {
 }
 
 /// ページの表の 1 行の高さ（見えている行だけを描くために、決めておく）。
-const ROW_HEIGHT: f32 = 20.0;
+const ROW_HEIGHT: f32 = 22.0;
 
 /// 下の枠の、初めの高さと、左の「様子」の幅。
 const DETAIL_HEIGHT: f32 = 300.0;
@@ -399,9 +399,12 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
             .small(),
     );
     ui.heading(crawl.origin.as_str());
-    ui.label(
-        RichText::new(text::crawl_state(lang, crawl.state))
-            .color(state_color(palette, crawl.state)),
+    super::state_text(
+        ui,
+        palette,
+        RichText::new(text::crawl_state(lang, crawl.state)),
+        (crawl.state.kind() == StateKind::Ok).then_some(0.0),
+        state_color(palette, crawl.state),
     );
     Grid::new("table-detail-numbers")
         .num_columns(2)
@@ -413,10 +416,11 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
                     format!("{} / {}", crawl.depth, crawl.max_depth),
                     palette.fg,
                 ),
+                // 取れた数は、ふつうの字の色（色の字で目を引くのは、取れなかった数だけ）。
                 (
                     t(lang, "取れた", "Captured"),
                     crawl.captured.to_string(),
-                    palette.ok,
+                    palette.fg,
                 ),
                 (
                     t(lang, "取れず", "Failed"),
@@ -435,15 +439,35 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
                 ui.end_row();
             }
         });
-    ui.add(
-        ProgressBar::new(crawl.progress())
-            .desired_width(ui.available_width())
-            .fill(palette.accent)
-            .text(format!(
-                "{} / {}",
-                crawl.captured + crawl.failed,
-                crawl.total()
-            )),
+    // 進みの棒。字は棒の右に置き、塗った所・塗っていない所のどちらの上にも乗せない（塗りの上では色が近く、塗って
+    // いない所は地と同じ色なので、どちらかで字が消える）。塗っていない所も地と同じ色なので、枠を控えめな字の色で描き、
+    // 棒の長さを見せる。右から並べて、字の幅を引いた残りを棒の幅にする（高さは 1 行に限る。限らないと、残りの
+    // 高さを全て取り、下の link が押せなくなる）。
+    let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(
+        line,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} / {}",
+                    crawl.captured + crawl.failed,
+                    crawl.total()
+                ))
+                .color(palette.fg),
+            );
+            let bar = ui.add(
+                ProgressBar::new(crawl.progress())
+                    .desired_width(ui.available_width())
+                    .fill(palette.accent),
+            );
+            ui.painter().rect_stroke(
+                bar.rect,
+                bar.rect.height() / 2.0,
+                egui::Stroke::new(1.0, palette.mute),
+                egui::StrokeKind::Inside,
+            );
+        },
     );
     // リンクの構成の画面へ（id が、URL に書ける形の時だけ）。
     if capture_deck_core::screen::is_id(&crawl.key)
@@ -949,7 +973,13 @@ fn live_detail(
                         PageState::Pending => palette.mute,
                         state => page_color(palette, state),
                     };
-                    ui.label(RichText::new(state).color(color).small());
+                    super::state_text(
+                        ui,
+                        palette,
+                        RichText::new(state).small(),
+                        (row.state == PageState::Captured).then_some(0.0),
+                        color,
+                    );
                     if let Some(archive) = &row.archive {
                         let open = RichText::new(t(lang, "開く", "open")).small();
                         if ui.link(open).clicked() {

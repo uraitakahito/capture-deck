@@ -676,9 +676,58 @@ pub fn page_color(palette: &Palette, state: PageState) -> Color32 {
     }
 }
 
+/// 済んだ印（済んだ状態の字の頭に置く）。
+pub const SETTLED_MARK: &str = "●";
+
+/// 済んだ物の、印の色と字の色。`lit` は灯る明るさ（0 から 1。[`Fx::crawl`]）: 灯っている間は、印を字の色へ、字を見せ方
+/// の色へ寄せる（済んだ瞬間に、状態の字が短く光る）。落ち着けば、印は取れたの色・字はふつうの字の色。
+pub fn settled_colors(palette: &Palette, lit: f32) -> (Color32, Color32) {
+    (
+        palette.ok.lerp_to_gamma(palette.fg, lit),
+        palette.fg.lerp_to_gamma(palette.accent, lit),
+    )
+}
+
+/// 表の見せ方の、様子の字を描く。済んだ物（`settled` が灯る明るさを持つ）は、字をふつうの字の色で描き、頭に小さな印を
+/// 取れたの色で置く（色の字で目を引くのは、気を付ける物と落ちた物だけにする。色は [`settled_colors`]）。済んでいない物
+/// は、字を `color` で描く。印は、字と別のラベルにする（字のラベルで、画面の試験が引けるように）。
+pub fn state_text(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: egui::RichText,
+    settled: Option<f32>,
+    color: Color32,
+) {
+    match settled {
+        Some(lit) => {
+            let (mark, ink) = settled_colors(palette, lit);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(SETTLED_MARK).color(mark).small());
+                ui.label(text.color(ink));
+            });
+        }
+        None => {
+            ui.label(text.color(color));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use capture_deck_core::crawl::{Page, PageState};
+
+    #[test]
+    fn 済んだ物は_落ち着けば印だけが取れたの色で_灯る間は字も光る() {
+        let palette = crate::theme::of(capture_deck_core::view::View::Table);
+        assert_eq!(
+            super::settled_colors(palette, 0.0),
+            (palette.ok, palette.fg)
+        );
+        // 灯っている間は、字がふつうの字の色から離れる（済んだ瞬間が見える）。
+        let (mark, ink) = super::settled_colors(palette, 1.0);
+        assert_eq!((mark, ink), (palette.fg, palette.accent));
+        assert_ne!(super::settled_colors(palette, 0.5).1, palette.fg);
+    }
 
     use super::*;
     use crate::theme;

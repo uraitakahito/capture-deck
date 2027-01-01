@@ -14,7 +14,7 @@ use crate::theme::Palette;
 const DAY_WIDTH: f32 = 120.0;
 
 /// 表の 1 行の高さ。
-const ROW_HEIGHT: f32 = 20.0;
+const ROW_HEIGHT: f32 = 22.0;
 
 /// 撮った時刻の字（端末の暦。読めない時刻は、答えの字から作った物）。
 fn captured(archive: &Archive, offset: fn(i64) -> i32) -> String {
