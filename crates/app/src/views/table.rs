@@ -444,27 +444,31 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
     // 棒の長さを見せる。右から並べて、字の幅を引いた残りを棒の幅にする（高さは 1 行に限る。限らないと、残りの
     // 高さを全て取り、下の link が押せなくなる）。
     let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-    ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.label(
-            RichText::new(format!(
-                "{} / {}",
-                crawl.captured + crawl.failed,
-                crawl.total()
-            ))
-            .color(palette.fg),
-        );
-        let bar = ui.add(
-            ProgressBar::new(crawl.progress())
-                .desired_width(ui.available_width())
-                .fill(palette.accent),
-        );
-        ui.painter().rect_stroke(
-            bar.rect,
-            bar.rect.height() / 2.0,
-            egui::Stroke::new(1.0, palette.mute),
-            egui::StrokeKind::Inside,
-        );
-    });
+    ui.allocate_ui_with_layout(
+        line,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} / {}",
+                    crawl.captured + crawl.failed,
+                    crawl.total()
+                ))
+                .color(palette.fg),
+            );
+            let bar = ui.add(
+                ProgressBar::new(crawl.progress())
+                    .desired_width(ui.available_width())
+                    .fill(palette.accent),
+            );
+            ui.painter().rect_stroke(
+                bar.rect,
+                bar.rect.height() / 2.0,
+                egui::Stroke::new(1.0, palette.mute),
+                egui::StrokeKind::Inside,
+            );
+        },
+    );
     // リンクの構成の画面へ（id が、URL に書ける形の時だけ）。
     if capture_deck_core::screen::is_id(&crawl.key)
         && ui
