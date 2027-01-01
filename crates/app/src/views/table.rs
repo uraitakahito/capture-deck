@@ -313,7 +313,7 @@ fn crawls(
                         ui,
                         palette,
                         RichText::new(text::crawl_state(lang, crawl.state)),
-                        crawl.state.kind() == StateKind::Ok,
+                        (crawl.state.kind() == StateKind::Ok).then(|| fx.crawl(&crawl.key)),
                         fx.state(crawl, state_color(palette, crawl.state), palette.fg),
                     );
                     let row = ui.selectable_label(Some(index) == selected, crawl.id.as_str());
@@ -403,7 +403,7 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
         ui,
         palette,
         RichText::new(text::crawl_state(lang, crawl.state)),
-        crawl.state.kind() == StateKind::Ok,
+        (crawl.state.kind() == StateKind::Ok).then_some(0.0),
         state_color(palette, crawl.state),
     );
     Grid::new("table-detail-numbers")
@@ -977,7 +977,7 @@ fn live_detail(
                         ui,
                         palette,
                         RichText::new(state).small(),
-                        row.state == PageState::Captured,
+                        (row.state == PageState::Captured).then_some(0.0),
                         color,
                     );
                     if let Some(archive) = &row.archive {
