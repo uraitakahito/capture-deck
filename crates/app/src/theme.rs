@@ -67,7 +67,8 @@ pub const SPACE: Palette = Palette {
     bg: Color32::from_rgb(0x0b, 0x0a, 0x16),
     panel: Color32::from_rgb(0x11, 0x13, 0x2b),
     line: Color32::from_rgb(0x52, 0x65, 0xa3),
-    fg: Color32::from_rgb(0xd8, 0xe2, 0xee),
+    // 字と地の比は、ダッシュボードと同じ 14.6 ほど（上限の 15 に、余裕を残す）。
+    fg: Color32::from_rgb(0xd5, 0xdf, 0xeb),
     mute: Color32::from_rgb(0x9a, 0x9f, 0xbd),
     accent: Color32::from_rgb(0xe5, 0x8a, 0xd8),
     ok: OK,
@@ -184,6 +185,40 @@ mod tests {
                 assert!(ratio >= 3.0, "{view:?} line: {ratio}");
             }
         }
+    }
+
+    #[test]
+    fn ファビコンと画面の地の色は_ダッシュボードの色の組と同じ() {
+        // server が出す物のうち、色の組を写した所: ブラウザのタブの印（web-src/icon.svg）の色は、ダッシュボードの地・
+        // 見せ方の色・字の 3 つだけ。canvas の外の地と字（web-src/app.css）は、ダッシュボードの地と字。色の組を替えた
+        // 時に、写しだけが前の色に残らないようにする（役の入れ替えまでは見ない）。
+        let hex = |color: Color32| format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
+        let colors = |text: &str, cut: &[char]| {
+            let mut used: Vec<_> = text
+                .split(cut)
+                .filter(|word| word.len() == 7 && word.starts_with('#'))
+                .map(str::to_ascii_lowercase)
+                .collect();
+            used.sort();
+            used.dedup();
+            used
+        };
+        let sorted = |mut colors: Vec<String>| {
+            colors.sort();
+            colors
+        };
+        let icon = include_str!("../../server/web-src/icon.svg");
+        assert_eq!(
+            colors(icon, &['"']),
+            sorted(vec![hex(DECK.bg), hex(DECK.accent), hex(DECK.fg)]),
+            "icon.svg"
+        );
+        let css = include_str!("../../server/web-src/app.css");
+        assert_eq!(
+            colors(css, &[' ', ';', '\n']),
+            sorted(vec![hex(DECK.bg), hex(DECK.fg)]),
+            "app.css"
+        );
     }
 
     #[test]
