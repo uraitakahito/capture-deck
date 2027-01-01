@@ -188,21 +188,37 @@ mod tests {
     }
 
     #[test]
-    fn ファビコンは_ダッシュボードの色の組で描く() {
-        // server が出す、ブラウザのタブの印（web-src/icon.svg）。地・輪・芯を、ダッシュボードの地・見せ方の色・字で
-        // 描き、色の組を替えた時に、印だけが前の色に残らないようにする。
-        let icon = include_str!("../../server/web-src/icon.svg");
+    fn ファビコンと画面の地の色は_ダッシュボードの色の組と同じ() {
+        // server が出す物のうち、色の組を写した所: ブラウザのタブの印（web-src/icon.svg）の色は、ダッシュボードの地・
+        // 見せ方の色・字の 3 つだけ。canvas の外の地と字（web-src/app.css）は、ダッシュボードの地と字。色の組を替えた
+        // 時に、写しだけが前の色に残らないようにする（役の入れ替えまでは見ない）。
         let hex = |color: Color32| format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
-        let mut used: Vec<_> = icon
-            .split('"')
-            .filter(|word| word.starts_with('#'))
-            .map(str::to_ascii_lowercase)
-            .collect();
-        used.sort();
-        used.dedup();
-        let mut want = vec![hex(DECK.bg), hex(DECK.accent), hex(DECK.fg)];
-        want.sort();
-        assert_eq!(used, want);
+        let colors = |text: &str, cut: &[char]| {
+            let mut used: Vec<_> = text
+                .split(cut)
+                .filter(|word| word.len() == 7 && word.starts_with('#'))
+                .map(str::to_ascii_lowercase)
+                .collect();
+            used.sort();
+            used.dedup();
+            used
+        };
+        let sorted = |mut colors: Vec<String>| {
+            colors.sort();
+            colors
+        };
+        let icon = include_str!("../../server/web-src/icon.svg");
+        assert_eq!(
+            colors(icon, &['"']),
+            sorted(vec![hex(DECK.bg), hex(DECK.accent), hex(DECK.fg)]),
+            "icon.svg"
+        );
+        let css = include_str!("../../server/web-src/app.css");
+        assert_eq!(
+            colors(css, &[' ', ';', '\n']),
+            sorted(vec![hex(DECK.bg), hex(DECK.fg)]),
+            "app.css"
+        );
     }
 
     #[test]

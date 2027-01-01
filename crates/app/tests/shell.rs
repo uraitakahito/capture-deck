@@ -171,14 +171,17 @@ fn 進みの棒は_数が長くても_字が欄に収まり_棒も残る() {
         let (bar, label) = beside(&harness(app), said);
         assert!(
             (label.max.x - short_label.max.x).abs() <= 0.5,
-            "{said}: {label:?} / {short_label:?}"
+            "{said}: 字が欄の右へ押し出された: {label:?} / {short_label:?}"
         );
         assert!(
             (bar.min.x - short_bar.min.x).abs() <= 0.5,
-            "{said}: {bar:?} / {short_bar:?}"
+            "{said}: 棒の左の端が動いた（字が左へはみ出した）: {bar:?} / {short_bar:?}"
         );
-        assert!(bar.max.x <= label.min.x, "{said}: {bar:?} / {label:?}");
-        assert!(bar.width() >= 100.0, "{said}: {bar:?}");
+        assert!(
+            bar.max.x <= label.min.x,
+            "{said}: 棒と字が重なった: {bar:?} / {label:?}"
+        );
+        assert!(bar.width() >= 100.0, "{said}: 棒が潰れた: {bar:?}");
     }
 }
 
