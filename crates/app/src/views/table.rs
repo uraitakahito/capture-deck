@@ -483,8 +483,8 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
     pack(ui, lang, palette, crawl, acts);
 }
 
-/// クロールの WACZ を、1 つの file（`.multi.wacz`）に包んで落とす link。合本の書けた版が在るクロールだけ。本数が
-/// 上限を越えるクロールには、link の代わりに、訳を出す（越える版は、capture-ledger が断る）。
+/// クロールの WACZ を、1 つの file（`.multi.wacz`）に包んで落とす link。合本の書けたバージョンが在るクロールだけ。本数が
+/// 上限を越えるクロールには、link の代わりに、訳を出す（越えるバージョンは、capture-ledger が断る）。
 fn pack(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut TableActs) {
     use capture_deck_core::ledger::{PACK_LIMIT, PACK_SLOW, pack_path};
     let Some(target) = crawl
@@ -551,7 +551,7 @@ fn detail(
     }
 }
 
-/// 走らせた capture scripts（並びが、走る順）。登録済みの物は、走った版を読む link（番号は使い回されうるので、sha256 の
+/// 走らせた capture scripts（並びが、走る順）。登録済みの物は、走ったバージョンを読む link（番号は使い回されうるので、sha256 の
 /// 頭も渡す。読む所が、食い違いを言う）。このクロール専用の物は、「欄に戻す」（直して、撮り直すため）。
 fn ran_list(
     ui: &mut Ui,
@@ -705,16 +705,16 @@ fn type_errors(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) {
     }
 }
 
-/// 直した版を欄に戻す所で、人がした事。
+/// 直したバージョンを欄に戻す所で、人がした事。
 enum Applying {
-    /// 「直した版を欄に戻す」を押した。
+    /// 「直したバージョンを欄に戻す」を押した。
     Pressed,
     /// 置き換えるかの問いに、答えた（置き換えるか）。
     Answered(bool),
 }
 
-/// 直し方を訊いた答え: 通った直しなら、1 行（検査に使った版・回数と費用）・直した誤りの訳・差分（消した行と、足した
-/// 行を、行の番号と印で）・「直した版を欄に戻す」。断りなら、訳と、断った案。「欄に戻す」の所で、人がした事を返す。
+/// 直し方を訊いた答え: 通った直しなら、1 行（検査に使ったバージョン・回数と費用）・直した誤りの訳・差分（消した行と、足した
+/// 行を、行の番号と印で）・「直したバージョンを欄に戻す」。断りなら、訳と、断った案。「欄に戻す」の所で、人がした事を返す。
 fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> Option<Applying> {
     let mute = |text: &str| RichText::new(text).color(palette.mute).small();
     let mut apply = None;
@@ -750,7 +750,7 @@ fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> Op
                     if ui
                         .small_button(t(
                             lang,
-                            "直した版を欄に戻す",
+                            "直したバージョンを欄に戻す",
                             "Put the fixed version back in the form",
                         ))
                         .clicked()
@@ -769,7 +769,7 @@ fn fix_answer(ui: &mut Ui, lang: Lang, palette: &Palette, fixing: &Fixing) -> Op
                         );
                         let replace = t(
                             lang,
-                            "直した版で置き換える",
+                            "直したバージョンで置き換える",
                             "Replace with the fixed version",
                         );
                         if ui.small_button(replace).clicked() {

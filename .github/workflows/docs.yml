@@ -2,7 +2,7 @@ name: docs
 
 # docs/ の本（mdBook。日本語と英語）を作り、GitHub Pages（https://uraitakahito.github.io/capture-deck/）に出す。
 #   - PR・main への push: 作れるか（ci/docs-build.sh の検査も）を見るだけ（job docs）。出さない。
-#   - release の tag（v*）の push・手動の起動: 作った物を Pages に出す（job deploy）。site は、出した版の文書になる。
+#   - release の tag（v*）の push・手動の起動: 作った物を Pages に出す（job deploy）。site は、出したバージョンの文書になる。
 # PR で動く job には pages・id-token の権限を渡さない（PR の branch から本物の site に出さないため）。
 # path で絞らない: job docs を main を守る ruleset の必須の check にした時、docs を触らない PR で結果が出なくなる。
 
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  # 道具の版。上げる時は、release の file（linux x86_64）の SHA-256 も一緒に上げる。
+  # 道具のバージョン。上げる時は、release の file（linux x86_64）の SHA-256 も一緒に上げる。
   MDBOOK_VERSION: 0.5.4
   MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
 
@@ -32,7 +32,7 @@ jobs:
         with:
           # どの job も push しない。job の token を、後の step から読める所に残さない。
           persist-credentials: false
-      - name: mdbook を入れる（版と checksum を固定）
+      - name: mdbook を入れる（バージョンと checksum を固定）
         run: |
           mkdir -p "$HOME/docs-tools/bin"
           curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/mdbook.tar.gz" \

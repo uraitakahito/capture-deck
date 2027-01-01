@@ -7,7 +7,7 @@
 #   - 図（docs/figures/ の SVG）が、元（.draft と .json）と揃っているか（ci/docs-figures.pl。本に埋めるのも、この script）
 #   - mdbook が警告や誤りを出さないか（閉じていない HTML の tag は、site で字が消える。取り込む file を読めないと、印がそのまま残る）
 #   - 英語の本の本文と目次（en/SUMMARY.md）に、日本語が残っていないか（本文でわざと残す字は <span lang="ja">…</span> で囲む）
-# 要る道具（PATH に）: mdbook・perl。版は .github/workflows/docs.yml の env。
+# 要る道具（PATH に）: mdbook・perl。バージョンは .github/workflows/docs.yml の env。
 # 使い方: ci/docs-build.sh（CI の docs.yml も同じ）
 set -euo pipefail
 cd "$(dirname "$0")/../docs"
@@ -53,7 +53,7 @@ build() {
   fi
 }
 
-# 画面の写しの大きさ（バイト。site は版ごとに出し直すので、大きい絵は毎回効く）。上限を上げる前に、絵を縮める（docs/src/development.md の「画面の写し」）。
+# 画面の写しの大きさ（バイト。site はバージョンごとに出し直すので、大きい絵は毎回効く）。上限を上げる前に、絵を縮める（docs/src/development.md の「画面の写し」）。
 max_one=$((150 * 1024))
 max_all=$((1024 * 1024))
 total=0

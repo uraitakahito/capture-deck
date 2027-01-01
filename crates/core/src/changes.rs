@@ -222,7 +222,7 @@ pub fn list(json: &str) -> Result<Vec<Run>, Unreadable> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveRef {
     pub archive: String,
-    /// 撮った BrowserHive の版。
+    /// 撮った BrowserHive のバージョン。
     pub version: Option<String>,
 }
 
@@ -321,7 +321,7 @@ impl Page {
             .map(|archive| archive.archive.as_str())
     }
 
-    /// 前と今で、BrowserHive の版が違えば、その 2 つ。
+    /// 前と今で、BrowserHive のバージョンが違えば、その 2 つ。
     pub fn versions(&self) -> Option<(&str, &str)> {
         let before = self.before.as_ref()?.version.as_deref()?;
         let after = self.after.as_ref()?.version.as_deref()?;
@@ -337,7 +337,7 @@ pub struct Same {
     pub after: Option<ArchiveRef>,
 }
 
-/// 要約の出どころ（どの model・どの指示の版・いくら掛かったか）。
+/// 要約の出どころ（どの model・どの指示のバージョン・いくら掛かったか）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub model: String,
@@ -349,7 +349,7 @@ impl Summary {
     /// 答えの `summary` の欄を読む。無い・object でなければ、`None`（要約が無い）。
     pub fn read(value: Option<&Value>) -> Option<Self> {
         let summary = value.filter(|summary| summary.is_object())?;
-        // model と版は、字でも数でも、字にして持つ。
+        // model とバージョンは、字でも数でも、字にして持つ。
         let word = |name: &str| match summary.get(name) {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Null) | None => String::new(),

@@ -122,7 +122,7 @@ pub struct Row {
     /// 文字の digest と、撮り方の digest。
     pub text_sha: Option<String>,
     pub recipe_sha: Option<String>,
-    /// 撮った BrowserHive の版。
+    /// 撮った BrowserHive のバージョン。
     pub version: Option<String>,
 }
 

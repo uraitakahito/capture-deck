@@ -144,7 +144,7 @@ pub fn compared(
             ui.label(
                 RichText::new(t(
                     lang,
-                    "前の版の結果。確かめ直しを待っている",
+                    "前のバージョンの結果。確かめ直しを待っている",
                     "This is from an earlier version of the check. A new check is pending",
                 ))
                 .color(palette.warn)
@@ -207,7 +207,7 @@ fn facts(ui: &mut Ui, lang: Lang, palette: &Palette, detail: &Detail, offset: fn
                 line(name, local_clock(at, offset(at)), palette.fg);
             }
             if let Some((viewer, judge)) = &detail.version {
-                let name = t(lang, "確かめの版", "Check version");
+                let name = t(lang, "確かめのバージョン", "Check version");
                 line(
                     name,
                     text::fidelity_version(lang, viewer, *judge),

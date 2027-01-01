@@ -53,7 +53,7 @@ fn header_of<'a>(response: &'a Response<Body>, name: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn healthz_は_版と画面の種類を返す() {
+async fn healthz_は_バージョンと画面の種類を返す() {
     let response = get("/healthz").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(

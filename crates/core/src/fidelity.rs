@@ -187,9 +187,9 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detail {
     pub mark: Fidelity,
-    /// 今の確かめの版の結果か。`false` なら、前の版の結果で、確かめ直しを待っている。
+    /// 今の確かめのバージョンの結果か。`false` なら、前のバージョンの結果で、確かめ直しを待っている。
     pub current: bool,
-    /// 確かめの版（ビューアの tag と、判定の決まりの版）。
+    /// 確かめのバージョン（ビューアの tag と、判定の決まりのバージョン）。
     pub version: Option<(String, u64)>,
     /// 絵を訊く時に渡す、試行の id（行き先に書ける形の時だけ）。
     pub attempt: Option<String>,
@@ -233,7 +233,7 @@ pub fn detail(json: &str) -> Result<Option<Detail>, Unreadable> {
     };
     Ok(Some(Detail {
         mark,
-        // 欄が無ければ、今の版の物と見る（「確かめ直しを待っている」と、言い過ぎない）。
+        // 欄が無ければ、今のバージョンの物と見る（「確かめ直しを待っている」と、言い過ぎない）。
         current: item.get("current").and_then(Value::as_bool) != Some(false),
         version: item.get("version").and_then(version),
         attempt: text("attemptId").filter(|id| is_uuid(id)),
@@ -272,7 +272,7 @@ fn pictures(value: Option<&Value>) -> Vec<Picture> {
         .collect()
 }
 
-/// `details.replay.requests.failed` を読む。**`details` の中身は、確かめの版で替わりうる**ので、形の違う物は、誤りに
+/// `details.replay.requests.failed` を読む。**`details` の中身は、確かめのバージョンで替わりうる**ので、形の違う物は、誤りに
 /// せずに飛ばす（数は、`failedRequests` に在る）。
 fn requests(details: Option<&Value>) -> Vec<Request> {
     let status = |value: Option<&Value>| {

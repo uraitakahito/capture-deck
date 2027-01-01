@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  # 秘密の走査の道具。版と、release の checksums.txt の値（linux_arm64）を一緒に上げる。
+  # 秘密の走査の道具。バージョンと、release の checksums.txt の値（linux_arm64）を一緒に上げる。
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
 # action は commit の SHA で固定する（tag は後から中身が替わりうる）。
@@ -25,13 +25,13 @@ jobs:
         with:
           # どの job も push しない。job の token を、後の step から読める所に残さない。
           persist-credentials: false
-      # rust-toolchain.toml の版が入る。
+      # rust-toolchain.toml のバージョンが入る。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: cargo fmt --all --check
       # 塞ぐ呼び出し（clippy.toml の disallowed-methods）と、鍵を握ったままの await も、ここで落ちる。
       - run: cargo clippy --locked --all-targets -- -D warnings
-      # 比べの試験（crates/server/tests/compare.rs）の相手: capture-workbench の server。版を commit で決めて取る
-      # （上げる時は、下の ref と注の版を一緒に。capture-workbench の振る舞いが変わっていれば、試験の「わざと違える所」の、
+      # 比べの試験（crates/server/tests/compare.rs）の相手: capture-workbench の server。バージョンを commit で決めて取る
+      # （上げる時は、下の ref と注のバージョンを一緒に。capture-workbench の振る舞いが変わっていれば、試験の「わざと違える所」の、
       # capture-workbench の側の確かめも合わせる）。依存の無い Node の server なので、install は要らない。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,11 +60,11 @@ jobs:
         with:
           # どの job も push しない。job の token を、後の step から読める所に残さない。
           persist-credentials: false
-      # rust-toolchain.toml の版と、wasm32-unknown-unknown の target が入る。
+      # rust-toolchain.toml のバージョンと、wasm32-unknown-unknown の target が入る。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       # wasm の時だけ build する code（ブラウザの入口）と、画面も使う core を、wasm の clippy で見る。
       - run: cargo clippy --locked --target wasm32-unknown-unknown -p capture-deck-core -p capture-deck-app -- -D warnings
-      # wasm-bindgen の CLI（ci/build-web.sh が、版と digest を固め、使うたびに見る）。
+      # wasm-bindgen の CLI（ci/build-web.sh が、バージョンと digest を固め、使うたびに見る）。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/capture-deck-wasm-bindgen
@@ -105,7 +105,7 @@ jobs:
           cache-dependency-path: e2e/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: e2e
-      - name: ブラウザの cache（版は lock の Playwright の版で決まる）
+      - name: ブラウザの cache（バージョンは lock の Playwright のバージョンで決まる）
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -138,7 +138,7 @@ jobs:
         with:
           # どの job も push しない。job の token を、後の step から読める所に残さない。
           persist-credentials: false
-      - name: gitleaks を入れる（版と checksum を固定）
+      - name: gitleaks を入れる（バージョンと checksum を固定）
         run: |
           curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_arm64.tar.gz"
@@ -159,8 +159,8 @@ jobs:
           persist-credentials: false
       # cargo-about は cargo metadata で依存を読む。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-      # 版を上げる時は、版と digest（release の *.sha256 の字）を一緒に替える。
-      - name: cargo-about を入れる（版と checksum を固定）
+      # バージョンを上げる時は、バージョンと digest（release の *.sha256 の字）を一緒に替える。
+      - name: cargo-about を入れる（バージョンと checksum を固定）
         env:
           CARGO_ABOUT_VERSION: 0.9.3
           CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
@@ -192,8 +192,8 @@ jobs:
           persist-credentials: false
       # cargo-deny は cargo metadata で依存を読む。
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-      # release の binary を、版と checksum を固定して置く。取りだけを 3 度まで取り直し、checksum の違いはすぐ落とす。
-      - name: cargo-deny を入れる（版と checksum を固定）
+      # release の binary を、バージョンと checksum を固定して置く。取りだけを 3 度まで取り直し、checksum の違いはすぐ落とす。
+      - name: cargo-deny を入れる（バージョンと checksum を固定）
         env:
           CARGO_DENY_VERSION: 0.22.0
           CARGO_DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786

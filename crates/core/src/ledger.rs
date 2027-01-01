@@ -204,7 +204,7 @@ fn crawl(at: usize, item: &Value) -> Result<Crawl, Unreadable> {
             // 欄の無い古い答えには、但し書きを付けない（capture-workbench の `linksNoteOf` と同じ）。
             links_summed: item.get("linksRecorded").and_then(Value::as_bool) == Some(false)
                 && captured > 0,
-            // 合本の鍵が在る（書けた版が在る）時だけ、版を持つ。
+            // 合本の鍵が在る（書けたバージョンが在る）時だけ、バージョンを持つ。
             pack_rev: item
                 .get("replayBundle")
                 .filter(|bundle| {
@@ -302,7 +302,7 @@ pub struct Detail {
     pub record_random: bool,
 }
 
-/// クロールが走らせた capture script 1 本。登録済みの物は、身元（id と版）だけ。このクロール専用の物は、名前と大きさ
+/// クロールが走らせた capture script 1 本。登録済みの物は、身元（id とバージョン）だけ。このクロール専用の物は、名前と大きさ
 /// （TypeScript は、答えに無い。「欄に戻す」の時に、名前で引く）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
@@ -390,12 +390,12 @@ pub fn resend(dispatch: &Dispatch) -> Option<Resend> {
     })
 }
 
-/// 1 つの WACZ に包めるのは、この本数まで（capture-ledger の決め。越える版は、capture-ledger が断る）。
+/// 1 つの WACZ に包めるのは、この本数まで（capture-ledger の決め。越えるバージョンは、capture-ledger が断る）。
 pub const PACK_LIMIT: u32 = 300;
 /// これを越える本数では、落とした file を開く時に、待つ事を添える。
 pub const PACK_SLOW: u32 = 100;
 
-/// クロールの合本を、1 つの WACZ に包んで落とす行き先（版を、今の版に決める。押した後に版が進んでも、見ていた版を
+/// クロールの合本を、1 つの WACZ に包んで落とす行き先（バージョンを、今のバージョンに決める。押した後にバージョンが進んでも、見ていたバージョンを
 /// 落とす）。id の形でなければ、`None`。
 pub fn pack_path(crawl: &str, rev: u64) -> Option<String> {
     (crate::screen::is_id(crawl) && rev > 0)
@@ -956,7 +956,7 @@ mod tests {
             }]
         );
         assert_eq!(crawls(r#"{"crawls":[]}"#).unwrap(), []);
-        // 合本の版は、合本の鍵が在る（書けた版が在る）時だけ、持つ。
+        // 合本のバージョンは、合本の鍵が在る（書けたバージョンが在る）時だけ、持つ。
         let packed = |bundle: Value| {
             let mut one = item("succeeded", 3, 0, 5, 2);
             one["replayBundle"] = bundle;

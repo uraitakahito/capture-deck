@@ -132,7 +132,7 @@ pub enum NotRun {
     NotDeclared,
     /// 包んだ束なので、外では見なかった（中の WACZ 1 本ずつで見る）。
     MultiWacz,
-    /// 版の条件（持つ字。分からなければ `?`）の外なので、見なかった。訳の無い答えも、こう読む。
+    /// バージョンの条件（持つ字。分からなければ `?`）の外なので、見なかった。訳の無い答えも、こう読む。
     Version(String),
 }
 
@@ -194,7 +194,7 @@ impl Entry {
 /// 検証の報告の、画面が出す所。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
-    /// 検証器の版。
+    /// 検証器のバージョン。
     pub version: String,
     /// 検証した profile の名（答えの字。無ければ `?`）。
     pub profile: String,
@@ -816,7 +816,7 @@ mod tests {
             item("skipped", Some("not-declared"), None),
             item("skipped", Some("multi-wacz-package"), None),
             item("skipped", Some("profile-version"), Some(">=2")),
-            // 訳の無い、前の版の答えは、版の条件の外と読む。
+            // 訳の無い、前のバージョンの答えは、バージョンの条件の外と読む。
             item("skipped", None, None),
             item("passed", Some("not-declared"), None),
         ]);

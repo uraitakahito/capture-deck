@@ -1,7 +1,7 @@
 //! Capture scripts を読む画面の様子と、殻とのつなぎ。
 //!
 //! 読むのは 4 つ: 登録済みの capture scripts の一覧（画面を開くたび）・受け皿の型（初めの 1 度）・名指した capture script の
-//! 版の一覧（id が替わった時）・出す 1 版の本文（id と版が替わった時）。書く道は、無い。
+//! バージョンの一覧（id が替わった時）・出す 1 つのバージョンの本文（id とバージョンが替わった時）。書く道は、無い。
 //!
 //! 何も名指さなければ（`/capture-scripts`）、一覧の頭を開き、URL を、それに書き替える（履歴は増やさない）。行を押すと、
 //! URL に、その行を書く（履歴は増やさない。capture-workbench と同じ）。
@@ -24,11 +24,11 @@ pub struct Scripts {
     pub types: Reading<Doc>,
     pub types_missing: bool,
     types_asked: bool,
-    /// 名指した capture script の版の一覧と、それが、どの id の物か。登録が無かったか（404）。
+    /// 名指した capture script のバージョンの一覧と、それが、どの id の物か。登録が無かったか（404）。
     pub entries: Reading<Vec<Entry>>,
     entries_of: Option<String>,
     pub not_registered: bool,
-    /// 出す 1 版の本文と、それが、どの id・版の物か。
+    /// 出す 1 つのバージョンの本文と、それが、どの id・バージョンの物か。
     pub doc: Reading<Doc>,
     doc_of: Option<(String, u32)>,
     /// 押した行（view が立て、殻が受ける）。
@@ -42,8 +42,8 @@ pub struct Scripts {
 }
 
 impl Scripts {
-    /// 読む物 `target` で開く。一覧と、名指した capture script の版の一覧は、開くたびに読み直す（一覧だけを読み直すと、
-    /// 開いている間に登録された版で、2 つが食い違う。capture-workbench も、開くたびに、版の一覧を読む）。前に読めた
+    /// 読む物 `target` で開く。一覧と、名指した capture script のバージョンの一覧は、開くたびに読み直す（一覧だけを読み直すと、
+    /// 開いている間に登録されたバージョンで、2 つが食い違う。capture-workbench も、開くたびに、バージョンの一覧を読む）。前に読めた
     /// 物は、答えが届くまで、出したまま。読めなかった物（受け皿の型・本文）は、開き直すと、読み直す。
     pub fn open(&mut self, target: Option<Target>) {
         self.latest.refresh();
@@ -57,7 +57,7 @@ impl Scripts {
             self.types_missing = false;
             self.types.refresh();
         }
-        // 版の一覧: 同じ id を開き直した時も、読み直す（id が替わった時は、訊く所が、前の物を捨ててから訊く）。
+        // バージョンの一覧: 同じ id を開き直した時も、読み直す（id が替わった時は、訊く所が、前の物を捨ててから訊く）。
         if let Some(Target::Script { id, .. }) = &target
             && self.entries_of.as_deref() == Some(id.as_str())
             && !self.entries.busy()
@@ -71,14 +71,14 @@ impl Scripts {
         self.jump = target
             .as_ref()
             .is_some_and(|target| target.line().is_some());
-        // 別の物を開いたら、置き換えるかの問いは、下ろす（問いは、開いていた版の物）。
+        // 別の物を開いたら、置き換えるかの問いは、下ろす（問いは、開いていたバージョンの物）。
         if self.target != target {
             self.replace_ask = None;
         }
         self.target = target;
     }
 
-    /// 出す版（名指した版・一覧の行の版・版の一覧の頭、の順）。一覧と、版の一覧が、読めてから。
+    /// 出すバージョン（名指したバージョン・一覧の行のバージョン・バージョンの一覧の頭、の順）。一覧と、バージョンの一覧が、読めてから。
     pub fn shown_version(&self) -> Option<u32> {
         let Some(Target::Script { id, version, .. }) = &self.target else {
             return None;
@@ -136,7 +136,7 @@ impl App {
         let Some(Target::Script { id, .. }) = screen.target.clone() else {
             return;
         };
-        // 版の一覧: id が替わったら、前の物を捨てて、訊く。
+        // バージョンの一覧: id が替わったら、前の物を捨てて、訊く。
         if screen.entries_of.as_deref() != Some(id.as_str()) {
             screen.entries_of = Some(id.clone());
             screen.entries.clear();
@@ -155,7 +155,7 @@ impl App {
                 None => screen.entries.clear(),
             }
         }
-        // 出す 1 版: 一覧が読めてから決める（版を省いた時は、一覧の行の版）。版の一覧に在る版だけ、訊く。
+        // 出す 1 つのバージョン: 一覧が読めてから決める（バージョンを省いた時は、一覧の行のバージョン）。バージョンの一覧に在るバージョンだけ、訊く。
         let screen = &mut self.screens.scripts;
         if screen.latest.got.is_none() && screen.latest.busy() {
             return;
@@ -201,7 +201,7 @@ impl App {
         }
     }
 
-    /// 一覧の答えを受ける。capture-ledger は、クロールを始められない人に、空の一覧（古い版は、404）を返す。それは、
+    /// 一覧の答えを受ける。capture-ledger は、クロールを始められない人に、空の一覧（古いバージョンは、404）を返す。それは、
     /// 読めなかった事にしない（見る権限が無いかは、名乗りの答えで言う）。
     pub(in crate::app) fn tell_scripts(&mut self, turn: u32, result: Result<String, Refusal>) {
         if !self.screens.scripts.latest.take(turn) {
@@ -257,7 +257,7 @@ impl App {
         }
     }
 
-    /// 版の一覧の答えを受ける。404 は、その id の登録が無い。
+    /// バージョンの一覧の答えを受ける。404 は、その id の登録が無い。
     pub(in crate::app) fn tell_script_versions(
         &mut self,
         turn: u32,
@@ -286,7 +286,7 @@ impl App {
         }
     }
 
-    /// 1 版の本文の答えを受ける。
+    /// 1 つのバージョンの本文の答えを受ける。
     pub(in crate::app) fn tell_script(&mut self, turn: u32, result: Result<String, Refusal>) {
         if !self.screens.scripts.doc.take(turn) {
             return;
@@ -314,7 +314,7 @@ impl App {
 
     /// Capture scripts の画面で、人がした事を行う（描いた後に呼ぶ）。何かしたかを返す。
     pub(in crate::app) fn act_scripts(&mut self) -> bool {
-        // 「下敷きにする」: 開いている 1 版を、新しいクロールの、このクロール専用の script の欄に写す。
+        // 「下敷きにする」: 開いている 1 つのバージョンを、新しいクロールの、このクロール専用の script の欄に写す。
         if let Some(replace) = self.screens.scripts.template.take() {
             if matches!(self.screen, Some(Screen::Scripts(_))) {
                 self.put_template(replace);

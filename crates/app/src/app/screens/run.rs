@@ -363,7 +363,7 @@ impl App {
         }
     }
 
-    /// Capture scripts の画面で開いている 1 版を、このクロール専用の script の下敷きにする。**書きかけを、黙って消さ
+    /// Capture scripts の画面で開いている 1 つのバージョンを、このクロール専用の script の下敷きにする。**書きかけを、黙って消さ
     /// ない**: 欄が空でなければ、置き換えるかを訊く（`replace` は、「置き換える」を押した時だけ、真）。
     pub fn put_template(&mut self, replace: bool) {
         let lang = self.lang;
@@ -384,7 +384,7 @@ impl App {
         let filled = Inline {
             preload: doc.phase.as_deref() == Some("preload"),
             source,
-            // 隠す版の写しなら、入れる。残す版の写しでは、書き手が先に入れた選びを、消さない。
+            // 隠すバージョンの写しなら、入れる。残すバージョンの写しでは、書き手が先に入れた選びを、消さない。
             hidden: inline.hidden || doc.hidden,
             name,
         };

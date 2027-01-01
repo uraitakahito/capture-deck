@@ -1,14 +1,14 @@
-//! Capture scripts を読む画面（`/capture-scripts[/…]`）: 登録済みの capture scripts の一覧・版の並び・1 版の本文と、
+//! Capture scripts を読む画面（`/capture-scripts[/…]`）: 登録済みの capture scripts の一覧・バージョンの並び・1 つのバージョンの本文と、
 //! 受け皿の型（`host.d.ts`）。
 //!
-//! 読むだけ。capture scripts を取り込むのも、既定の版を決めるのも、capture-ledger。ここが決めるのは、URL の形・
-//! 行き先・一覧の組・どの版を出すか・その版と既定の関係の言い方。決めは、capture-workbench の `public/reading.js` と
+//! 読むだけ。capture scripts を取り込むのも、既定のバージョンを決めるのも、capture-ledger。ここが決めるのは、URL の形・
+//! 行き先・一覧の組・どのバージョンを出すか・そのバージョンと既定の関係の言い方。決めは、capture-workbench の `public/reading.js` と
 //! 同じ。
 //!
 //! capture-workbench と、わざと違える所:
 //! - capture scripts の id は、ほかの画面と同じ形の絞り（[`crate::screen::is_id`]。英数字と `-`）で読む（capture-workbench は、
 //!   `/@:~` のほかの字を、符号を解いて受ける）。capture-ledger の id は、小文字の英数字と `-` だけ。
-//! - 版と行の番号は、`u32` に収まる数だけ。
+//! - バージョンと行の番号は、`u32` に収まる数だけ。
 use serde_json::Value;
 
 use crate::ledger::{Unreadable, epoch_ms};
@@ -18,12 +18,12 @@ use crate::screen::is_id;
 pub const LIST_PATH: &str = "/api/capture-scripts";
 pub const TYPES_PATH: &str = "/api/host-types";
 
-/// 版の一覧を訊く行き先。id の形でなければ、`None`。
+/// バージョンの一覧を訊く行き先。id の形でなければ、`None`。
 pub fn versions_path(id: &str) -> Option<String> {
     is_id(id).then(|| format!("{LIST_PATH}/{id}/versions"))
 }
 
-/// 1 版を訊く行き先。
+/// 1 つのバージョンを訊く行き先。
 pub fn version_path(id: &str, version: u32) -> Option<String> {
     Some(format!("{}/{version}", versions_path(id)?))
 }
@@ -33,8 +33,8 @@ pub fn version_path(id: &str, version: u32) -> Option<String> {
 pub enum Target {
     /// 受け皿の型（`host.d.ts`）。
     Types { line: Option<u32> },
-    /// capture script。版を省けば、「いま既定で走る版」。`sha` は、「このクロールが走らせた物」の sha256 の頭
-    /// （クロールの「読む」だけが付ける。版の番号は、消して足し直すと、別の中身に使い回される）。
+    /// capture script。バージョンを省けば、「いま既定で走るバージョン」。`sha` は、「このクロールが走らせた物」の sha256 の頭
+    /// （クロールの「読む」だけが付ける。バージョンの番号は、消して足し直すと、別の中身に使い回される）。
     Script {
         id: String,
         version: Option<u32>,
@@ -51,8 +51,8 @@ fn number(text: &str) -> Option<u32> {
 }
 
 impl Target {
-    /// 画面の path の、`/capture-scripts/` より後ろ（`<id>[@<版>[~<sha の頭>]][:<行>]`・`types/host.d.ts[:<行>]`）。
-    /// 版が無ければ、sha は書かない。
+    /// 画面の path の、`/capture-scripts/` より後ろ（`<id>[@<バージョン>[~<sha の頭>]][:<行>]`・`types/host.d.ts[:<行>]`）。
+    /// バージョンが無ければ、sha は書かない。
     pub fn tail(&self) -> String {
         let (mut tail, line) = match self {
             Self::Types { line } => ("types/host.d.ts".to_owned(), line),
@@ -141,7 +141,7 @@ impl Target {
     }
 }
 
-/// 一覧の 1 行（id ごとに 1 つ。既定で走る版か、無ければ、いちばん新しい版）。
+/// 一覧の 1 行（id ごとに 1 つ。既定で走るバージョンか、無ければ、いちばん新しいバージョン）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub id: String,
@@ -245,7 +245,7 @@ pub fn list(json: &str) -> Result<Vec<Listed>, Unreadable> {
         .collect()
 }
 
-/// 一覧の組: 既定で走る版（対象サイトが無い）・サイト用・既定では走らない版。並びは、答えのまま。
+/// 一覧の組: 既定で走るバージョン（対象サイトが無い）・サイト用・既定では走らないバージョン。並びは、答えのまま。
 pub fn groups(latest: &[Listed]) -> [Vec<&Listed>; 3] {
     [
         latest
@@ -260,7 +260,7 @@ pub fn groups(latest: &[Listed]) -> [Vec<&Listed>; 3] {
     ]
 }
 
-/// 何も名指さない時に開く、一覧の頭（対象サイトの無い、既定で走る版が先。無ければ、答えの頭）。
+/// 何も名指さない時に開く、一覧の頭（対象サイトの無い、既定で走るバージョンが先。無ければ、答えの頭）。
 pub fn first(latest: &[Listed]) -> Option<&Listed> {
     latest
         .iter()
@@ -268,7 +268,7 @@ pub fn first(latest: &[Listed]) -> Option<&Listed> {
         .or_else(|| latest.first())
 }
 
-/// その id で、既定の顔ぶれに入る版。既定に入らない id と、一覧に無い id は、`None`。
+/// その id で、既定の顔ぶれに入るバージョン。既定に入らない id と、一覧に無い id は、`None`。
 pub fn default_version(latest: &[Listed], id: &str) -> Option<u32> {
     latest
         .iter()
@@ -277,7 +277,7 @@ pub fn default_version(latest: &[Listed], id: &str) -> Option<u32> {
         .map(|script| script.version)
 }
 
-/// 版の一覧の 1 行（新しい順）。
+/// バージョンの一覧の 1 行（新しい順）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub version: u32,
@@ -304,7 +304,7 @@ pub fn versions(json: &str) -> Result<Vec<Entry>, Unreadable> {
         .collect()
 }
 
-/// 出す版: 名指した版。無ければ、一覧（`latest`）の、その id の行の版。それも無ければ、版の一覧の頭（いちばん新しい版）。
+/// 出すバージョン: 名指したバージョン。無ければ、一覧（`latest`）の、その id の行のバージョン。それも無ければ、バージョンの一覧の頭（いちばん新しいバージョン）。
 pub fn shown_version(
     named: Option<u32>,
     latest: &[Listed],
@@ -321,7 +321,7 @@ pub fn shown_version(
         .or_else(|| entries.first().map(|entry| entry.version))
 }
 
-/// 1 版の中身（と、受け皿の型。型は、id・phase・設定・対象サイトを持たない）。
+/// 1 つのバージョンの中身（と、受け皿の型。型は、id・phase・設定・対象サイトを持たない）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doc {
     pub id: Option<String>,
@@ -333,12 +333,12 @@ pub struct Doc {
     pub sha256: String,
     /// 取り込んだ時刻（UNIX のミリ秒）。
     pub created_ms: Option<i64>,
-    /// 中身を、アーカイブに残さない版か（`archive` が `digest`）。
+    /// 中身を、アーカイブに残さないバージョンか（`archive` が `digest`）。
     pub hidden: bool,
     /// 渡す値（JSON の字）。空の object・無い時は、`None`（既定のまま。値は、コードの中）。
     pub options: Option<String>,
     pub sites: Vec<String>,
-    /// 無効な版か（欄が無ければ、無い）。
+    /// 無効なバージョンか（欄が無ければ、無い）。
     pub enabled: Option<bool>,
 }
 
@@ -378,18 +378,18 @@ pub fn lines(source: &str) -> Vec<&str> {
     lines
 }
 
-/// この版と、既定の顔ぶれの関係。
+/// このバージョンと、既定の顔ぶれの関係。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
     /// 無効（名指せば走るが、既定では走らない）。
     Disabled,
-    /// 既定で走る版。
+    /// 既定で走るバージョン。
     Default,
-    /// 起点に、対象サイトが在れば、既定で走る版。
+    /// 起点に、対象サイトが在れば、既定で走るバージョン。
     DefaultOnSites(Vec<String>),
     /// この id は、既定に入っていない。
     NotDefault,
-    /// 既定で走るのは、別の版。
+    /// 既定で走るのは、別のバージョン。
     Other(u32),
 }
 
@@ -417,7 +417,7 @@ pub fn standing(doc: &Doc, default: Option<u32>) -> Standing {
     }
 }
 
-/// URL の sha256 の頭（クロールの「読む」が付ける）が、開いた版と食い違うか（版の番号が、別の中身に使い回された）。
+/// URL の sha256 の頭（クロールの「読む」が付ける）が、開いたバージョンと食い違うか（バージョンの番号が、別の中身に使い回された）。
 pub fn sha_mismatch(doc: &Doc, sha: Option<&str>) -> bool {
     sha.is_some_and(|sha| !doc.sha256.starts_with(sha))
 }
@@ -458,7 +458,7 @@ mod tests {
             let parts: Vec<&str> = tail.split('/').collect();
             assert_eq!(Target::parse(&parts), Some(target), "{tail}");
         }
-        // 版が無ければ、sha は書かない。
+        // バージョンが無ければ、sha は書かない。
         assert_eq!(script("a", None, Some("abcdef"), None).tail(), "a");
         for tail in [
             "",
@@ -512,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn 一覧を組に分け_頭と_既定の版を引く() {
+    fn 一覧を組に分け_頭と_既定のバージョンを引く() {
         let latest = latest();
         let ids = |group: &[&Listed]| -> Vec<String> {
             group.iter().map(|script| script.id.clone()).collect()
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(ids(&anywhere), ["autoscroll", "consent"]);
         assert_eq!(ids(&on_sites), ["site-only"]);
         assert_eq!(ids(&off), ["off"]);
-        // 頭は、対象サイトの無い、既定で走る版。
+        // 頭は、対象サイトの無い、既定で走るバージョン。
         assert_eq!(
             first(&latest).map(|script| script.id.as_str()),
             Some("autoscroll")
@@ -542,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn 出す版と_既定との関係() {
+    fn 出すバージョンと_既定との関係() {
         let latest = latest();
         let entries = versions(
             &json!({ "id": "autoscroll", "versions": [
@@ -552,7 +552,7 @@ mod tests {
             .to_string(),
         )
         .expect("読める");
-        // 名指した版 → 一覧の行の版 → 版の一覧の頭。
+        // 名指したバージョン → 一覧の行のバージョン → バージョンの一覧の頭。
         assert_eq!(
             shown_version(Some(3), &latest, "autoscroll", &entries),
             Some(3)

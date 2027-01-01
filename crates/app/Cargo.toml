@@ -27,7 +27,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "de
 # 今の時刻（`Date.now()`）を読む。
 js-sys = "0.3"
 log = "0.4"
-# CLI（ci/build-web.sh が取る）と同じ版でなければ動かないので、版を 1 つに決める。上げる時は、ci/build-web.sh の表も一緒に。
+# CLI（ci/build-web.sh が取る）と同じバージョンでなければ動かないので、バージョンを 1 つに決める。上げる時は、ci/build-web.sh の表も一緒に。
 wasm-bindgen = "=0.2.130"
 # JavaScript から待てる関数（起こす取っ手の `start`）を出すのに、wasm-bindgen が使う。
 wasm-bindgen-futures = "0.4"
@@ -72,5 +72,5 @@ web-sys = { version = "0.3", features = [
 serde_json = "1"
 # 画面の部品を、名で引いて見る（絵の比べはしないので、snapshot・wgpu は入れない）。
 egui_kittest = { version = "0.38.1", default-features = false }
-# 光の粒の shader（src/glow/glow.wgsl）を、試験で読んで検査する（描く時に使う wgpu の中の物と同じ版）。
+# 光の粒の shader（src/glow/glow.wgsl）を、試験で読んで検査する（描く時に使う wgpu の中の物と同じバージョン）。
 naga = { version = "30", default-features = false, features = ["wgsl-in"] }

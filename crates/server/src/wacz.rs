@@ -24,7 +24,7 @@
 //! - 検証を頼む POST は、この画面のページからの物だけを受ける（`Origin` を見る）。
 //! - **daemon の答えの型を、ここでも見る。** WACZ の中身は、撮った相手の site の物で、書いた人を信じられない。本文の道
 //!   （`record/body`）は、絵の型（[`RASTER`]）の答えだけを通し、いつも `Content-Security-Policy: sandbox` を付ける。
-//!   ほかの道の答えは、いつも JSON として返す。daemon も同じ絞りを持つが、daemon の版や宛先が替わっても、この画面の
+//!   ほかの道の答えは、いつも JSON として返す。daemon も同じ絞りを持つが、daemon のバージョンや宛先が替わっても、この画面の
 //!   origin で、撮った中身が文書や script として開かれないようにする。
 use axum::body::{Body, Bytes};
 use axum::extract::State;

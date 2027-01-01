@@ -40,7 +40,7 @@ pub struct Decision {
 /// robots.txt の、当たった行ごとの数。
 #[derive(Clone, Debug, PartialEq)]
 pub struct RobotsLine {
-    /// 行の番号（無いのは、この版より前の記録。-1 は、当たった行が無い）。
+    /// 行の番号（無いのは、このバージョンより前の記録。-1 は、当たった行が無い）。
     pub line: Option<f64>,
     /// その行の字。
     pub rule: Option<String>,
@@ -328,7 +328,7 @@ pub fn drops(decided: &Decided) -> Vec<Dropped> {
 /// 当たった行 1 つの、頭の字の種類。
 #[derive(Clone, Debug, PartialEq)]
 pub enum LineHead {
-    /// 記録なし（この版より前）。
+    /// 記録なし（このバージョンより前）。
     Unrecorded,
     /// 当たった行なし（robots.txt と、scheme の違う URL）。
     None,

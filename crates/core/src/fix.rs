@@ -66,7 +66,7 @@ pub struct Row {
 pub enum Diagnosis {
     /// 誤りが在る。
     Errors { typescript: String, rows: Vec<Row> },
-    /// 今の組み合わせは、型を通る（ts-compile-service の版が変わった時など）。
+    /// 今の組み合わせは、型を通る（ts-compile-service のバージョンが変わった時など）。
     Clean { typescript: String },
 }
 
@@ -171,7 +171,7 @@ pub fn spent(body: &str) -> Spent {
 pub struct Fixed {
     /// 直した TypeScript（無ければ、欄に戻せない）。
     pub source: Option<String>,
-    /// 検査に使った、TypeScript の版と、受け皿の型の版（答えに在れば）。
+    /// 検査に使った、TypeScript のバージョンと、受け皿の型のバージョン（答えに在れば）。
     pub compiled: Option<(String, String)>,
     pub notes: Vec<Note>,
     pub edits: Vec<Edit>,
@@ -245,7 +245,7 @@ pub fn fixed(json: &str) -> Result<Fixed, Unreadable> {
 pub struct Line {
     /// 足した行か（偽なら、消した行）。
     pub added: bool,
-    /// 行の番号（消した行は、元の行の番号。足した行は、直した版の行の番号）。
+    /// 行の番号（消した行は、元の行の番号。足した行は、直したバージョンの行の番号）。
     pub no: i64,
     pub text: String,
 }
@@ -258,7 +258,7 @@ pub struct Hunk {
     pub lines: Vec<Line>,
 }
 
-/// 直しの差分を、描く行にする。消した行は、元の行の番号。足した行は、直した版の行の番号で数える（前の範囲で、増えた・
+/// 直しの差分を、描く行にする。消した行は、元の行の番号。足した行は、直したバージョンの行の番号で数える（前の範囲で、増えた・
 /// 減った行の数を足して）。
 pub fn diff(edits: &[Edit]) -> Vec<Hunk> {
     let mut shift: i64 = 0;
@@ -385,7 +385,7 @@ mod tests {
         )
         .expect("読める");
         assert!(lacking.lacks_values() && !lacking.has_errors_in("inline-probe"));
-        // 通る組み合わせ。版が無ければ、`?`。
+        // 通る組み合わせ。バージョンが無ければ、`?`。
         assert_eq!(
             diagnosis(r#"{"diagnostics":[]}"#),
             Ok(Diagnosis::Clean {

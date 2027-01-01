@@ -5055,9 +5055,9 @@ fn 定期実行の画面は_予定と_直近の回を出す() {
     shown.get_by_label("まだ、回が無い");
     shown.get_by_label_contains("毎日 04:00（Asia/Tokyo） ・ 次の回 ");
     shown.get_by_label_contains("毎週月曜 05:30（Asia/Tokyo）");
-    // よく使う形でない式は、式のまま。新しい版が出ている script は、そう言う。
+    // よく使う形でない式は、式のまま。新しいバージョンが出ている script は、そう言う。
     shown.get_by_label_contains("15 */6 * * *（Asia/Tokyo）");
-    shown.get_by_label_contains("autoscroll@2（新しい版 3）");
+    shown.get_by_label_contains("autoscroll@2（新しいバージョン 3）");
     // 回の行: 結果・遅れ・欠け・理由・前回からの変化。
     assert_eq!(shown.query_all_by_label("撮れた 40").count(), 2);
     shown.get_by_label("一部失敗（撮れた 38・失敗 2）");
@@ -6988,7 +6988,7 @@ fn scripts_json() -> String {
     .to_string()
 }
 
-/// 1 版の答え（autoscroll の `version` 版。本文は 3 行）。
+/// 1 つのバージョンの答え（autoscroll の `version` のバージョン。本文は 3 行）。
 fn script_json(version: u32) -> String {
     serde_json::json!({
         "id": "autoscroll", "version": version, "phase": "behavior",
@@ -7033,7 +7033,7 @@ fn scripts_ready(path: &str) -> App {
         asked[1].1,
         refused_with(404, r#"{"error":"not found"}"#),
     ));
-    // 版の一覧を、もう訊いていれば（capture script を名指した URL）、その頼みを、戻す。
+    // バージョンの一覧を、もう訊いていれば（capture script を名指した URL）、その頼みを、戻す。
     for (topic, turn, target) in asked.into_iter().skip(2) {
         assert_eq!(topic, Topic::ScriptVersions);
         assert_eq!(target, "/api/capture-scripts/autoscroll/versions");
@@ -7047,11 +7047,11 @@ fn scripts_ready(path: &str) -> App {
 }
 
 #[test]
-fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と本文を読む() {
+fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_バージョンと本文を読む() {
     let mut app = scripts_ready("/capture-scripts");
     assert_eq!(app.status()["screen"], "scripts");
     assert_eq!(app.status()["scripts"], "3");
-    // 一覧の頭（対象サイトの無い、既定で走る版）を開き、URL を、それに書き替える（履歴は増やさない）。
+    // 一覧の頭（対象サイトの無い、既定で走るバージョン）を開き、URL を、それに書き替える（履歴は増やさない）。
     app.tick(2.0);
     let effects = taken(&mut app);
     assert_eq!(
@@ -7082,7 +7082,7 @@ fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と�
         asked[0].1,
         Ok(r#"{"id":"autoscroll","versions":[{"version":3,"enabled":false,"sha256":"a3"},{"version":2,"enabled":true,"sha256":"c9956819ffea11"}]}"#.to_owned()),
     ));
-    // 版を省いた時は、一覧の行の版（既定で走る v2）を読む。
+    // バージョンを省いた時は、一覧の行のバージョン（既定で走る v2）を読む。
     app.tick(3.0);
     let doc = script_reads(&mut app);
     assert_eq!(doc.len(), 1);
@@ -7105,14 +7105,14 @@ fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と�
     ] {
         shown.get_by_label(said);
     }
-    // 右: 見出し・版の link・事実の 1 行・既定との関係・本文（行の番号つき）。
+    // 右: 見出し・バージョンの link・事実の 1 行・既定との関係・本文（行の番号つき）。
     shown.get_by_label("autoscroll v2");
     shown.get_by_label("v2（既定）");
     shown.get_by_label("v3（無効）");
     shown.get_by_label(
         "behavior · 3 行 · 2,695 バイト · sha256 c9956819ffea… · 2026-10-14 取り込み · 設定 {}（既定のまま。値はコードの中）",
     );
-    shown.get_by_label("既定で走る版");
+    shown.get_by_label("既定で走るバージョン");
     shown.get_by_label("window.scrollBy(0, step);");
     // 行の番号を押すと、URL に、その行を書く（履歴は増やさない。読み直さない）。
     shown.state_mut().take_effects();
@@ -7124,7 +7124,7 @@ fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と�
             "/capture-scripts/autoscroll:2?view=table".to_owned()
         )]
     );
-    // 版の link で、その版へ移る（履歴に残す）。
+    // バージョンの link で、そのバージョンへ移る（履歴に残す）。
     shown.get_by_label("v3（無効）").click();
     shown.run_steps(3);
     let effects = taken(shown.state_mut());
@@ -7135,8 +7135,8 @@ fn capture_scripts_は_何も名指さなければ_一覧の頭を開き_版と�
 }
 
 #[test]
-fn capture_scripts_は_名指した版と行を開き_無い版_無い_id_中身の違いを_そう言う() {
-    // 版と行を名指す。sha256 の頭が、登録済みの版と合えば、何も言わない。
+fn capture_scripts_は_名指したバージョンと行を開き_無いバージョン_無い_id_中身の違いを_そう言う() {
+    // バージョンと行を名指す。sha256 の頭が、登録済みのバージョンと合えば、何も言わない。
     let mut app = scripts_ready("/capture-scripts/autoscroll@2~c99568:3");
     app.tick(2.0);
     let doc = script_reads(&mut app);
@@ -7145,7 +7145,7 @@ fn capture_scripts_は_名指した版と行を開き_無い版_無い_id_中身
     let shown = harness(app);
     shown.get_by_label("__bh.report(\"done\");");
     assert!(shown.query_by_label_contains("中身が違います").is_none());
-    // sha256 の頭が違う（版の番号が、別の中身に使い回された）: そう言って、本文は出す。
+    // sha256 の頭が違う（バージョンの番号が、別の中身に使い回された）: そう言って、本文は出す。
     let mut app = scripts_ready("/capture-scripts/autoscroll@2~abcdef");
     app.tick(2.0);
     let doc = script_reads(&mut app);
@@ -7157,7 +7157,7 @@ fn capture_scripts_は_名指した版と行を開き_無い版_無い_id_中身
             .is_some()
     );
     shown.get_by_label("window.scrollBy(0, step);");
-    // 版の一覧に無い版: 本文を訊かずに、そう言う。
+    // バージョンの一覧に無いバージョン: 本文を訊かずに、そう言う。
     let mut app = scripts_ready("/capture-scripts/autoscroll@7");
     app.tick(2.0);
     assert_eq!(script_reads(&mut app), []);
@@ -7232,7 +7232,7 @@ fn capture_scripts_は_始められない人が名指した_script_に_登録が
 }
 
 #[test]
-fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなかった物も読み直す() {
+fn capture_scripts_は_開き直すと_バージョンの一覧を読み直し_読めなかった物も読み直す() {
     let path = "/capture-scripts/autoscroll";
     let versions = "/api/capture-scripts/autoscroll/versions";
     let only = |asked: &[(Topic, u32, String)], topic: Topic| -> Vec<(u32, String)> {
@@ -7242,7 +7242,7 @@ fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなか�
             .map(|(_, turn, target)| (*turn, target.clone()))
             .collect()
     };
-    // 名指して開くと、一覧・受け皿の型・版の一覧を、同じ回に訊く。
+    // 名指して開くと、一覧・受け皿の型・バージョンの一覧を、同じ回に訊く。
     let mut app = signed_in_at(path, ME_EDITOR);
     app.tick(1.0);
     let asked = script_reads(&mut app);
@@ -7267,7 +7267,7 @@ fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなか�
     let doc = only(&script_reads(&mut app), Topic::Script);
     assert_eq!(doc[0].1, format!("{versions}/2"));
     app.tell(read_answer(Topic::Script, doc[0].0, Ok(script_json(2))));
-    // 開いている間に、新しい版（v4）が登録された。開き直すと、一覧と、版の一覧を読み直す（受け皿の型は、読み直さない）。
+    // 開いている間に、新しいバージョン（v4）が登録された。開き直すと、一覧と、バージョンの一覧を読み直す（受け皿の型は、読み直さない）。
     app.open(path, "?view=table");
     app.tick(4.0);
     let asked = script_reads(&mut app);
@@ -7283,7 +7283,7 @@ fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなか�
         asked[0].1,
         Ok(listed.to_string()),
     ));
-    // 一覧は、新しい既定の版を言い、版の一覧は、まだ古い。答えが届くまでは、「その版は登録されていない」と言わない。
+    // 一覧は、新しい既定のバージョンを言い、バージョンの一覧は、まだ古い。答えが届くまでは、「そのバージョンは登録されていない」と言わない。
     let mut shown = harness(app);
     assert!(
         shown
@@ -7299,7 +7299,7 @@ fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなか�
     let doc = only(&script_reads(shown.state_mut()), Topic::Script);
     assert_eq!(doc.len(), 1);
     assert_eq!(doc[0].1, format!("{versions}/4"));
-    // 本文を読めなかった。同じ物を開き直すと、版の一覧と、本文を、読み直す。
+    // 本文を読めなかった。同じ物を開き直すと、バージョンの一覧と、本文を、読み直す。
     shown.state_mut().tell(read_answer(
         Topic::Script,
         doc[0].0,
@@ -7315,7 +7315,7 @@ fn capture_scripts_は_開き直すと_版の一覧を読み直し_読めなか�
     let again = only(&asked, Topic::Script);
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].1, format!("{versions}/4"));
-    // 版の一覧を読めなかった時も、開き直すと、読み直す。
+    // バージョンの一覧を読めなかった時も、開き直すと、読み直す。
     let listing = only(&asked, Topic::ScriptVersions);
     shown.state_mut().tell(read_answer(
         Topic::ScriptVersions,
@@ -8804,7 +8804,7 @@ fn クロールの詳細は_規則と_robots_の判断を出し_撮った時の_
 
 #[test]
 fn クロールの様子は_段の送り直しを言い_1_つの_wacz_に包んで落とせる() {
-    // 一覧の答えに、合本の版と、WACZ の本数を載せる。
+    // 一覧の答えに、合本のバージョンと、WACZ の本数を載せる。
     let open = |wacz: u32| {
         let mut list: serde_json::Value = serde_json::from_str(&crawls_json(1)).expect("JSON");
         list["crawls"][0]["replayBundle"] =
@@ -8828,7 +8828,7 @@ fn クロールの様子は_段の送り直しを言い_1_つの_wacz_に包ん�
     shown.get_by_label(
         "段 2 を Windmill に渡せず諦めた（3 回送った）。最後の誤り: 503 from windmill",
     );
-    // 100 本を越えるクロールは、開くのに時間がかかる、と添える。押すと、今の版を名指して、新しいタブで落とす。
+    // 100 本を越えるクロールは、開くのに時間がかかる、と添える。押すと、今のバージョンを名指して、新しいタブで落とす。
     taken(shown.state_mut());
     shown
         .get_by_label("1 つの WACZ に包んで落とす（開くのに時間がかかる）")
@@ -9333,7 +9333,7 @@ fn 定期にするも_上限を越えた本文は_送らない() {
     );
 }
 
-/// 下敷きにする版の答え（設定を読む行・遷移の前・アーカイブに残さない版・サイト用）。
+/// 下敷きにするバージョンの答え（設定を読む行・遷移の前・アーカイブに残さないバージョン・サイト用）。
 fn template_json() -> String {
     serde_json::json!({
         "id": "autoscroll", "version": 2, "phase": "preload",
@@ -9525,7 +9525,7 @@ fn クロールの詳細は_走らせたものを出し_このクロール専用
     ));
     assert_eq!(shown.state().run_form().inline.source, "back\n");
 
-    // 読む: 走った版と、sha256 の頭を名指して、Capture scripts の画面へ。
+    // 読む: 走ったバージョンと、sha256 の頭を名指して、Capture scripts の画面へ。
     let mut shown = harness(ran_ready());
     taken(shown.state_mut());
     press(&mut shown, "autoscroll を読む");
@@ -9613,7 +9613,7 @@ fn fix_asks(app: &mut App) -> Vec<(u32, String, String)> {
 }
 
 #[test]
-fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊いて_直した版を欄に戻せる() {
+fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊いて_直したバージョンを欄に戻せる() {
     let crawl = crawl_key(0);
     let (mut app, turn) = failed_ready();
     app.tell(read_answer(
@@ -9662,7 +9662,7 @@ fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊い
     shown.run_steps(3);
     shown.get_by_label("probe の直し方を訊いています…");
     assert_eq!(fix_asks(shown.state_mut()), []);
-    // 通った直し: 検査に使った版・回数と費用・直した誤りの訳・差分（消した行と、足した行。行の番号つき）。
+    // 通った直し: 検査に使ったバージョン・回数と費用・直した誤りの訳・差分（消した行と、足した行。行の番号つき）。
     let fixed = serde_json::json!({
         "rounds": 2, "source": "a\nB\nB2\nd\n", "usage": { "usd": 0.01234 },
         "compiled": { "typescript": "5.9.3", "hostTypes": "7" },
@@ -9691,7 +9691,7 @@ fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊い
     // 新しいクロールの欄に、書きかけが在る時は、黙って置き換えずに、訊く。
     write_inline(shown.state_mut(), "mine");
     taken(shown.state_mut());
-    press(&mut shown, "直した版を欄に戻す");
+    press(&mut shown, "直したバージョンを欄に戻す");
     assert!(
         !taken(shown.state_mut())
             .iter()
@@ -9705,18 +9705,18 @@ fn 型で落ちたクロールは_型の誤りを取り直し_直し方を訊い
             .is_none()
     );
     assert_eq!(shown.state().run_form().inline.source, "mine");
-    press(&mut shown, "直した版を欄に戻す");
+    press(&mut shown, "直したバージョンを欄に戻す");
     taken(shown.state_mut());
-    press(&mut shown, "直した版で置き換える");
+    press(&mut shown, "直したバージョンで置き換える");
     assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
     assert_eq!(shown.state().run_form().inline.source, "a\nB\nB2\nd\n");
     // 欄が空なら、訊かずに、戻す。
     write_inline(shown.state_mut(), "");
     shown.state_mut().open("/crawls", "?view=table");
     shown.run_steps(3);
-    // 直した版を欄に戻す: 名前・走る時・「中身をアーカイブに残さない」は、元のクロールのまま。TypeScript だけ、直した物。
+    // 直したバージョンを欄に戻す: 名前・走る時・「中身をアーカイブに残さない」は、元のクロールのまま。TypeScript だけ、直した物。
     taken(shown.state_mut());
-    press(&mut shown, "直した版を欄に戻す");
+    press(&mut shown, "直したバージョンを欄に戻す");
     assert!(taken(shown.state_mut()).contains(&Effect::Visit("/start?view=table".to_owned())));
     let run = shown.state().run_form().clone();
     assert_eq!(
@@ -9758,7 +9758,7 @@ fn 直し方を断られたら_訳と_断った案を出し_道が無い配備�
     shown.get_by_label("422 — no fix passed the checks（3 往復・$0.5000）");
     shown.get_by_label("断った案: changes behaviour ／ adds any");
     shown.get_by_label("probe の直し方をもう 1 度訊く");
-    assert!(shown.query_by_label("直した版を欄に戻す").is_none());
+    assert!(shown.query_by_label("直したバージョンを欄に戻す").is_none());
     // 月の上限: 使った額と、上限。Claude は、呼んでいない。
     let (mut app, turn) = ask();
     app.tell(wrote(
@@ -10453,7 +10453,7 @@ fn 誤りになった要求は_押すと一覧で出し_link_にしない() {
 #[test]
 fn 試行が替わったら_前の絵を捨て_後から届いた前の絵を受けない() {
     let (mut app, turn) = archive_one(Lang::Ja);
-    // 前の版の結果で、確かめ直しを待っている。
+    // 前のバージョンの結果で、確かめ直しを待っている。
     let mut old = replay_detail(ATTEMPT);
     old["current"] = serde_json::json!(false);
     tell_compared(&mut app, turn, wrapped(&old));

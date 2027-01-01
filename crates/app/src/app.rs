@@ -2923,7 +2923,7 @@ impl App {
         if filter || clear || reload || more_archives {
             ui.ctx().request_repaint();
         }
-        // 包んだ WACZ は、新しいタブで開いて、落とす（行き先は、view が、id と版の形を見て組んだ物）。
+        // 包んだ WACZ は、新しいタブで開いて、落とす（行き先は、view が、id とバージョンの形を見て組んだ物）。
         if let Some(target) = pack {
             self.effects.push(Effect::Open(target));
         }

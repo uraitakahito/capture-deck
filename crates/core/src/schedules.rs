@@ -33,7 +33,7 @@ pub enum Action {
     Pause,
     /// 再開。
     Resume,
-    /// 撮り方（capture scripts の版）を、今の物で固定し直す。
+    /// 撮り方（capture scripts のバージョン）を、今の物で固定し直す。
     Repin,
     /// 消す。
     Delete,
@@ -168,12 +168,12 @@ impl Health {
 pub struct Script {
     pub id: String,
     pub version: u64,
-    /// カタログの、いちばん新しい版（このクロール専用の script は、無い）。
+    /// カタログの、いちばん新しいバージョン（このクロール専用の script は、無い）。
     pub latest: Option<u64>,
 }
 
 impl Script {
-    /// 固定した版より、新しい版が出ているか。
+    /// 固定したバージョンより、新しいバージョンが出ているか。
     pub fn newer(&self) -> Option<u64> {
         self.latest.filter(|latest| *latest > self.version)
     }

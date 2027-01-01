@@ -59,9 +59,9 @@ pub enum Topic {
     Scripts,
     /// 受け皿の型（`GET /api/host-types`）。
     ScriptTypes,
-    /// capture script の版の一覧（`GET /api/capture-scripts/<id>/versions`）。
+    /// capture script のバージョンの一覧（`GET /api/capture-scripts/<id>/versions`）。
     ScriptVersions,
-    /// capture script の 1 版の本文（`GET /api/capture-scripts/<id>/versions/<版>`）。
+    /// capture script の 1 つのバージョンの本文（`GET /api/capture-scripts/<id>/versions/<バージョン>`）。
     Script,
     /// WACZ の中のファイルの、行の窓（`GET /wacz/<id>/lines`）。
     WaczLines,
