@@ -1670,6 +1670,11 @@ pub fn fidelity_reason(lang: Lang, reason: &str) -> String {
             "The capture time cannot be read",
         ),
         "replay-failed" => t(lang, "再生できなかった", "The page could not be replayed"),
+        "replay-late" => t(
+            lang,
+            "再生の待ちが何度も延びて、比べられる絵が足りない",
+            "The replay kept running late, so there were too few pictures to compare",
+        ),
         "size-mismatch" => t(
             lang,
             "2 枚の絵の大きさが違う",
