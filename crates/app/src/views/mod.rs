@@ -676,6 +676,29 @@ pub fn page_color(palette: &Palette, state: PageState) -> Color32 {
     }
 }
 
+/// 済んだ印（済んだ状態の字の頭に置く）。
+pub const SETTLED_MARK: &str = "●";
+
+/// 表の見せ方の、様子の字を描く。済んだ物（`settled`）は、字を地の字の色で描き、頭に小さな印を取れたの色で置く
+/// （色の字で目を引くのは、気を付ける物と落ちた物だけにする）。済んでいない物は、字を `color` で描く。
+/// 印は、字と別のラベルにする（字のラベルで、画面の試験が引けるように）。
+pub fn state_text(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: egui::RichText,
+    settled: bool,
+    color: Color32,
+) {
+    if settled {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(SETTLED_MARK).color(palette.ok).small());
+            ui.label(text.color(palette.fg));
+        });
+    } else {
+        ui.label(text.color(color));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use capture_deck_core::crawl::{Page, PageState};

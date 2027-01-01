@@ -158,7 +158,7 @@ fn list(
         Grid::new("changes-runs")
             .striped(true)
             .num_columns(4)
-            .spacing([18.0, 8.0])
+            .spacing([18.0, 10.0])
             .show(ui, |ui| {
                 for head in [
                     t(lang, "予定", "Schedule"),

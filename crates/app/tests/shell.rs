@@ -97,6 +97,42 @@ fn 表は_一覧と_選んだクロールの様子を出す() {
 }
 
 #[test]
+fn 表の済んだクロールは_色の字でなく_印と字で出す() {
+    let mut harness = opened("/crawls", "?view=table");
+    // 作り物のデータの一覧: 済んだ物（完走 4 つ・このページだけ 1 つ）の頭に、印が 1 つずつ。走行中・完走・取れずあり・
+    // 失敗（気を付ける・落ちた）には、印を付けない。様子の欄は走っているクロールなので、印は無い。
+    assert_eq!(harness.query_all_by_label("●").count(), 5);
+    // 印は、状態の字と別のラベル（字のラベルで引ける）。
+    harness.get_by_label("このページだけ");
+    harness.get_by_label("完走・取れずあり");
+    harness.get_by_label("失敗");
+
+    // 済んだクロールを選ぶと、様子の欄の状態の字にも、印が付く。
+    harness.get_by_label("7c1e09f1").click();
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("●").count(), 6);
+}
+
+#[test]
+fn 進みの棒の字は_棒の外のラベルに出す() {
+    // 走っているクロールの様子（32 / 121）。字は棒の上に描かず、棒の右のラベルにする（塗りの上でも、塗っていない所の
+    // 上でも、字が消えない）。
+    let harness = opened("/crawls", "?view=table");
+    // 同じ字は、一覧の「ページ」の列にも出る。棒の字も、ふつうのラベル（棒に名を付けた物でない）である事を見る。
+    let roles: Vec<_> = harness
+        .query_all_by_label("32 / 121")
+        .map(|node| node.accesskit_node().role())
+        .collect();
+    assert_eq!(
+        roles,
+        [egui::accesskit::Role::Label, egui::accesskit::Role::Label]
+    );
+    // 棒は、字の名を持たない。
+    let bar = harness.get_by_role(egui::accesskit::Role::ProgressIndicator);
+    assert_eq!(bar.accesskit_node().label(), None);
+}
+
+#[test]
 fn 空間は_四隅のカードを出す() {
     let harness = opened("/crawls", "?view=space");
     harness.get_by_label("CRAWL 7c1e0a42");
