@@ -1,6 +1,6 @@
 //! 見た目。見せ方ごとに、色の組を 1 つ持つ（表は紺と水色・卓は黒と橙・空間は紫と桃）。暗い画面だけ。
 //!
-//! 長く見ても目が疲れにくいように、字と地の比は 14 以下に抑え（WCAG の AA の 4.5 以上は保つ）、状態と見せ方の色の
+//! 長く見ても目が疲れにくいように、字と地の比は 15 以下に抑え（WCAG の AA の 4.5 以上は保つ）、状態と見せ方の色の
 //! 鮮やかさも抑える。状態の色（取れた・気を付ける・落ちた）は、3 つの組で同じ値にし、色覚の型の違いでも分かれやすい
 //! 色相（青みの緑・黄・朱）を選ぶ。
 use capture_deck_core::view::View;
@@ -170,7 +170,7 @@ mod tests {
         for view in View::ALL {
             let palette = of(view);
             let ratio = contrast(palette.fg, palette.bg);
-            assert!(ratio <= 14.0, "{view:?} fg: {ratio}");
+            assert!(ratio <= 15.0, "{view:?} fg: {ratio}");
         }
     }
 

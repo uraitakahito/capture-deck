@@ -441,8 +441,10 @@ fn summary(ui: &mut Ui, lang: Lang, palette: &Palette, crawl: &Crawl, acts: &mut
         });
     // 進みの棒。字は棒の右に置き、塗った所・塗っていない所のどちらの上にも乗せない（塗りの上では色が近く、塗って
     // いない所は地と同じ色なので、どちらかで字が消える）。塗っていない所も地と同じ色なので、枠を控えめな字の色で描き、
-    // 棒の長さを見せる。右から並べて、字の幅を引いた残りを棒の幅にする。
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // 棒の長さを見せる。右から並べて、字の幅を引いた残りを棒の幅にする（高さは 1 行に限る。限らないと、残りの
+    // 高さを全て取り、下の link が押せなくなる）。
+    let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.label(
             RichText::new(format!(
                 "{} / {}",
