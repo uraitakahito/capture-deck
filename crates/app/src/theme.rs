@@ -67,7 +67,8 @@ pub const SPACE: Palette = Palette {
     bg: Color32::from_rgb(0x0b, 0x0a, 0x16),
     panel: Color32::from_rgb(0x11, 0x13, 0x2b),
     line: Color32::from_rgb(0x52, 0x65, 0xa3),
-    fg: Color32::from_rgb(0xd8, 0xe2, 0xee),
+    // 字と地の比は、卓と同じ 14.6 ほど（上の線の 15 に、余りを残す）。
+    fg: Color32::from_rgb(0xd5, 0xdf, 0xeb),
     mute: Color32::from_rgb(0x9a, 0x9f, 0xbd),
     accent: Color32::from_rgb(0xe5, 0x8a, 0xd8),
     ok: OK,
@@ -184,6 +185,24 @@ mod tests {
                 assert!(ratio >= 3.0, "{view:?} line: {ratio}");
             }
         }
+    }
+
+    #[test]
+    fn ファビコンは_卓の色の組で描く() {
+        // server が出す頭の印（web-src/icon.svg）。地・輪・芯を、卓の地・見せ方の色・字で描き、色の組を替えた時に、
+        // 印だけが前の色に残らないようにする。
+        let icon = include_str!("../../server/web-src/icon.svg");
+        let hex = |color: Color32| format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
+        let mut used: Vec<_> = icon
+            .split('"')
+            .filter(|word| word.starts_with('#'))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        used.sort();
+        used.dedup();
+        let mut want = vec![hex(DECK.bg), hex(DECK.accent), hex(DECK.fg)];
+        want.sort();
+        assert_eq!(used, want);
     }
 
     #[test]

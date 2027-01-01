@@ -133,6 +133,56 @@ fn 進みの棒の字は_棒の外のラベルに出す() {
 }
 
 #[test]
+fn 進みの棒は_数が長くても_字が欄に収まり_棒も残る() {
+    // 作り物のデータの数（32 / 121）より長い数。字は右から置き、残りの幅を棒にするので、字が長いほど棒が短くなる。
+    // 字の右の端と棒の左の端が、短い数の時と同じ所（様子の欄の内の端）に留まり（欄の外へ押し出されない）、棒と
+    // 字が重ならず、棒の長さが読める幅で残る事を見る。
+    // 同じ字は、上の一覧の「ページ」の列にも出るので、棒と同じ高さの物を選ぶ。
+    let beside = |harness: &Harness<'static, App>, said: &str| {
+        let bar = harness
+            .get_by_role(egui::accesskit::Role::ProgressIndicator)
+            .rect();
+        let label = harness
+            .query_all_by_label(said)
+            .map(|node| node.rect())
+            .find(|rect| (rect.center().y - bar.center().y).abs() < bar.height())
+            .unwrap_or_else(|| panic!("{said}: 棒の右に字が無い"));
+        (bar, label)
+    };
+    let (short_bar, short_label) = beside(&opened("/crawls", "?view=table"), "32 / 121");
+    for (captured, failed, discovered, said) in [
+        (1200, 4, 5430, "1204 / 5430"),
+        (123_456, 0, 654_321, "123456 / 654321"),
+    ] {
+        let mut app = App::new(Lang::Ja, "/crawls", "?view=table");
+        app.tell(Answer::Health(Ok(SIGNED_IN.to_owned())));
+        let crawls = serde_json::json!({ "crawls": [{
+            "crawlId": "00000000-6a1e-4000-8000-000000000003",
+            "seeds": ["https://site-0.example.com/"],
+            "state": "running",
+            "maxDepth": 2,
+            "pagesCaptured": captured,
+            "pagesFailed": failed,
+            "pagesDiscovered": discovered,
+            "startedAt": "2026-12-27T00:13:05.123Z",
+            "requestedByName": "bob",
+        }]});
+        app.tell(Answer::Crawls(Ok(crawls.to_string())));
+        let (bar, label) = beside(&harness(app), said);
+        assert!(
+            (label.max.x - short_label.max.x).abs() <= 0.5,
+            "{said}: {label:?} / {short_label:?}"
+        );
+        assert!(
+            (bar.min.x - short_bar.min.x).abs() <= 0.5,
+            "{said}: {bar:?} / {short_bar:?}"
+        );
+        assert!(bar.max.x <= label.min.x, "{said}: {bar:?} / {label:?}");
+        assert!(bar.width() >= 100.0, "{said}: {bar:?}");
+    }
+}
+
+#[test]
 fn 空間は_四隅のカードを出す() {
     let harness = opened("/crawls", "?view=space");
     harness.get_by_label("CRAWL 7c1e0a42");
