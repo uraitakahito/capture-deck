@@ -7,7 +7,7 @@
 //! `src/wacz.rs` の頭の注と、画面の path の物は `capture_deck_core::screen::Screen` の注に書く。
 //!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
-//! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、`DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる。
+//! この repo の根から解く）。無ければ、この試験は何もしない。CI は、バージョンを決めて取った checkout を渡し、`DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる。
 //!
 //! 両方の server に、同じ形の偽物（IdP・capture-ledger・検証の daemon）を 1 組ずつ付ける。
 mod common;

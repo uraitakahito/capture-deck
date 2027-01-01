@@ -28,7 +28,7 @@
 //! 行の番号・断りの色）も、`public/fix.js` と並べる。
 //!
 //! capture-workbench の checkout の場所を、環境変数 `DECK_COMPARE_WORKBENCH` で渡す（`node` が要る。相対の path は、
-//! この repo の根から解く）。無ければ、この試験は何もしない。CI は、版を決めて取った checkout を渡し、
+//! この repo の根から解く）。無ければ、この試験は何もしない。CI は、バージョンを決めて取った checkout を渡し、
 //! `DECK_EXPECT_COMPARE=1` で、流れた事を確かめさせる（`crates/server/tests/compare.rs` と同じ決め）。
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -2092,7 +2092,8 @@ fn url_の履歴の_行の印_2_本の選び_行き先_符号は_capture_workben
 }
 
 #[test]
-fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の数は_capture_workbench_と同じ() {
+fn capture_scripts_の_url_一覧の頭_既定のバージョン_既定との関係_行の数は_capture_workbench_と同じ()
+{
     let Some(dir) = workbench_dir() else { return };
     // 画面の path（`/capture-scripts/` より後ろ）。読める形と、読めない形。
     let tails = json!([
@@ -2132,7 +2133,7 @@ fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の�
             "options": {}, "sites": sites, "enabled": enabled,
         })
     };
-    // [版の中身, 既定の版]。
+    // [バージョンの中身, 既定のバージョン]。
     let standings = json!([
         [doc(json!(false), 2, json!([])), 2],
         [doc(json!(true), 2, json!([])), 2],
@@ -2211,7 +2212,7 @@ fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の�
         })
         .collect();
     assert_eq!(json!(hrefs), workbench["hrefs"]);
-    // 版が無ければ、sha は書かない。
+    // バージョンが無ければ、sha は書かない。
     let no_sha = reading::Target::Script {
         id: "a".to_owned(),
         version: None,
@@ -2236,7 +2237,7 @@ fn capture_scripts_の_url_一覧の頭_既定の版_既定との関係_行の�
         .expect("並び")
         .iter()
         .map(|pair| {
-            let doc = reading::doc(&pair[0].to_string()).expect("版を読める");
+            let doc = reading::doc(&pair[0].to_string()).expect("バージョンを読める");
             let default = pair[1]
                 .as_u64()
                 .map(|version| u32::try_from(version).expect("数"));

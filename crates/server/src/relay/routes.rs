@@ -102,7 +102,7 @@ pub fn is_fidelity_picture_route(target: &str) -> bool {
 }
 
 /// クロールを 1 つの WACZ に包んで落とす道か（`GET`・`HEAD /api/crawls/<id>/replay-bundle/wacz`。無圧縮の zip で、
-/// 数 GB になりうる）。query は、版（`?rev=<1〜10 桁の数字。頭は 0 でない>`）だけ。
+/// 数 GB になりうる）。query は、バージョン（`?rev=<1〜10 桁の数字。頭は 0 でない>`）だけ。
 pub fn is_pack_route(target: &str) -> bool {
     let (path, query) = match target.split_once('?') {
         Some((path, query)) => (path, Some(query)),

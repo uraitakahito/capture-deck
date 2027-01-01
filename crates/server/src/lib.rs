@@ -29,7 +29,7 @@ use tower_http::compression::CompressionLayer;
 use crate::auth::Auth;
 use crate::auth::http::{Who, who_of};
 
-/// この server の版（`Cargo.toml` の workspace の版）。
+/// この server のバージョン（`Cargo.toml` の workspace のバージョン）。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 画面（HTML）の答えに付ける Content-Security-Policy。どの画面も同じ値にする: 画面は 1 枚の HTML の中で移るので、初めに

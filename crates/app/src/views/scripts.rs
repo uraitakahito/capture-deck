@@ -1,5 +1,5 @@
-//! 表の「Capture scripts」の画面: 左に、登録済みの capture scripts の一覧（既定で走る版・サイト用・既定では走らない版）と、
-//! 受け皿の型。右に、名指した 1 版（か、型）の、事実の 1 行と、本文（行の番号つき）。
+//! 表の「Capture scripts」の画面: 左に、登録済みの capture scripts の一覧（既定で走るバージョン・サイト用・既定では走らないバージョン）と、
+//! 受け皿の型。右に、名指した 1 つのバージョン（か、型）の、事実の 1 行と、本文（行の番号つき）。
 //!
 //! 読むだけ。本文は、capture-ledger が持つ TypeScript のまま（走った JS とは、行が合わない）。色は、付けない。行の番号を
 //! 押すと、URL に、その行を書く（押した事は、`screen.line` に書く）。
@@ -18,7 +18,7 @@ use crate::theme::Palette;
 /// その時刻の、端末の暦の UTC からのずれ。
 pub type Env = (Source, Option<bool>, fn(i64) -> i32);
 
-/// capture script 1 つを開く画面（版と行は、名指さない）。
+/// capture script 1 つを開く画面（バージョンと行は、名指さない）。
 fn script(id: &str, version: Option<u32>) -> Screen {
     Screen::Scripts(Some(Target::Script {
         id: id.to_owned(),
@@ -250,7 +250,7 @@ fn types(
     source_lines(ui, palette, &doc.source, line, (picked, jump));
 }
 
-/// capture script の 1 版。
+/// capture script の 1 つのバージョン。
 fn one(
     ui: &mut Ui,
     lang: Lang,
@@ -296,7 +296,7 @@ fn one(
         }
         return;
     };
-    // 見出し: 名と版・版の link（押すと、その版へ移る）。
+    // 見出し: 名とバージョン・バージョンの link（押すと、そのバージョンへ移る）。
     ui.horizontal_wrapped(|ui| {
         let name = match shown {
             Some(version) => format!("{id} v{version}"),
@@ -318,10 +318,10 @@ fn one(
             }
         }
     });
-    // 名指した版が、版の一覧に無い。
+    // 名指したバージョンが、バージョンの一覧に無い。
     let listed = shown.filter(|version| entries.iter().any(|entry| entry.version == *version));
     if listed.is_none() {
-        // 版の一覧を読み直している間は、言わない（一覧が、新しく登録された版を言い、版の一覧が、まだ古い時が在る）。
+        // バージョンの一覧を読み直している間は、言わない（一覧が、新しく登録されたバージョンを言い、バージョンの一覧が、まだ古い時が在る）。
         if screen.entries.busy() {
             ui.label(mute(t(lang, "読んでいる…", "Loading…")));
         } else if let Some(version) = shown.or(version) {
@@ -376,7 +376,7 @@ fn one(
             .small_button(t(lang, "下敷きにする", "Use as a template"))
             .on_hover_text(t(
                 lang,
-                "この版を、新しいクロールの「このクロール専用の script」の欄に写す",
+                "このバージョンを、新しいクロールの「このクロール専用の script」の欄に写す",
                 "Copy this version into the one-off script field of a new crawl",
             ))
             .clicked()
@@ -401,7 +401,7 @@ fn one(
             }
         });
     }
-    // URL の sha256 の頭（クロールの「読む」が付ける）が、開いた版と食い違えば、言う。本文は、出す。
+    // URL の sha256 の頭（クロールの「読む」が付ける）が、開いたバージョンと食い違えば、言う。本文は、出す。
     if reading::sha_mismatch(doc, sha) {
         let registered: String = doc.sha256.chars().take(12).collect();
         let said =

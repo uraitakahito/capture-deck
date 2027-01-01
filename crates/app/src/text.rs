@@ -780,7 +780,7 @@ pub fn schedule_done(
         ),
         Some(Action::Repin) => t(
             lang,
-            "固定し直した。次の回から、今の版で撮る",
+            "固定し直した。次の回から、今のバージョンで撮る",
             "Repinned. The next run uses the current versions",
         ),
         Some(Action::Delete) => t(lang, "消した", "Deleted"),
@@ -883,7 +883,7 @@ pub fn run_result(lang: Lang, result: capture_deck_core::schedules::RunResult) -
     }
 }
 
-/// 予定の撮り方の字（`autoscroll@2`。新しい版が出ていれば、後ろに添える）。
+/// 予定の撮り方の字（`autoscroll@2`。新しいバージョンが出ていれば、後ろに添える）。
 pub fn schedule_scripts(lang: Lang, scripts: &[capture_deck_core::schedules::Script]) -> String {
     if scripts.is_empty() {
         return t(lang, "走らせない", "no scripts").to_owned();
@@ -892,7 +892,10 @@ pub fn schedule_scripts(lang: Lang, scripts: &[capture_deck_core::schedules::Scr
         .iter()
         .map(|script| match (lang, script.newer()) {
             (Lang::Ja, Some(latest)) => {
-                format!("{}@{}（新しい版 {latest}）", script.id, script.version)
+                format!(
+                    "{}@{}（新しいバージョン {latest}）",
+                    script.id, script.version
+                )
             }
             (Lang::En, Some(latest)) => {
                 format!("{}@{} (newer: {latest})", script.id, script.version)
@@ -1034,7 +1037,7 @@ pub fn change_claude_line(lang: Lang, headline: &str) -> String {
     }
 }
 
-/// 変化: 足した行と、消した行の数。`note` は、BrowserHive の版の違い（在れば）。
+/// 変化: 足した行と、消した行の数。`note` は、BrowserHive のバージョンの違い（在れば）。
 pub fn change_lines(lang: Lang, added: u64, removed: u64, note: Option<(&str, &str)>) -> String {
     let lines = match lang {
         Lang::Ja => format!("足した行 {added} ・ 消した行 {removed}"),
@@ -1302,7 +1305,7 @@ pub fn script_options(lang: Lang, options: Option<&str>) -> String {
     }
 }
 
-/// Capture scripts: この版と、既定の顔ぶれの関係。
+/// Capture scripts: このバージョンと、既定の顔ぶれの関係。
 pub fn script_standing(lang: Lang, standing: &capture_deck_core::reading::Standing) -> String {
     use capture_deck_core::reading::Standing;
     match (lang, standing) {
@@ -1312,9 +1315,9 @@ pub fn script_standing(lang: Lang, standing: &capture_deck_core::reading::Standi
             "disabled (does not run by default)",
         )
         .to_owned(),
-        (_, Standing::Default) => t(lang, "既定で走る版", "runs by default").to_owned(),
+        (_, Standing::Default) => t(lang, "既定で走るバージョン", "runs by default").to_owned(),
         (Lang::Ja, Standing::DefaultOnSites(sites)) => {
-            format!("起点に {} があれば既定で走る版", sites.join("・"))
+            format!("起点に {} があれば既定で走るバージョン", sites.join("・"))
         }
         (Lang::En, Standing::DefaultOnSites(sites)) => {
             format!("runs by default when a seed is on {}", sites.join(", "))
@@ -1327,7 +1330,7 @@ pub fn script_standing(lang: Lang, standing: &capture_deck_core::reading::Standi
     }
 }
 
-/// Capture scripts: 版の link の字（既定・無効を添える）。
+/// Capture scripts: バージョンの link の字（既定・無効を添える）。
 pub fn script_chip(lang: Lang, version: u32, default: bool, enabled: bool) -> String {
     match (lang, default, enabled) {
         (Lang::Ja, true, _) => format!("v{version}（既定）"),
@@ -1346,7 +1349,7 @@ pub fn script_not_registered(lang: Lang, id: &str) -> String {
     }
 }
 
-/// Capture scripts: その版は、登録されていない（消されている）。
+/// Capture scripts: そのバージョンは、登録されていない（消されている）。
 pub fn script_version_gone(lang: Lang, version: u32) -> String {
     match lang {
         Lang::Ja => format!(
@@ -1358,7 +1361,7 @@ pub fn script_version_gone(lang: Lang, version: u32) -> String {
     }
 }
 
-/// Capture scripts: URL の sha256 の頭（このクロールが走らせた物）が、登録済みの版と食い違う。
+/// Capture scripts: URL の sha256 の頭（このクロールが走らせた物）が、登録済みのバージョンと食い違う。
 pub fn script_sha_mismatch(lang: Lang, version: u32, ran: &str, registered: &str) -> String {
     match lang {
         Lang::Ja => format!(
@@ -1570,10 +1573,10 @@ pub fn not_run_excluded(lang: Lang, profile: &str) -> String {
     }
 }
 
-/// 検証: 版の条件の外なので見なかった rule。
+/// 検証: バージョンの条件の外なので見なかった rule。
 pub fn not_run_version(lang: Lang, range: &str) -> String {
     match lang {
-        Lang::Ja => format!("版の条件 {range} の外なので、見なかった"),
+        Lang::Ja => format!("バージョンの条件 {range} の外なので、見なかった"),
         Lang::En => format!("Not run: outside the version range {range}"),
     }
 }
@@ -1656,7 +1659,7 @@ pub fn fidelity_reason(lang: Lang, reason: &str) -> String {
         ),
         "browser-mismatch" => t(
             lang,
-            "撮った時と、確かめるブラウザの版が違う",
+            "撮った時と、確かめるブラウザのバージョンが違う",
             "The checking browser is not the version used for the capture",
         ),
         "settle-unknown" => t(
@@ -1699,7 +1702,7 @@ pub fn percent(lang: Lang, ratio: f64) -> String {
     format!("{said}%")
 }
 
-/// 確かめの版（ビューアの tag と、判定の決まりの版）。
+/// 確かめのバージョン（ビューアの tag と、判定の決まりのバージョン）。
 pub fn fidelity_version(lang: Lang, viewer: &str, judge: u64) -> String {
     match lang {
         Lang::Ja => format!("ビューア {viewer}・判定 {judge}"),
@@ -2687,7 +2690,7 @@ pub fn robots_line(lang: Lang, line: &capture_deck_core::decisions::RobotsLine) 
     let head = match (head, lang) {
         (LineHead::Unrecorded, _) => t(
             lang,
-            "記録なし（この版より前）",
+            "記録なし（このバージョンより前）",
             "not recorded (before this version)",
         )
         .to_owned(),
@@ -2909,7 +2912,7 @@ pub fn run_stranded(lang: Lang, id: &str, sites: &[String]) -> String {
     }
 }
 
-/// 選ぶ列の、capture script の名（id と版）。
+/// 選ぶ列の、capture script の名（id とバージョン）。
 pub fn run_pick(id: &str, version: u32) -> String {
     format!("{id} v{version}")
 }
@@ -3117,7 +3120,7 @@ pub fn run_template(
     }
 }
 
-/// クロールの詳細: 走らせた capture script 1 本の説明（登録済みの物は、版と走る時。このクロール専用の物は、走る時と
+/// クロールの詳細: 走らせた capture script 1 本の説明（登録済みの物は、バージョンと走る時。このクロール専用の物は、走る時と
 /// 大きさ）。
 pub fn ran_about(lang: Lang, ran: &capture_deck_core::ledger::Ran) -> String {
     let phase = &ran.phase;
@@ -3298,7 +3301,7 @@ pub fn fix_refusals(lang: Lang, refusals: &[String]) -> String {
     }
 }
 
-/// 直した版の下の注。
+/// 直したバージョンの下の注。
 pub fn fix_only_types(lang: Lang) -> &'static str {
     t(
         lang,

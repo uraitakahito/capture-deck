@@ -844,7 +844,7 @@ pub fn schedule(
     }
     ui.label(mute(t(
         lang,
-        "式は 5 つの欄（分 時 日 月 曜日）で、時刻は Asia/Tokyo。撮り方（capture scripts の版）は、作った時に固定され、新しい版が出ても、変わらない（上げるのは、定期実行の画面の「固定し直す」）",
+        "式は 5 つの欄（分 時 日 月 曜日）で、時刻は Asia/Tokyo。撮り方（capture scripts のバージョン）は、作った時に固定され、新しいバージョンが出ても、変わらない（上げるのは、定期実行の画面の「固定し直す」）",
         "Five cron fields (minute hour day month weekday), in Asia/Tokyo. Capture script versions are pinned when the schedule is created (use Repin on the Schedules screen to move to newer ones)",
     )));
     if busy {

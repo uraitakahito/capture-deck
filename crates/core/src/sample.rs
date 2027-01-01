@@ -287,7 +287,7 @@ pub fn answer(target: &str) -> Option<String> {
     }
 }
 
-/// 作り物の capture scripts（id・既定で走る版・対象サイト・既定の顔ぶれに入るか・版の数）。
+/// 作り物の capture scripts（id・既定で走るバージョン・対象サイト・既定の顔ぶれに入るか・バージョンの数）。
 const SCRIPTS: [(&str, u32, &[&str], bool); 3] = [
     ("autoscroll", 2, &[], true),
     ("consent-banner", 1, &["shop.example.com"], true),
@@ -297,14 +297,14 @@ const SCRIPTS: [(&str, u32, &[&str], bool); 3] = [
 /// 作り物の、受け皿の型の本文。
 const HOST_TYPES: &str = "// 作り物の host.d.ts（受け皿 __bh の型）\ninterface Host {\n  report(message: string): void;\n  sleep(ms: number): Promise<void>;\n}\ndeclare const __bh: Host;\n";
 
-/// 作り物の、capture script の本文（`id` の `version` 版）。
+/// 作り物の、capture script の本文（`id` の `version` のバージョン）。
 fn script_source(id: &str, version: u32) -> String {
     format!(
         "// 作り物の capture script: {id} v{version}\nexport const meta = {{ id: \"{id}\" }};\n\nexport default async function run(): Promise<void> {{\n  // ページの下まで、少しずつ進む。\n  for (let step = 0; step < 10; step += 1) {{\n    window.scrollBy(0, 400);\n    await __bh.sleep(200);\n  }}\n  __bh.report(\"{id}: done\");\n}}\n"
     )
 }
 
-/// 作り物の、1 版の答え（`id` が無ければ、受け皿の型）。
+/// 作り物の、1 つのバージョンの答え（`id` が無ければ、受け皿の型）。
 fn script_doc(id: Option<(&str, &[&str], bool)>, version: u32, source: &str) -> String {
     let mut body = serde_json::json!({
         "version": version,
@@ -351,8 +351,8 @@ fn scripts_answer() -> String {
     serde_json::json!({ "scripts": scripts }).to_string()
 }
 
-/// 作り物の、版の一覧（`/api/capture-scripts/<id>/versions`）と、1 版（`…/versions/<版>`）。版は、1 から、一覧の
-/// 版まで（既定の顔ぶれに入るのは、一覧の版だけ）。
+/// 作り物の、バージョンの一覧（`/api/capture-scripts/<id>/versions`）と、1 つのバージョン（`…/versions/<バージョン>`）。バージョンは、1 から、一覧の
+/// バージョンまで（既定の顔ぶれに入るのは、一覧のバージョンだけ）。
 fn script_answer(path: &str) -> Option<String> {
     let rest = path.strip_prefix("/api/capture-scripts/")?;
     let (id, tail) = rest.split_once("/versions")?;

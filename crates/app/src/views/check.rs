@@ -90,7 +90,7 @@ pub(super) fn verdict_text(lang: Lang, palette: &Palette, report: &Report) -> (S
     }
 }
 
-/// 何で検証したか（検証器の版・profile・かかった時間）。
+/// 何で検証したか（検証器のバージョン・profile・かかった時間）。
 pub(super) fn about_text(report: &Report) -> String {
     let mut about = format!(
         "wacz-validator {} · profile {}",

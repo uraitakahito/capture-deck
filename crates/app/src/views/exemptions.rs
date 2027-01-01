@@ -425,7 +425,7 @@ fn form(ui: &mut Ui, lang: Lang, palette: &Palette, writes: &mut Writes) {
     );
     ui.label(mute(t(
         lang,
-        "BrowserHive/<版> と、任意で、説明のページの URL 1 つだけ（BrowserHive/1.0 (+https://example.com/bot)）。同じホストの効いている例外は、同じ User-Agent にする",
+        "BrowserHive/<バージョン> と、任意で、説明のページの URL 1 つだけ（BrowserHive/1.0 (+https://example.com/bot)）。同じホストの効いている例外は、同じ User-Agent にする",
         "BrowserHive/<version>, optionally with one URL of an explanation page (BrowserHive/1.0 (+https://example.com/bot)). Active exemptions for one host share the same User-Agent",
     )));
     under(ui, &["userAgent"]);

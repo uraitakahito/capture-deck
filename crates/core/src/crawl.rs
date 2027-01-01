@@ -64,7 +64,7 @@ pub struct Listing {
     pub finished_ms: Option<i64>,
     /// リンクの数が、段ごとに足した延べか（リンクを 1 本ずつ残す前のクロール。別の段で同じ URL が出ると、2 度数える）。
     pub links_summed: bool,
-    /// 合本（クロールの WACZ を束ねた物）の、今の版（書けた版が在る時だけ）。1 つの WACZ に包んで落とす時に、名指す。
+    /// 合本（クロールの WACZ を束ねた物）の、今のバージョン（書けたバージョンが在る時だけ）。1 つの WACZ に包んで落とす時に、名指す。
     pub pack_rev: Option<u64>,
 }
 

@@ -96,7 +96,7 @@ pub enum Screen {
         before: Option<String>,
         after: Option<String>,
     },
-    /// Capture scripts を読む（`/capture-scripts` は、一覧の頭を開く。`/capture-scripts/<id>[@<版>[~<sha の頭>]][:<行>]`
+    /// Capture scripts を読む（`/capture-scripts` は、一覧の頭を開く。`/capture-scripts/<id>[@<バージョン>[~<sha の頭>]][:<行>]`
     /// は、capture script。`/capture-scripts/types/host.d.ts[:<行>]` は、受け皿の型。[`crate::reading`]）。
     Scripts(Option<crate::reading::Target>),
     /// 取り込み 1 回の経緯（`/trace/<クロールの id>/<ページの id>`。[`crate::trace`]）。
